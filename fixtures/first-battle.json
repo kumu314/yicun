@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "description": "固定教学局的输入与预期。每条路线独立从 initial 开始。expected 只列本检查点应断言的字段。",
+  "initial": {
+    "turn": 1,
+    "playerHp": 20,
+    "enemyHp": 10,
+    "distance": "middle",
+    "stance": "重劲",
+    "energy": 3,
+    "enemyRooted": false,
+    "hand": [
+      "whip",
+      "spear",
+      "arrow"
+    ],
+    "enemy": {
+      "id": "莽刀兵",
+      "weapon": "刀",
+      "range": [
+        "middle",
+        "near"
+      ],
+      "movement": "advanceOne",
+      "damage": 4
+    }
+  },
+  "cards": [
+    {
+      "id": "whip",
+      "name": "缠丝鞭",
+      "weapon": "鞭",
+      "range": [
+        "middle",
+        "near"
+      ],
+      "cost": 1,
+      "baseDamage": 2,
+      "afterHit": "rootEnemy"
+    },
+    {
+      "id": "spear",
+      "name": "探马枪",
+      "weapon": "枪",
+      "range": [
+        "far",
+        "middle"
+      ],
+      "cost": 1,
+      "baseDamage": 3,
+      "bonusWhenRangeAdvantage": 1,
+      "afterHit": "retreatOne"
+    },
+    {
+      "id": "arrow",
+      "name": "穿云箭",
+      "weapon": "弓",
+      "range": [
+        "far"
+      ],
+      "cost": 1,
+      "baseDamage": 5,
+      "afterHit": "stay"
+    }
+  ],
+  "routes": [
+    {
+      "name": "只退，刀兵追上",
+      "actions": [
+        "play:spear",
+        "endTurn"
+      ],
+      "expected": {
+        "playerHp": 16,
+        "enemyHp": 7,
+        "distance": "middle",
+        "enemyAttack": "hit"
+      }
+    },
+    {
+      "name": "先定身再退，刀兵落空",
+      "actions": [
+        "play:whip",
+        "play:spear",
+        "endTurn"
+      ],
+      "expected": {
+        "playerHp": 20,
+        "enemyHp": 5,
+        "distance": "far",
+        "enemyRooted": false,
+        "enemyAttack": "miss"
+      }
+    },
+    {
+      "name": "起手距离不足",
+      "actions": [
+        "play:arrow"
+      ],
+      "expected": {
+        "energy": 3,
+        "hand": [
+          "whip",
+          "spear",
+          "arrow"
+        ],
+        "playerHp": 20,
+        "enemyHp": 10,
+        "distance": "middle",
+        "rejection": "outOfRange"
+      }
+    },
+    {
+      "name": "提交回合前撤销枪",
+      "actions": [
+        "play:whip",
+        "play:spear",
+        "undo"
+      ],
+      "expected": {
+        "energy": 2,
+        "hand": [
+          "spear",
+          "arrow"
+        ],
+        "playerHp": 20,
+        "enemyHp": 8,
+        "distance": "middle",
+        "enemyRooted": true
+      }
+    },
+    {
+      "name": "下一回合远距用箭取胜",
+      "actions": [
+        "play:whip",
+        "play:spear",
+        "endTurn",
+        "chooseStance:重劲",
+        "play:arrow"
+      ],
+      "expected": {
+        "playerHp": 20,
+        "enemyHp": 0,
+        "distance": "far",
+        "lastAttackDamageBeforeHpClamp": 7,
+        "result": "win"
+      }
+    }
+  ]
+}
