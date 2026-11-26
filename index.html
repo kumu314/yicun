@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#24352e"><link rel="icon" href="data:,"><title>一寸 · 山道驿站</title>
+</head>
+<body>
+  <header><div class="brand">一寸</div><span>开发联调版 · 固定教学样例</span></header>
+  <main>
+    <section class="landscape" aria-label="山道驿站">
+      <div class="heading"><p>山道驿站</p><h1>一寸</h1></div>
+      <div class="figures" hidden><img class="wanderer" src="./src/integration/art/player-wanderer.webp" alt=""><img class="bandit" src="./src/integration/art/enemy-saber-bandit.webp" alt=""></div>
+    </section>
+    <section class="intro" id="intro">
+      <h2>与莽刀兵过招</h2>
+      <p>你和对手共享近、中、远三档距离。刀兵即将追近一步。先读他的招，再决定这回合先出鞭，还是直接出枪。</p>
+      <button id="enter" class="primary">进入首战 <span aria-hidden="true">→</span></button>
+    </section>
+    <section class="battle" id="battle" hidden aria-label="首战操作">
+      <div class="board">
+        <div><small>侠客气血</small><strong id="player"></strong></div>
+        <div><small>交手距离</small><strong id="distance"></strong></div>
+        <div><small>莽刀兵气血</small><strong id="enemy"></strong></div>
+      </div>
+      <div class="turn"><h2 id="turn"></h2><span id="intent"></span></div>
+      <p id="feedback" class="feedback" role="status" aria-live="polite" tabindex="-1"></p>
+      <div class="cards" id="hand" aria-label="当前样例手牌"></div>
+      <div class="controls">
+        <button id="stance" class="primary">选重劲</button><button id="end" class="primary">结束回合</button>
+        <button id="undo">撤销上一步</button><button id="restart">重试首战</button><button id="home">回到首页</button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="./src/integration/main.ts"></script>
+</body>
+</html>

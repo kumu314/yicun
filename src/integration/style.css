@@ -1,0 +1,24 @@
+* { box-sizing: border-box; }
+:root { font-family: "Noto Sans SC","Microsoft YaHei",sans-serif; color: #202e28; background: #f4f1e8; }
+body { margin: 0; min-height: 100vh; }
+[hidden] { display: none !important; }
+header, main { width: min(100% - 48px, 1060px); margin: auto; }
+header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #bbb8a6; font-size: .82rem; color:#5a6056; }
+.brand, h1, h2, .card b, .board strong { font-family: "Noto Serif CJK SC","Songti SC","SimSun",serif; }
+.brand { font-weight: bold; font-size: 1.45rem; letter-spacing: .12em; color:#273a31; }
+main { padding: 22px 0 40px; }
+.landscape { position: relative; overflow: hidden; isolation: isolate; background: #86948b url("./art/battlefield-post-station.webp") center 56% / cover no-repeat; min-height: clamp(280px, 45vh, 460px); border-radius: 3px; }
+.landscape::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg,rgba(18,32,26,.82),rgba(20,32,24,.15) 60%,transparent); z-index: -1; }
+.heading { position: absolute; left: clamp(22px,5vw,76px); top: 50%; transform: translateY(-50%); color:#fcf8e8; }
+.heading p { margin:0; letter-spacing:.4em; font-size:.96rem; }.heading h1 { margin: 0; font-size:clamp(5rem,10vw,8rem); letter-spacing:.06em; line-height:1.16; font-weight:600; }
+.intro { max-width: 66ch; padding: 24px 0; }.intro h2,.turn h2 { margin:0; font-size:1.55rem; }.intro p, .feedback { line-height:1.72; }
+button { min-height:44px; border:1px solid #a5ac98; background:#faf8ef; color:#24362c; border-radius:3px; font:inherit; font-weight:600; padding:.5rem 1rem; cursor:pointer; }
+button:hover { border-color:#435e4f; background:#e8ecdf; }button:focus-visible { outline:3px solid #92612e; outline-offset:3px; }button.primary { background:#843e2b;color:#fff8e9;border-color:#843e2b; }button.primary:hover { background:#653122; }
+.playing .landscape { min-height:clamp(160px,24vh,245px); }.playing .heading { top:20px;left:24px;transform:none; }.playing .heading h1 { display:none; }
+.figures { position:absolute; inset:0; }.figures img { position:absolute; bottom:0; height:92%; max-width:43%; object-fit:contain; transition: left .22s,right .22s; }
+.wanderer { left:25%; }.bandit { right:25%; }.figures[data-range="far"] .wanderer { left:7%; }.figures[data-range="far"] .bandit { right:7%; }
+.board { display:grid; grid-template-columns:repeat(3,1fr); border-bottom:1px solid #bbb8a6; padding:14px 0; }
+.board div { text-align:center; }.board div + div { border-left:1px solid #c9caba; }.board small,.card small { display:block; font-size:.78rem; color:#555f53; }.board strong { display:block; font-size:1.7rem; margin-top:2px; }
+.turn,.controls,.cards { display:flex; flex-wrap:wrap; gap:10px; }.turn { padding-top:16px; align-items:center; justify-content:space-between; }.turn span { font-size:.9rem; }.feedback { margin:10px 0; }.cards { margin:10px 0 18px; }.card { min-width:112px; text-align:left; padding:.55rem .85rem; }.card b { font-size:1.15rem; }.card small { margin-top:5px; }
+@media (max-width:600px) { header, main { width:calc(100% - 28px); } header { min-height:50px; } main { padding-top:12px; }.controls,.cards { gap:7px; }.card { min-width:0; flex:1; }.card small { font-size:.7rem; }.playing .landscape { min-height:155px; }.turn { align-items:flex-start; }.turn span { padding-top:5px; } }
+@media (prefers-reduced-motion:reduce) { .figures img { transition:none; } }
