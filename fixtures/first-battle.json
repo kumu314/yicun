@@ -22,7 +22,11 @@
         "near"
       ],
       "movement": "advanceOne",
-      "damage": 4
+      "damage": 4,
+      "intents": [
+        { "movement": "advanceOne", "damage": 4 },
+        { "movement": "stay", "damage": 4 }
+      ]
     }
   },
   "cards": [

@@ -59,10 +59,23 @@ test("撤销折回事件，结束回合与胜利封住撤销边界", () => {
 });
 test("牌实例、样例边界与对象隔离", () => {
   const state = start();
-  for (const action of [{type:"play",cardInstanceId:"spear"}, {type:"adjustDistance",direction:"nearer"}]) {
+  for (const action of [{type:"play",cardInstanceId:"spear"}, {type:"adjustDistance",direction:"near"}]) {
     const reply = engine.dispatch(state,action);
     assert.equal(reply.accepted,false);
     assert.strictEqual(reply.state,state);
   }
   assert.throws(() => engine.start({seed:1,school:"spear",mode:"campaign"}),RangeError);
+});
+test("共享样例给出追击、守位的有序意图", () => {
+  assert.deepEqual(fixture.initial.enemy.intents, [
+    {movement:"advanceOne",damage:4}, {movement:"stay",damage:4}
+  ]);
+  const opening = start();
+  const spear = engine.view(opening).hand.find(c => c.cardId === "spear");
+  const retreated = engine.dispatch(opening,{type:"play",cardInstanceId:spear.instanceId}).state;
+  const nextTurn = engine.dispatch(retreated,{type:"endTurn"}).state;
+  for (const [index,state] of [opening,nextTurn].entries()) {
+    const {movement,damage} = engine.view(state).intent;
+    assert.deepEqual({movement,damage},fixture.initial.enemy.intents[index]);
+  }
 });

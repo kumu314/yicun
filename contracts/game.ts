@@ -9,7 +9,7 @@ export type Start = Readonly<{
 export type Action =
   | { type: "chooseStance"; stance: Stance }
   | { type: "play"; cardInstanceId: string }
-  | { type: "adjustDistance"; direction: "nearer" | "farther" }
+  | { type: "adjustDistance"; direction: "near" | "far" }
   | { type: "pickReward"; cardId: string }
   | { type: "undo" | "endTurn" | "retryBattle" | "restart" };
 
