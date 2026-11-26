@@ -20,6 +20,11 @@ export interface EncounterSetup {
   readonly encounterId: EncounterId;
   readonly seed: number;
   readonly weapons: readonly WeaponId[];
+  readonly duelStart?: Readonly<{
+    player: Readonly<{ position: VecXZ; yaw: number }>;
+    guard: Readonly<{ position: VecXZ; yaw: number }>;
+    selectedWeapon: WeaponId;
+  }>;
 }
 
 export interface Intent {
@@ -46,13 +51,36 @@ export interface BattleView {
   readonly tick: number;
   readonly runId: string;
   readonly player: ActorView;
-  readonly enemies: readonly ActorView[];
+  readonly enemies: readonly (ActorView & Readonly<{ archetype: "spear-guard" | "saber-bandit" | "archer" }>)[];
   readonly selectedWeapon: WeaponId;
   readonly shownWeapon: WeaponId;
+  readonly dodgeReady: boolean;
   readonly attackPhase: "idle" | "windup" | "active" | "recovery";
   readonly intents: readonly Intent[];
   readonly outcome: "running" | "win" | "loss";
 }
+
+export interface NavigationAnchor {
+  readonly id: string;
+  readonly position: VecXZ;
+  readonly seesPlayer: boolean;
+}
+
+export interface EnemyNavigation {
+  readonly actorId: ActorId;
+  readonly seesPlayer: boolean;
+  readonly nextAttackAt: number;
+  readonly reachableAnchors: readonly NavigationAnchor[];
+}
+
+export interface EnemyThinkView {
+  readonly battle: BattleView;
+  readonly navigation: readonly EnemyNavigation[];
+}
+
+export type EnemyDecision =
+  | Readonly<{ kind: "move"; actorId: ActorId; anchorId: string }>
+  | Readonly<{ kind: "telegraph"; intent: Intent }>;
 
 type EventData =
   | Readonly<{ kind: "intent"; intent: Intent }>
@@ -70,11 +98,12 @@ export type BattleEvent = Readonly<{
 
 export interface BattleEngine<State> {
   start(setup: EncounterSetup): State;
-  step(state: State, input: InputFrame, proposedIntents: readonly Intent[]): Readonly<{
+  step(state: State, input: InputFrame, enemyDecisions: readonly EnemyDecision[]): Readonly<{
     state: State;
     events: readonly BattleEvent[];
   }>;
   view(state: State): BattleView;
+  enemyView(state: State): EnemyThinkView;
 }
 
-export type DecideEnemyIntents = (world: BattleView) => readonly Intent[];
+export type DecideEnemies = (world: EnemyThinkView) => readonly EnemyDecision[];
