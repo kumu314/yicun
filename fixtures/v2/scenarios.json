@@ -1,0 +1,42 @@
+{
+  "ruleset": "yicun-realtime-v2",
+  "ticksPerSecond": 60,
+  "setup": { "encounterId": "duel", "seed": 1501, "weapons": ["sword", "spear"] },
+  "cases": [
+    {
+      "id": "spear-reach",
+      "initial": { "distance": 2.1, "selectedWeapon": "sword", "enemyIntent": "thrust" },
+      "actions": ["stand", "attack"],
+      "expect": ["sword-out-of-reach", "enemy-thrust-hits"]
+    },
+    {
+      "id": "diagonal-attack",
+      "initial": { "distance": 2.1, "selectedWeapon": "spear", "enemyIntent": "thrust" },
+      "actions": ["hold-back-left", "attack", "keep-holding"],
+      "expect": ["x-and-z-continue-changing", "locked-thrust-misses"]
+    },
+    {
+      "id": "sword-parry",
+      "initial": { "distance": 1.4, "selectedWeapon": "sword", "enemyIntent": "thrust" },
+      "actions": ["face-attacker", "parry-in-window"],
+      "expect": ["parry-event", "player-takes-no-damage"]
+    },
+    {
+      "id": "equip-during-attack",
+      "initial": { "distance": 1.2, "selectedWeapon": "sword", "enemyIntent": "thrust" },
+      "actions": ["attack", "equip-spear", "buffer-attack", "wait-for-recovery"],
+      "expect": ["selection-changes", "first-action-remains-sword", "next-action-uses-spear"]
+    }
+  ],
+  "inputExample": {
+    "tick": 24,
+    "move": { "x": -0.70710678, "z": -0.70710678 },
+    "aimYaw": 0,
+    "edges": [{ "kind": "equip", "weapon": "spear" }, { "kind": "attack" }]
+  },
+  "eventExample": [
+    { "id": "duel-1:0", "tick": 24, "actorId": "player", "kind": "equip", "weapon": "spear" },
+    { "id": "duel-1:1", "tick": 24, "actorId": "player", "kind": "attackStart", "attackId": "p1", "weapon": "spear" },
+    { "id": "duel-1:2", "tick": 35, "actorId": "player", "kind": "hit", "attackId": "p1", "targetId": "guard", "damage": 32 }
+  ]
+}
