@@ -39,7 +39,7 @@
       "absentEvents": [
         {"kind":"hit","actorId":"guard","targetId":"player"}
       ],
-      "motion": {"fromTick":14,"toTick":21,"deltaSign":{"x":-1,"z":-1}}
+      "motion": {"fromTick":15,"toTick":20,"deltaSign":{"x":-1,"z":-1}}
     },
     {
       "id": "sword-parry",
@@ -61,17 +61,18 @@
     },
     {
       "id": "equip-during-attack",
-      "duelStart": {"player":{"position":{"x":0,"z":0},"yaw":0},"guard":{"position":{"x":0,"z":1.2},"yaw":3.141592653589793},"selectedWeapon":"sword"},
+      "duelStart": {"player":{"position":{"x":0,"z":0},"yaw":0},"guard":{"position":{"x":0,"z":0.9},"yaw":3.141592653589793},"selectedWeapon":"sword"},
       "throughTick": 45,
       "inputs": [
         {"tick":0,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"attack"}]},
-        {"tick":8,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"equip","weapon":"spear"}]},
+        {"tick":3,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"equip","weapon":"spear"}]},
         {"tick":22,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"attack"}]}
       ],
       "decisions": [],
       "expectEvents": [
         {"kind":"attackStart","actorId":"player","weapon":"sword","tick":0},
-        {"kind":"equip","actorId":"player","weapon":"spear","tick":8},
+        {"kind":"equip","actorId":"player","weapon":"spear","tick":3},
+        {"kind":"hit","actorId":"player","targetId":"guard","attackStartTick":0},
         {"kind":"attackStart","actorId":"player","weapon":"spear","tick":25}
       ],
       "absentEvents": []

@@ -22,6 +22,6 @@
 
 ## 回放格式
 
-单挑回放把共用 `setup` 与案例的 `duelStart` 一起传给 `start`。标识固定为 `player` 和 `guard`；正式开局省略 `duelStart`。从第 0 步跑到 `throughTick`（包含该步）。稀疏 `inputs` 每条是完整的 `InputFrame`；空档承袭上次移动与朝向，边沿只在其原始步消费。按步把 `decisions` 给 `step`，空档传空数组；这些对照用脚本敌人。断言 `expectEvents` 中按顺序出现的模式，`absentEvents` 则在整段回放中都不能出现。模式仅比较列出的字段。`motion` 要求在指定两步之间坐标向指定方向继续变化。
+单挑回放把共用 `setup` 与案例的 `duelStart` 一起传给 `start`。标识固定为 `player` 和 `guard`，正式开局省略 `duelStart`。从第 0 步跑到 `throughTick`（包含该步）。稀疏 `inputs` 每条是完整的 `InputFrame`，空档承袭上次移动与朝向，边沿只在其原始步消费。按步把 `decisions` 给 `step`，空档传空数组。这些对照用脚本敌人。断言 `expectEvents` 中按顺序出现的模式，`absentEvents` 则在整段回放中都不能出现。模式仅比较列出的字段，`attackStartTick` 用该步同一执行者的 `attackStart.attackId` 比较命中事件的 `attackId`。`motion` 逐步比较玩家的结算后坐标，从 `fromTick` 后的一步开始，到 `toTick` 为止，每一步两个轴的位移符号都要符合 `deltaSign`。
 
 需改共享字段时，在 [#9](https://github.com/kumu314/yicun/issues/9) 提供生产者、消费者和旧样例兼容说明。已接入方确认并更新样例后再进入组合分支。

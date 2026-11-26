@@ -88,6 +88,12 @@ for (const item of fixture.cases) {
     if ("weapon" in pattern) assert.ok(weapons.has(pattern.weapon));
     if ("targetId" in pattern) assert.ok(stringId(pattern.targetId));
     if ("tick" in pattern) assert.ok(tick(pattern.tick) && pattern.tick <= item.throughTick);
+    if ("attackStartTick" in pattern) {
+      assert.equal(pattern.kind, "hit");
+      assert.ok(tick(pattern.attackStartTick) && item.expectEvents.some(
+        event => event.kind === "attackStart" && event.actorId === pattern.actorId && event.tick === pattern.attackStartTick
+      ), "hit must reference an expected attack start");
+    }
   }
   if (item.motion) {
     const { fromTick, toTick, deltaSign } = item.motion;
