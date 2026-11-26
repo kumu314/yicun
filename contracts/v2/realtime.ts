@@ -1,0 +1,109 @@
+export const RULESET = "yicun-realtime-v2" as const;
+export const TICKS_PER_SECOND = 60;
+export type WeaponId = "sword" | "spear" | "whip" | "bow";
+export type EncounterId = "duel" | "pair" | "four";
+export type ActorId = string;
+export type VecXZ = Readonly<{ x: number; z: number }>;
+
+export type InputEdge =
+  | Readonly<{ kind: "equip"; weapon: WeaponId }>
+  | Readonly<{ kind: "attack" | "dodge" | "parry" }>;
+
+export interface InputFrame {
+  readonly tick: number;
+  readonly move: VecXZ;
+  readonly aimYaw: number;
+  readonly edges: readonly InputEdge[];
+}
+
+export interface EncounterSetup {
+  readonly encounterId: EncounterId;
+  readonly seed: number;
+  readonly weapons: readonly WeaponId[];
+  readonly duelStart?: Readonly<{
+    player: Readonly<{ position: VecXZ; yaw: number }>;
+    guard: Readonly<{ position: VecXZ; yaw: number }>;
+    selectedWeapon: WeaponId;
+  }>;
+}
+
+export interface Intent {
+  readonly id: string;
+  readonly actorId: ActorId;
+  readonly kind: "thrust" | "sweep" | "shot";
+  readonly targetId: ActorId;
+  readonly aimYaw: number;
+  readonly startsAt: number;
+  readonly aimLocksAt: number;
+  readonly impactAt: number;
+  readonly interruptibleUntil: number | null;
+}
+
+export interface ActorView {
+  readonly id: ActorId;
+  readonly position: VecXZ;
+  readonly yaw: number;
+  readonly hp: number;
+  readonly maxHp: number;
+}
+
+export interface BattleView {
+  readonly tick: number;
+  readonly runId: string;
+  readonly player: ActorView;
+  readonly enemies: readonly (ActorView & Readonly<{ archetype: "spear-guard" | "saber-bandit" | "archer" }>)[];
+  readonly selectedWeapon: WeaponId;
+  readonly shownWeapon: WeaponId;
+  readonly dodgeReady: boolean;
+  readonly attackPhase: "idle" | "windup" | "active" | "recovery";
+  readonly intents: readonly Intent[];
+  readonly outcome: "running" | "win" | "loss";
+}
+
+export interface NavigationAnchor {
+  readonly id: string;
+  readonly position: VecXZ;
+  readonly seesPlayer: boolean;
+}
+
+export interface EnemyNavigation {
+  readonly actorId: ActorId;
+  readonly seesPlayer: boolean;
+  readonly nextAttackAt: number;
+  readonly reachableAnchors: readonly NavigationAnchor[];
+}
+
+export interface EnemyThinkView {
+  readonly battle: BattleView;
+  readonly navigation: readonly EnemyNavigation[];
+}
+
+export type EnemyDecision =
+  | Readonly<{ kind: "move"; actorId: ActorId; anchorId: string }>
+  | Readonly<{ kind: "telegraph"; intent: Intent }>;
+
+type EventData =
+  | Readonly<{ kind: "intent"; intent: Intent }>
+  | Readonly<{ kind: "equip"; weapon: WeaponId }>
+  | Readonly<{ kind: "attackStart"; attackId: string; weapon: WeaponId }>
+  | Readonly<{ kind: "hit"; attackId: string; targetId: ActorId; damage: number }>
+  | Readonly<{ kind: "parry" | "dodge" | "miss"; attackId: string; targetId: ActorId }>
+  | Readonly<{ kind: "end"; outcome: "win" | "loss" }>;
+
+export type BattleEvent = Readonly<{
+  id: string;
+  tick: number;
+  actorId: ActorId;
+}> & EventData;
+
+export interface BattleEngine<State> {
+  start(setup: EncounterSetup): State;
+  step(state: State, input: InputFrame, enemyDecisions: readonly EnemyDecision[]): Readonly<{
+    state: State;
+    events: readonly BattleEvent[];
+  }>;
+  view(state: State): BattleView;
+  enemyView(state: State): EnemyThinkView;
+}
+
+export type DecideEnemies = (world: EnemyThinkView) => readonly EnemyDecision[];

@@ -1,0 +1,87 @@
+{
+  "ruleset": "yicun-realtime-v2",
+  "ticksPerSecond": 60,
+  "setup": {"encounterId":"duel","seed":1501,"weapons":["sword","spear"]},
+  "cases": [
+    {
+      "id": "spear-reach",
+      "duelStart": {"player":{"position":{"x":0,"z":0},"yaw":0},"guard":{"position":{"x":0,"z":2.1},"yaw":3.141592653589793},"selectedWeapon":"sword"},
+      "throughTick": 30,
+      "inputs": [
+        {"tick":0,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"attack"}]}
+      ],
+      "decisions": [
+        {"tick":0,"decision":{"kind":"telegraph","intent":{"id":"g1","actorId":"guard","kind":"thrust","targetId":"player","aimYaw":3.141592653589793,"startsAt":0,"aimLocksAt":0,"impactAt":24,"interruptibleUntil":18}}}
+      ],
+      "expectEvents": [
+        {"kind":"attackStart","actorId":"player","weapon":"sword"},
+        {"kind":"hit","actorId":"guard","targetId":"player"}
+      ],
+      "absentEvents": [
+        {"kind":"hit","actorId":"player","targetId":"guard"}
+      ]
+    },
+    {
+      "id": "diagonal-attack",
+      "duelStart": {"player":{"position":{"x":0,"z":0},"yaw":0},"guard":{"position":{"x":0,"z":2.1},"yaw":3.141592653589793},"selectedWeapon":"spear"},
+      "throughTick": 30,
+      "inputs": [
+        {"tick":0,"move":{"x":-0.70710678,"z":-0.70710678},"aimYaw":0,"edges":[]},
+        {"tick":5,"move":{"x":-0.70710678,"z":-0.70710678},"aimYaw":0,"edges":[{"kind":"attack"}]}
+      ],
+      "decisions": [
+        {"tick":0,"decision":{"kind":"telegraph","intent":{"id":"g1","actorId":"guard","kind":"thrust","targetId":"player","aimYaw":3.141592653589793,"startsAt":0,"aimLocksAt":0,"impactAt":24,"interruptibleUntil":18}}}
+      ],
+      "expectEvents": [
+        {"kind":"attackStart","actorId":"player","weapon":"spear"},
+        {"kind":"miss","actorId":"guard","targetId":"player"}
+      ],
+      "absentEvents": [
+        {"kind":"hit","actorId":"guard","targetId":"player"}
+      ],
+      "motion": {"fromTick":15,"toTick":20,"deltaSign":{"x":-1,"z":-1}}
+    },
+    {
+      "id": "sword-parry",
+      "duelStart": {"player":{"position":{"x":0,"z":0},"yaw":0},"guard":{"position":{"x":0,"z":1.4},"yaw":3.141592653589793},"selectedWeapon":"sword"},
+      "throughTick": 30,
+      "inputs": [
+        {"tick":0,"move":{"x":0,"z":0},"aimYaw":0,"edges":[]},
+        {"tick":20,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"parry"}]}
+      ],
+      "decisions": [
+        {"tick":0,"decision":{"kind":"telegraph","intent":{"id":"g1","actorId":"guard","kind":"thrust","targetId":"player","aimYaw":3.141592653589793,"startsAt":0,"aimLocksAt":0,"impactAt":24,"interruptibleUntil":18}}}
+      ],
+      "expectEvents": [
+        {"kind":"parry","actorId":"player"}
+      ],
+      "absentEvents": [
+        {"kind":"hit","actorId":"guard","targetId":"player"}
+      ]
+    },
+    {
+      "id": "equip-during-attack",
+      "duelStart": {"player":{"position":{"x":0,"z":0},"yaw":0},"guard":{"position":{"x":0,"z":0.9},"yaw":3.141592653589793},"selectedWeapon":"sword"},
+      "throughTick": 45,
+      "inputs": [
+        {"tick":0,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"attack"}]},
+        {"tick":3,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"equip","weapon":"spear"}]},
+        {"tick":22,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"attack"}]}
+      ],
+      "decisions": [],
+      "expectEvents": [
+        {"kind":"attackStart","actorId":"player","weapon":"sword","tick":0},
+        {"kind":"equip","actorId":"player","weapon":"spear","tick":3},
+        {"kind":"hit","actorId":"player","targetId":"guard","attackStartTick":0},
+        {"kind":"attackStart","actorId":"player","weapon":"spear","tick":25}
+      ],
+      "absentEvents": []
+    }
+  ],
+  "inputExample": {"tick":24,"move":{"x":-0.70710678,"z":-0.70710678},"aimYaw":0,"edges":[{"kind":"equip","weapon":"spear"},{"kind":"attack"}]},
+  "eventExample": [
+    {"id":"duel-1:0","tick":24,"actorId":"player","kind":"equip","weapon":"spear"},
+    {"id":"duel-1:1","tick":24,"actorId":"player","kind":"attackStart","attackId":"p1","weapon":"spear"},
+    {"id":"duel-1:2","tick":35,"actorId":"player","kind":"hit","attackId":"p1","targetId":"guard","damage":32}
+  ]
+}
