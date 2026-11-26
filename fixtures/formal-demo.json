@@ -1,0 +1,25 @@
+{
+  "rulesVersion": "1.5",
+  "profile": "demo-v15",
+  "mode": "campaign",
+  "school": "spear",
+  "seed": 1501,
+  "firstBattleDrawPrefix": ["whip", "spear", "arrow", "returning-whip"],
+  "description": "正式演示预设。先按前缀从枪门正式牌库各移出一张并置于牌堆顶，剩余牌用种子洗牌。returning-whip 对应回风鞭。奖励和后续战斗依正式规则。",
+  "routes": [
+    {
+      "name": "先定身再退",
+      "actions": ["chooseStance:重劲", "play:whip", "play:spear", "endTurn", "chooseStance:重劲", "play:arrow"],
+      "expected": {"firstEnemyAction": "miss", "playerHp": 20, "enemyHp": 0, "phase": "reward"}
+    },
+    {
+      "name": "只退后下一回合反击",
+      "actions": ["chooseStance:重劲", "play:spear", "endTurn", "chooseStance:强劲", "play:returning-whip", "play:arrow"],
+      "expected": {"firstEnemyAction": "hit", "playerHp": 16, "enemyHp": 0, "phase": "reward"}
+    }
+  ],
+  "afterEitherRoute": {
+    "action": "pickReward:第一项合法奖励",
+    "expected": {"battle": 2, "deckSize": 13, "selectedRewardCopies": 1, "distance": "far"}
+  }
+}

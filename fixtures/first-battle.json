@@ -130,6 +130,22 @@
       }
     },
     {
+      "name": "首回合鞭枪箭取胜",
+      "actions": [
+        "play:whip",
+        "play:spear",
+        "play:arrow"
+      ],
+      "expected": {
+        "playerHp": 20,
+        "enemyHp": 0,
+        "distance": "far",
+        "enemyActionCount": 0,
+        "lastAttackDamageBeforeHpClamp": 7,
+        "result": "win"
+      }
+    },
+    {
       "name": "下一回合远距用箭取胜",
       "actions": [
         "play:whip",
