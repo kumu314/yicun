@@ -41,16 +41,24 @@
         <button class="primary" id="enter">入场试兵 <span>→</span></button
         ><small>开发灰盒 · 固定招式陪练</small>
       </section>
+      <div id="danger" role="status"></div>
       <div id="feedback" role="status"></div>
       <pre id="trace" hidden></pre>
       <footer>
-        <div class="equipment">
-          <small>随身兵器</small><span id="sword">1　剑</span
-          ><span id="spear">2　枪</span>
+        <div class="lower-hud">
+          <div class="combat-state" aria-label="战斗状态">
+            <span id="action">候招</span>
+            <span id="dodge">闪步可用</span>
+            <span id="lock-state">未锁定</span>
+          </div>
+          <div class="equipment" aria-label="随身兵器">
+            <span id="sword"><kbd>1</kbd> 剑</span>
+            <span id="spear"><kbd>2</kbd> 枪</span>
+          </div>
         </div>
         <p>
-          WASD 移动　·　左键出招　·　右键拖动转向　·　Shift 闪步　·　F
-          拨枪　·　Esc 暂停
+          WASD 移动　左键出招　右键拖动瞄准　1／2 或滚轮换兵器<br />
+          Shift 闪步　F 拨枪　Q 锁定／解除　Esc 暂停
         </p>
       </footer>
     </main>

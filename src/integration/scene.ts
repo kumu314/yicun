@@ -1,6 +1,5 @@
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { Scene } from "@babylonjs/core/scene";
-import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
@@ -14,6 +13,7 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { threats, sectorMesh } from "./threat";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { BattleView } from "../../contracts/v2/realtime.ts";
+import { makeRearCamera } from "../ui/camera";
 import { obstacles, yard } from "./yard.ts";
 
 export function makeStage(canvas: HTMLCanvasElement) {
@@ -28,9 +28,6 @@ export function makeStage(canvas: HTMLCanvasElement) {
   scene.fogStart = 14;
   scene.fogEnd = 51;
   scene.fogColor = new Color3(0.75, 0.8, 0.76);
-  const camera = new FreeCamera("rear", new Vector3(0, 4, -7), scene);
-  camera.minZ = 0.08;
-  camera.fov = 0.95;
   new HemisphericLight("sky", new Vector3(0, 1, 0), scene).intensity = 0.73;
   new DirectionalLight("sun", new Vector3(-0.5, -1, 0.4), scene).intensity =
     0.46;
@@ -123,7 +120,7 @@ export function makeStage(canvas: HTMLCanvasElement) {
     yard.halfDepth * 2,
     earth,
   );
-  for (const o of obstacles)
+  const blockers = obstacles.map((o) =>
     box(
       o.id,
       o.x,
@@ -133,7 +130,8 @@ export function makeStage(canvas: HTMLCanvasElement) {
       o.height,
       o.depth,
       o.height > 2 ? timber : stone,
-    );
+    ),
+  );
   for (const side of [-1, 1]) {
     box(
       "yard-edge",
@@ -171,7 +169,9 @@ export function makeStage(canvas: HTMLCanvasElement) {
         stone,
       );
   }
-  box("portico-beam", 0, 2.91, 3.9, 5.65, 0.28, 0.66, timber);
+  blockers.push(
+    box("portico-beam", 0, 2.91, 3.9, 5.65, 0.28, 0.66, timber),
+  );
   for (const side of [-1, 1]) {
     const roof = box(
       "portico-eaves",
@@ -184,8 +184,9 @@ export function makeStage(canvas: HTMLCanvasElement) {
       slate,
     );
     roof.rotation.x = side * 0.32;
+    blockers.push(roof);
   }
-  box("ridge", 0, 3.53, 3.9, 6.26, 0.17, 0.2, ink);
+  blockers.push(box("ridge", 0, 3.53, 3.9, 6.26, 0.17, 0.2, ink));
   for (const x of [-1.58, 1.58]) {
     box("lantern-cord", x, 2.62, 3.55, 0.028, 0.55, 0.028, timber);
     cone("lantern", x, 2.27, 3.55, 0.28, 0.28, 0.38, red);
@@ -313,10 +314,15 @@ export function makeStage(canvas: HTMLCanvasElement) {
     f.legs[0].rotation.x = gait;
     f.legs[1].rotation.x = -gait;
   }
-  const cameraTarget = new Vector3();
+  const placeCamera = makeRearCamera(scene, blockers);
   let impactTick = -100;
   let previousIntent: string | undefined;
-  function render(v: BattleView, moving: boolean, strikeYaw: number) {
+  function render(
+    v: BattleView,
+    moving: boolean,
+    strikeYaw: number,
+    viewYaw: number,
+  ) {
     const p = v.player,
       g = v.enemies[0],
       i = v.intents[0];
@@ -347,10 +353,9 @@ export function makeStage(canvas: HTMLCanvasElement) {
       mesh.position.set(g.position.x, 0.036, g.position.z);
       mesh.rotation.y = i.aimYaw;
     }
-    camera.position.set(p.position.x + 1.9, 4.0, p.position.z - 5.5);
-    cameraTarget.set(p.position.x, 0.92, p.position.z + 1.85);
-    camera.setTarget(cameraTarget);
+    const distance = placeCamera(p.position, viewYaw);
     scene.render();
+    return distance;
   }
   return {
     render,

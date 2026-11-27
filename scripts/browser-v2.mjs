@@ -78,6 +78,7 @@ try {
       [sx, sz],
     );
     assert.match(await trace(), /已选 剑　动作 枪 · 出招/);
+    assert.equal(await page.locator("#action").innerText(), "枪 · 出招");
     assert.match(await trace(), /瞄向 0\.384/);
     await page.mouse.down({ button: "left" });
     await page.mouse.up({ button: "right" });
@@ -140,6 +141,52 @@ try {
   await page.keyboard.press("r");
   await next();
   console.log("Left-first chord and blur input cleanup PASS");
+
+  await click("enter");
+  await page.mouse.move(640, 370);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(836, 370);
+  await page.mouse.up({ button: "right" });
+  await page.keyboard.down("w");
+  await next(140);
+  const [rotatedX, rotatedZ] = await position();
+  assert(rotatedX > 0.4 && Math.abs(rotatedZ) < 0.015, "W follows camera heading");
+  await page.mouse.wheel(0, 90);
+  await next(55);
+  assert.match(await trace(), /已选 枪/);
+  await page.keyboard.press("Shift");
+  await next();
+  assert.equal(await page.locator("#dodge").innerText(), "闪步恢复中");
+  await page.keyboard.up("w");
+  await page.keyboard.press("q");
+  await next();
+  assert.match(await trace(), /锁定 guard/);
+  assert.equal(await page.locator("#lock-state").innerText(), "锁定枪手");
+  await page.keyboard.press("q");
+  await next();
+  assert.match(await trace(), /锁定 —/);
+  await page.keyboard.press("r");
+  await next();
+  console.log("Camera-relative movement, wheel, dodge HUD and soft lock PASS");
+
+  await click("enter");
+  await page.keyboard.down("w");
+  await next(1400);
+  await page.keyboard.up("w");
+  const [, farZ] = await position();
+  assert(farZ > 5.6, "player reached the far side of the portico");
+  const distance = async () => Number((await trace()).match(/镜头距 (\d+\.\d+)/)[1]);
+  assert((await distance()) > 5, "camera remains behind the player at the opening");
+  await page.keyboard.down("d");
+  await next(470);
+  await page.keyboard.up("d");
+  const [nearX] = await position();
+  assert(nearX >= 1.8 && nearX <= 2.2, "player aligned behind a pillar");
+  assert((await distance()) < 3, "camera moves in front of the obstructing pillar");
+  await page.keyboard.press("r");
+  await next();
+  console.log("Third-person camera clears portico pillar PASS");
+
   await click("enter");
   await next(950);
   assert.equal(await page.locator("#hp").innerText(), "45");

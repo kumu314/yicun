@@ -26,6 +26,7 @@ header,
 footer,
 .vitals,
 #panel,
+#danger,
 #feedback,
 #trace {
   position: absolute;
@@ -185,6 +186,21 @@ footer {
   background: linear-gradient(transparent, #142423df);
   padding-top: 42px;
 }
+.lower-hud {
+  display: grid;
+  gap: 7px;
+}
+.combat-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 13px;
+  color: #f3edda;
+  font-size: 12px;
+  text-shadow: 0 1px 3px #10201a;
+}
+.combat-state [data-locked="true"] {
+  color: #ffe2a2;
+}
 .equipment {
   display: flex;
   align-items: center;
@@ -206,6 +222,22 @@ footer p {
   line-height: 1.6;
   margin: 0;
   text-align: right;
+}
+#danger {
+  left: 50%;
+  bottom: 22%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  width: max-content;
+  max-width: 88vw;
+  padding: 6px 12px;
+  border-left: 3px solid #a34d3e;
+  background: #f0ecdaef;
+  color: #74392c;
+  font-size: 14px;
+}
+#danger:empty {
+  display: none;
 }
 #feedback {
   pointer-events: none;
@@ -242,8 +274,5 @@ footer p {
   }
   footer p {
     text-align: left;
-  }
-  .equipment small {
-    display: none;
   }
 }
