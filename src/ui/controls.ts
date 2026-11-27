@@ -129,19 +129,19 @@ export function bindControls(
     get aimYaw() {
       return aimYaw;
     },
-    consume(tick: number, viewYaw: number): InputFrame {
+    consume(tick: number, referenceYaw: number, aimYaw: number): InputFrame {
       const x = Number(held.has("KeyD")) - Number(held.has("KeyA"));
       const z = Number(held.has("KeyW")) - Number(held.has("KeyS"));
       const length = Math.max(1, Math.hypot(x, z));
-      const sin = Math.sin(viewYaw);
-      const cos = Math.cos(viewYaw);
+      const sin = Math.sin(referenceYaw);
+      const cos = Math.cos(referenceYaw);
       return {
         tick,
         move: {
           x: (x * cos + z * sin) / length,
           z: (z * cos - x * sin) / length,
         },
-        aimYaw: viewYaw,
+        aimYaw,
         edges: edges.splice(0),
       };
     },

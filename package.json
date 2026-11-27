@@ -15,7 +15,8 @@
     "test": "node scripts/check-v2.mjs && npm run replay && npm run replay:engine && node test/ai/duel.mjs && node test/ai/encounters.mjs"
   },
   "dependencies": {
-    "@babylonjs/core": "8.26.0"
+    "@babylonjs/core": "8.26.0",
+    "@babylonjs/loaders": "8.26.0"
   },
   "devDependencies": {
     "playwright-core": "1.56.1",

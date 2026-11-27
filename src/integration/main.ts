@@ -11,6 +11,7 @@ import {
   type WeaponId,
 } from "../../contracts/v2/realtime.ts";
 import { bindControls } from "../ui/controls";
+import { battleSound } from "../ui/battle-sound";
 import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
 import { combatEngine as engine } from "../engine/index.ts";
@@ -44,8 +45,9 @@ type Replay = Readonly<{ id: string; setup: EncounterSetup; inputs: readonly Inp
 function setText(node: HTMLElement, value: string) {
   if (node.textContent !== value) node.textContent = value;
 }
-function boot() {
-  const stage = makeStage(canvas);
+async function boot() {
+  const stage = await makeStage(canvas);
+  const sound = battleSound();
   const challenge = el<HTMLSelectElement>("challenge");
   const loadout = el("loadout");
   const gear = Array.from(loadout.querySelectorAll<HTMLInputElement>("input"));
@@ -130,6 +132,10 @@ function boot() {
   }
   function begin() {
     if (mode === "ended") reset();
+    const entering = mode === "ready";
+    void sound.unlock().then(() => {
+      if (entering) sound.play("entry");
+    });
     mode = "play";
     clear();
     el("panel").hidden = true;
@@ -137,6 +143,7 @@ function boot() {
   }
   el("enter").onclick = begin;
   el("restart").onclick = reset;
+  el("sound").onclick = () => el("sound").setAttribute("aria-pressed", String(sound.toggle()));
   challenge.addEventListener("change", reset);
   loadout.addEventListener("change", reset);
   el("debug").onclick = () => {
@@ -189,7 +196,8 @@ function boot() {
   }
   function step() {
     const v = engine.view(state);
-    let frame = input.consume(v.tick, viewYaw(v));
+    const aim = viewYaw(v);
+    let frame = input.consume(v.tick, cameraMode === "high" ? 0 : aim, aim);
     if (replay) {
       if (replay.inputs[replayCursor]?.tick === v.tick) replayCursor++;
       const recorded = replay.inputs[replayCursor - 1];
@@ -198,8 +206,15 @@ function boot() {
     lastMove = frame.move;
     const result = engine.step(state, frame, decide(engine.enemyView(state)));
     state = result.state;
+    stage.record(result.events);
     history.push(...result.events);
     for (const e of result.events) {
+      if (e.kind === "intent") {
+        const source = v.enemies.find((enemy) => enemy.id === e.actorId);
+        const angle = source ? yawTo(v.player.position, source.position) - (cameraMode === "high" ? 0 : aim) : 0;
+        sound.play(e.intent.kind, Math.sin(angle));
+      } else if (e.kind === "hit") sound.play("hit");
+      else if (e.kind === "parry" || e.kind === "interrupt") sound.play("parry");
       if (e.kind === "attackStart" && e.actorId === "player") {
         strikeYaw = frame.aimYaw;
         strikeWeapon = e.weapon;
@@ -252,11 +267,12 @@ function boot() {
   function render() {
     const v = engine.view(state);
     const yaw = viewYaw(v);
+    const cameraYaw = cameraMode === "high" ? 0 : yaw;
     const distance = stage.render(
       v,
       mode === "play" && !!(lastMove.x || lastMove.z),
       strikeYaw,
-      yaw,
+      cameraYaw,
       cameraMode,
     );
     reticle.hidden = cameraMode !== "first" || mode !== "play";
@@ -283,7 +299,7 @@ function boot() {
       .map((intent) => {
         const source = v.enemies.find((enemy) => enemy.id === intent.actorId);
         if (!source) return "";
-        const direction = facing(yawTo(v.player.position, source.position) - yaw);
+        const direction = facing(yawTo(v.player.position, source.position) - cameraYaw);
         return `${direction} · ${enemyNames[source.archetype]}${dangerLabels[intent.kind]}`;
       }) : [];
     setText(danger, threats.join("\n"));
@@ -317,6 +333,8 @@ function boot() {
       ].join("\n");
   }
   reset();
+  canvas.dataset.ready = "true";
+  el<HTMLButtonElement>("enter").disabled = false;
   window.addEventListener("resize", stage.resize);
   stage.loop(() => {
     const now = performance.now();
@@ -343,11 +361,10 @@ function facing(angle: number) {
   if (Math.abs(quadrant) === 2) return "后方";
   return quadrant > 0 ? "右侧" : "左侧";
 }
-try {
-  boot();
-} catch (error) {
+el<HTMLButtonElement>("enter").disabled = true;
+void boot().catch((error) => {
   el("headline").textContent = "场景未启动";
-  el("copy").textContent = "请在支持 WebGL 的桌面浏览器打开，并启用图形加速。";
+  el("copy").textContent = "请用支持 WebGL 的桌面浏览器打开完整的离线文件。";
   el("enter").hidden = true;
   console.error(error);
-}
+});

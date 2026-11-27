@@ -36,7 +36,13 @@ try {
   };
   let page = await freshPage();
   const gameUrl = process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href;
-  await page.goto(gameUrl);
+  const openGame = async (url) => {
+    await page.goto(url);
+    await page.locator("#stage[data-ready=true]").waitFor({ timeout: 15000 }).catch((error) => {
+      throw Error(error.message + "\n" + errors.join("\n"), { cause: error });
+    });
+  };
+  await openGame(gameUrl);
   const click = (id) => page.locator("#" + id).click({ force: true });
   const next = async (ms = 34) => {
     await page.clock.runFor(ms);
@@ -283,7 +289,7 @@ try {
     url.hash = `replay=${route.id}`;
     await page.close();
     page = await freshPage({ width: 800, height: 500 });
-    await page.goto(url.href);
+    await openGame(url.href);
     await click("debug");
     await next(60);
     assert.equal(await page.locator("#headline").innerText(), "实战回放");
