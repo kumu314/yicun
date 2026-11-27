@@ -1,0 +1,100 @@
+import type { WeaponId } from "../../contracts/v2/realtime.ts";
+import type { Sector } from "./geometry.ts";
+
+// 起手 / 有效 / 收招（步）与灰盒空间取自 docs/v2/design.md。
+// 剑 7/4/14 合计 25 步，是首轮验收与样例依赖的锚点。
+export type WeaponSpec = Readonly<{
+  windup: number;
+  active: number;
+  recovery: number;
+  min: number;
+  max: number;
+  halfAngle: number;
+  damage: number;
+  kind: "thrust" | "sweep" | "shot";
+}>;
+
+export const weapons: Record<WeaponId, WeaponSpec> = {
+  sword: {
+    windup: 7,
+    active: 4,
+    recovery: 14,
+    min: 0.45,
+    max: 1.55,
+    halfAngle: 0.85,
+    damage: 26,
+    kind: "sweep",
+  },
+  spear: {
+    windup: 11,
+    active: 5,
+    recovery: 22,
+    min: 1.15,
+    max: 3.15,
+    halfAngle: 0.35,
+    damage: 34,
+    kind: "thrust",
+  },
+  whip: {
+    windup: 10,
+    active: 5,
+    recovery: 23,
+    min: 0.6,
+    max: 2.6,
+    halfAngle: 1.5,
+    damage: 18,
+    kind: "sweep",
+  },
+  bow: {
+    windup: 18,
+    active: 1,
+    recovery: 24,
+    min: 3.5,
+    max: 12,
+    halfAngle: 0.12,
+    damage: 24,
+    kind: "shot",
+  },
+};
+
+export function totalTicks(weapon: WeaponId): number {
+  const spec = weapons[weapon];
+  return spec.windup + spec.active + spec.recovery;
+}
+
+export function bladeShape(weapon: WeaponId): Sector {
+  const spec = weapons[weapon];
+  return { near: spec.min, far: spec.max, halfAngle: spec.halfAngle };
+}
+
+export function activeWindow(weapon: WeaponId): Readonly<{ first: number; last: number }> {
+  const spec = weapons[weapon];
+  return { first: spec.windup, last: spec.windup + spec.active - 1 };
+}
+
+// 敌人预告的形状，与黑板预警共用同一组数。
+export const threatShapes: Record<"thrust" | "sweep" | "shot", Sector> = {
+  thrust: { near: 0.72, far: 3.15, halfAngle: 0.28 },
+  sweep: { near: 0, far: 2.6, halfAngle: 1.65 },
+  shot: { near: 3.5, far: 12, halfAngle: 0.12 },
+};
+
+export const threatDamage: Record<"thrust" | "sweep" | "shot", number> = {
+  thrust: 34,
+  sweep: 24,
+  shot: 20,
+};
+
+export const tuning = {
+  playerSpeed: 0.075,
+  enemySpeed: 0.05,
+  dodgeSpeed: 0.2,
+  dodgeTicks: 12,
+  dodgeCooldown: 30,
+  parryWindow: 6,
+  bufferTicks: 6,
+  playerHp: 100,
+  enemyHp: 100,
+  enemyRecover: 20,
+  parryFacing: 0.5,
+} as const;
