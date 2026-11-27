@@ -1,0 +1,121 @@
+import type {
+  InputEdge,
+  InputFrame,
+  WeaponId,
+} from "../../contracts/v2/realtime.ts";
+
+const movement = new Set(["KeyW", "KeyA", "KeyS", "KeyD"]);
+const attackButton = 1;
+const aimButton = 2;
+
+export function bindControls(
+  canvas: HTMLCanvasElement,
+  weapons: readonly WeaponId[],
+  actions: {
+    playing(): boolean;
+    restart(): void;
+    pause(): void;
+    togglePause(): void;
+  },
+) {
+  const held = new Set<string>();
+  const edges: InputEdge[] = [];
+  let aimYaw = 0;
+  let pointerId: number | null = null;
+  let buttons = 0;
+  let lastX = 0;
+
+  function clearPointer() {
+    const captured = pointerId;
+    pointerId = null;
+    buttons = 0;
+    if (captured !== null && canvas.hasPointerCapture(captured)) {
+      canvas.releasePointerCapture(captured);
+    }
+  }
+
+  function updatePointer(event: PointerEvent) {
+    if ((event.buttons & attackButton) && !(buttons & attackButton)) {
+      edges.push({ kind: "attack" });
+    }
+    if (event.buttons & buttons & aimButton) {
+      aimYaw += (event.clientX - lastX) * 0.008;
+    }
+    buttons = event.buttons;
+    lastX = event.clientX;
+    if (!buttons) clearPointer();
+  }
+
+  window.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.code === "KeyR" && !event.repeat) {
+      actions.restart();
+      return;
+    }
+    if (event.code === "Escape" && !event.repeat) {
+      actions.togglePause();
+      return;
+    }
+    if (!actions.playing()) return;
+    if (movement.has(event.code)) {
+      event.preventDefault();
+      held.add(event.code);
+      return;
+    }
+    const weapon = /^Digit([1-4])$/.exec(event.code);
+    const equip = weapon && weapons[Number(weapon[1]) - 1];
+    const dodge = event.code === "ShiftLeft" || event.code === "ShiftRight";
+    const parry = event.code === "KeyF";
+    if (!equip && !dodge && !parry) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (equip) edges.push({ kind: "equip", weapon: equip });
+    if (dodge) edges.push({ kind: "dodge" });
+    if (parry) edges.push({ kind: "parry" });
+  });
+  window.addEventListener("keyup", (event) => held.delete(event.code));
+  canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+  canvas.addEventListener("pointerdown", (event) => {
+    if (!actions.playing() || !event.isPrimary || pointerId !== null) return;
+    if (!(event.buttons & (attackButton | aimButton))) return;
+    canvas.focus({ preventScroll: true });
+    pointerId = event.pointerId;
+    canvas.setPointerCapture(event.pointerId);
+    updatePointer(event);
+  });
+  // Chords change the mask on pointermove and can end capture before all buttons are up.
+  window.addEventListener("pointermove", (event) => {
+    if (event.pointerId === pointerId) updatePointer(event);
+  });
+  window.addEventListener("pointerup", (event) => {
+    if (event.pointerId === pointerId) updatePointer(event);
+  });
+  window.addEventListener("pointercancel", (event) => {
+    if (event.pointerId === pointerId) actions.pause();
+  });
+
+  return {
+    clear() {
+      held.clear();
+      edges.length = 0;
+      clearPointer();
+    },
+    aimAt(yaw: number) {
+      aimYaw = yaw;
+    },
+    get aimYaw() {
+      return aimYaw;
+    },
+    consume(tick: number): InputFrame {
+      const x = Number(held.has("KeyD")) - Number(held.has("KeyA"));
+      const z = Number(held.has("KeyW")) - Number(held.has("KeyS"));
+      const length = Math.max(1, Math.hypot(x, z));
+      return {
+        tick,
+        move: { x: x / length, z: z / length },
+        aimYaw,
+        edges: edges.splice(0),
+      };
+    },
+  };
+}
