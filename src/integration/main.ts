@@ -1,9 +1,6 @@
 import "./style.css";
-import {
-  TICKS_PER_SECOND,
-  type InputEdge,
-  type InputFrame,
-} from "../../contracts/v2/realtime.ts";
+import { TICKS_PER_SECOND } from "../../contracts/v2/realtime.ts";
+import { bindControls } from "../ui/controls";
 import { makeStage } from "./scene";
 import {
   practiceEngine as engine,
@@ -25,22 +22,15 @@ function boot() {
   const stage = makeStage(canvas);
   let state = engine.start(practiceSetup);
   let mode: "ready" | "play" | "paused" | "ended" = "ready";
-  const held = new Set<string>();
-  const edges: InputEdge[] = [];
   let strikeYaw = 0;
-  let yaw = 0,
-    dragging = false,
-    lastX = 0,
-    bank = 0,
+  let bank = 0,
     previousTime = 0,
     until = 0;
   let lastMove = { x: 0, z: 0 };
   let lastEvent = "—",
     message = "";
   function clear() {
-    held.clear();
-    edges.length = 0;
-    dragging = false;
+    input.clear();
     bank = 0;
     previousTime = 0;
     lastMove = { x: 0, z: 0 };
@@ -55,7 +45,7 @@ function boot() {
     clear();
     state = engine.start(practiceSetup);
     mode = "ready";
-    yaw = engine.view(state).player.yaw;
+    input.aimAt(engine.view(state).player.yaw);
     lastEvent = "—";
     message = "";
     until = 0;
@@ -89,77 +79,19 @@ function boot() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pause();
   });
-  const controls = [
-    "KeyW",
-    "KeyA",
-    "KeyS",
-    "KeyD",
-    "Digit1",
-    "Digit2",
-    "ShiftLeft",
-    "ShiftRight",
-    "KeyF",
-  ];
-  window.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
-    if (e.code === "KeyR" && !e.repeat) {
-      reset();
-      return;
-    }
-    if (e.code === "Escape" && !e.repeat) {
+  const input = bindControls(canvas, practiceSetup.weapons, {
+    playing: () => mode === "play",
+    restart: reset,
+    pause,
+    togglePause() {
       if (mode === "paused") begin();
       else pause();
-      return;
-    }
-    if (mode !== "play" || !controls.includes(e.code)) return;
-    e.preventDefault();
-    held.add(e.code);
-    if (e.repeat) return;
-    if (e.code === "Digit1" || e.code === "Digit2")
-      edges.push({
-        kind: "equip",
-        weapon: e.code === "Digit1" ? "sword" : "spear",
-      });
-    if (e.code.startsWith("Shift")) edges.push({ kind: "dodge" });
-    if (e.code === "KeyF") edges.push({ kind: "parry" });
+    },
   });
-  window.addEventListener("keyup", (e) => held.delete(e.code));
-  canvas.oncontextmenu = (e) => e.preventDefault();
-  canvas.onpointerdown = (e) => {
-    if (mode !== "play") return;
-    canvas.focus();
-    if (e.button === 0) edges.push({ kind: "attack" });
-    if (e.button === 2) {
-      dragging = true;
-      lastX = e.clientX;
-      canvas.setPointerCapture(e.pointerId);
-    }
-  };
-  canvas.onpointermove = (e) => {
-    if (dragging) {
-      yaw += (e.clientX - lastX) * 0.008;
-      lastX = e.clientX;
-    }
-  };
-  canvas.onpointerup = (e) => {
-    if (e.button === 2) dragging = false;
-  };
-  canvas.onpointercancel = pause;
-  canvas.onlostpointercapture = () => {
-    dragging = false;
-  };
   function step() {
     const v = engine.view(state);
-    const x = Number(held.has("KeyD")) - Number(held.has("KeyA"));
-    const z = Number(held.has("KeyW")) - Number(held.has("KeyS"));
-    const norm = Math.max(1, Math.hypot(x, z));
-    lastMove = { x: x / norm, z: z / norm };
-    const frame: InputFrame = {
-      tick: v.tick,
-      move: lastMove,
-      aimYaw: yaw,
-      edges: edges.splice(0),
-    };
+    const frame = input.consume(v.tick);
+    lastMove = frame.move;
     const result = engine.step(state, frame, decide(engine.enemyView(state)));
     state = result.state;
     for (const e of result.events) {
@@ -220,7 +152,7 @@ function boot() {
           names[v.shownWeapon] +
           " · " +
           phaseNames[v.attackPhase],
-        "瞄向 " + yaw.toFixed(3),
+        "瞄向 " + input.aimYaw.toFixed(3),
         "最近事件 " + lastEvent,
       ].join("\n");
   }

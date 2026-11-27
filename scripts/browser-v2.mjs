@@ -21,6 +21,7 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({
     viewport: { width: 1100, height: 680 },
+    offline: !process.env.GAME_URL,
   });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -57,12 +58,19 @@ try {
     await page.keyboard.down(h);
     await page.keyboard.down(v);
     await page.keyboard.press("2");
-    await page.mouse.click(640, 370);
+    await page.mouse.move(640, 370);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(672, 370);
+    await page.mouse.down({ button: "left" });
+    await page.mouse.up({ button: "left" });
     await next(120);
     const p = await position();
     assert.deepEqual(p.map(Math.sign), [sx, sz]);
     assert.match(await trace(), /已选 枪　动作 枪 · 起手/);
+    assert.match(await trace(), /瞄向 0\.256/);
+    assert.match(await trace(), /player attackStart/);
     await page.keyboard.press("1");
+    await page.mouse.move(688, 370);
     await next(110);
     const q = await position();
     assert.deepEqual(
@@ -70,12 +78,13 @@ try {
       [sx, sz],
     );
     assert.match(await trace(), /已选 剑　动作 枪 · 出招/);
-    await page.mouse.move(640, 370);
-    await page.mouse.down({ button: "right" });
-    await page.mouse.move(672, 370);
+    assert.match(await trace(), /瞄向 0\.384/);
+    await page.mouse.down({ button: "left" });
     await page.mouse.up({ button: "right" });
+    await page.mouse.move(720, 370);
+    await page.mouse.up({ button: "left" });
     await next(34);
-    assert.match(await trace(), /瞄向 0\.256/);
+    assert.match(await trace(), /瞄向 0\.384/);
     const r = await position();
     assert.deepEqual(
       r.map((n, i) => Math.sign(n - q[i])),
@@ -99,13 +108,38 @@ try {
       h +
         "+" +
         v +
-        " spear while moving " +
+        " aim and spear while moving " +
         p +
         " -> " +
         q +
         "; switch during strike, pause/resume, retry PASS",
     );
   }
+  await click("enter");
+  await page.mouse.move(640, 370);
+  await page.mouse.down({ button: "left" });
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(656, 370);
+  await page.mouse.up({ button: "left" });
+  await page.mouse.move(672, 370);
+  await next(60);
+  assert.match(await trace(), /瞄向 0\.256/);
+  assert.match(await trace(), /player attackStart/);
+  await page.keyboard.down("w");
+  await page.keyboard.press("2");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  assert.equal(await page.locator("#headline").innerText(), "歇手");
+  await click("enter");
+  await page.mouse.move(704, 370);
+  await page.mouse.up({ button: "right" });
+  await next(100);
+  assert.deepEqual(await position(), [0, 0]);
+  assert.match(await trace(), /已选 剑/);
+  assert.match(await trace(), /瞄向 0\.256/);
+  await page.keyboard.up("w");
+  await page.keyboard.press("r");
+  await next();
+  console.log("Left-first chord and blur input cleanup PASS");
   await click("enter");
   await next(950);
   assert.equal(await page.locator("#hp").innerText(), "45");
@@ -125,7 +159,7 @@ try {
   assert.equal(await page.locator("#headline").innerText(), "过关");
   assert.deepEqual(errors, []);
   console.log(
-    "Chrome " +
+    "Chromium " +
       browser.version() +
       "; loss, retry and repositioned spear victory PASS; 0 browser errors",
   );

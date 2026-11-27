@@ -12,3 +12,4 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: CHROME_PATH="$(command -v google-chrome)" node scripts/browser-v2.mjs
