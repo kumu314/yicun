@@ -19,18 +19,22 @@ const browser = await chromium.launch({
   args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
 });
 try {
-  const page = await browser.newPage({
-    viewport: { width: 1100, height: 680 },
-    offline: !process.env.GAME_URL,
-  });
   const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(msg.text());
-  });
-  const epoch = new Date("2026-01-01T00:00:00Z");
-  await page.clock.install({ time: epoch });
-  await page.clock.pauseAt(new Date(+epoch + 1000));
+  const freshPage = async (viewport = { width: 1100, height: 680 }) => {
+    const page = await browser.newPage({
+      viewport,
+      offline: !process.env.GAME_URL,
+    });
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    const epoch = new Date("2026-01-01T00:00:00Z");
+    await page.clock.install({ time: epoch });
+    await page.clock.pauseAt(new Date(+epoch + 1000));
+    return page;
+  };
+  let page = await freshPage();
   const gameUrl = process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href;
   await page.goto(gameUrl);
   const click = (id) => page.locator("#" + id).click({ force: true });
@@ -277,7 +281,8 @@ try {
   for (const route of routes) {
     const url = new URL(gameUrl);
     url.hash = `replay=${route.id}`;
-    await page.goto("about:blank");
+    await page.close();
+    page = await freshPage({ width: 800, height: 500 });
     await page.goto(url.href);
     await click("debug");
     await next(60);
