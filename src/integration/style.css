@@ -98,6 +98,10 @@ footer small,
   padding: 8px 13px;
   border-radius: 2px;
 }
+#sound[aria-pressed="false"] {
+  opacity: 0.65;
+  text-decoration: line-through;
+}
 kbd {
   font: 11px monospace;
   opacity: 0.72;

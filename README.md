@@ -10,6 +10,8 @@
 
 [双敌与四敌的固定输入](fixtures/v2/encounters.json)随构建一起打包。给试玩地址加 `#replay=pair-spear`、`#replay=four-sword-spear` 或 `#replay=four-bow-whip`，即可播放相应的无伤回放。`npm test` 验证回放终态与结算事件。
 
+角色、兵器和驿站 GLB 内嵌在单文件构建中。美术源工程记录了动作帧、武器挂点和柱墙尺寸。 [美术交接](art/README.md)
+
 仓库根目录用 Node.js 22.18 或更新版执行 `node scripts/check-v2.mjs`，可查文档链接和场景样例。浏览器首轮灰盒由 [#9](https://github.com/kumu314/yicun/issues/9) 维护。安装依赖用 `npm ci`，运行用 `npm run dev`。构建用 `npm run build`，双击生成的 `dist/index.html` 可离线试玩。运行 `npm test` 检查共享样例与固定回放。安装有 Chrome 的电脑可运行 `node scripts/browser-v2.mjs` 对构建执行键鼠测试，可用 `CHROME_PATH` 指定浏览器。提交约定见 [CONTRIBUTING](CONTRIBUTING.md)。
 
 ## 回合制原版
