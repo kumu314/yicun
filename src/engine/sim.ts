@@ -20,6 +20,7 @@ import { blocksLine, slideWalk } from "./yard.ts";
 import {
   activeWindow,
   bladeShape,
+  guardSweepDamage,
   threatDamage,
   threatShapes,
   totalTicks,
@@ -130,7 +131,7 @@ export const combatEngine: BattleEngine<CombatState> = {
 
   view(state: CombatState): BattleView {
     const strike = state.strike;
-    const phase = strike ? phaseOf(strike, state.tick) : "idle";
+    const phase = strike ? phaseOf(strike, state.tick - 1) : "idle";
     return {
       tick: state.tick,
       runId: state.runId,
@@ -154,7 +155,7 @@ export const combatEngine: BattleEngine<CombatState> = {
         strike && phase !== "recovery" ? strike.weapon : state.selectedWeapon,
       dodgeReady: state.tick >= state.player.dodgeReadyAt,
       attackPhase: phase,
-      intents: state.intents.filter((intent) => intent.impactAt > state.tick),
+      intents: state.intents,
       outcome: state.outcome,
     };
   },
@@ -195,7 +196,7 @@ export const combatEngine: BattleEngine<CombatState> = {
     let bufferedAttackAt = state.bufferedAttackAt;
     let strike = state.strike;
     let attackSeq = state.attackSeq;
-    let intents: Intent[] = [...state.intents];
+    const intents: Intent[] = [...state.intents];
     const player = { ...state.player };
     const enemies: EnemyState[] = state.enemies.map((enemy) => ({ ...enemy }));
 
@@ -215,7 +216,7 @@ export const combatEngine: BattleEngine<CombatState> = {
     const wantsDodge = pressed("dodge") && tick >= player.dodgeReadyAt;
     if (wantsDodge) {
       const heading =
-        direction ?? { x: Math.sin(player.yaw), z: Math.cos(player.yaw) };
+        direction ?? { x: Math.sin(input.aimYaw), z: Math.cos(input.aimYaw) };
       player.dodgeReadyAt = tick + tuning.dodgeCooldown;
       player.dodgeUntil = tick + tuning.dodgeTicks;
       player.dodgeOrigin = { ...player.position };
@@ -243,8 +244,15 @@ export const combatEngine: BattleEngine<CombatState> = {
       const intent = decision.intent;
       const enemy = enemies.find((item) => item.id === intent.actorId);
       if (!enemy || enemy.hp <= 0) continue;
-      if (tick < enemy.nextAttackAt) continue;
+      if (
+        tick < enemy.nextAttackAt ||
+        intent.targetId !== "player" ||
+        intent.startsAt !== tick ||
+        intent.aimLocksAt < tick ||
+        intent.impactAt < intent.aimLocksAt
+      ) continue;
       intents.push(intent);
+      enemy.anchorId = null;
       enemy.yaw = intent.aimYaw;
       enemy.nextAttackAt = intent.impactAt + tuning.enemyRecover;
       emit(enemy.id, { kind: "intent", intent });
@@ -335,26 +343,19 @@ export const combatEngine: BattleEngine<CombatState> = {
 
     // 6. 结算敌人已经到点的刺击、横扫与箭。
     const pending: Intent[] = [];
-    for (const intent of intents) {
-      if (intent.impactAt !== tick) {
+    for (const proposed of intents) {
+      const source = enemies.find((enemy) => enemy.id === proposed.actorId);
+      if (!source || source.hp <= 0) continue;
+      let intent = proposed;
+      if (proposed.startsAt < tick && tick <= proposed.aimLocksAt) {
+        intent = { ...proposed, aimYaw: yawTo(source.position, player.position) };
+        source.yaw = intent.aimYaw;
+      }
+      if (intent.impactAt > tick) {
         pending.push(intent);
         continue;
       }
-      const source = enemies.find((enemy) => enemy.id === intent.actorId);
-      if (!source || source.hp <= 0) continue;
       const shape = threatShapes[intent.kind];
-      const frontal =
-        Math.cos(angleGap(yawTo(player.position, source.position), player.yaw)) >=
-        tuning.parryFacing;
-      const parried =
-        intent.kind === "thrust" &&
-        tick <= player.parryUntil &&
-        frontal &&
-        gap(player.position, source.position) <= shape.far;
-      if (parried) {
-        emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
-        continue;
-      }
       const reaches =
         insideSector(source.position, player.position, intent.aimYaw, shape) &&
         !(intent.kind === "shot" && blocksLine(source.position, player.position));
@@ -368,7 +369,17 @@ export const combatEngine: BattleEngine<CombatState> = {
         else emit(source.id, { kind: "miss", attackId: intent.id, targetId: "player" });
         continue;
       }
-      const damage = Math.min(threatDamage[intent.kind], player.hp);
+      const frontal =
+        Math.cos(angleGap(yawTo(player.position, source.position), player.yaw)) >=
+        tuning.parryFacing;
+      if (intent.kind === "thrust" && tick <= player.parryUntil && frontal) {
+        player.parryUntil = -1;
+        emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
+        continue;
+      }
+      const power = intent.kind === "sweep" && source.archetype === "spear-guard"
+        ? guardSweepDamage : threatDamage[intent.kind];
+      const damage = Math.min(power, player.hp);
       player.hp -= damage;
       emit(source.id, {
         kind: "hit",

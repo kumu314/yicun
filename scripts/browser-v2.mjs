@@ -39,6 +39,15 @@ try {
     await page.clock.runFor(ms);
   };
   const trace = () => page.locator("#trace").innerText();
+  const tick = async () => Number((await trace()).match(/固定步 (\d+)/)[1]);
+  const atTick = async (target) => {
+    let current = await tick();
+    for (let attempts = 0; current < target && attempts < 20; attempts++) {
+      await next(Math.max(8, Math.floor((target - current - 1) * 1000 / 60)));
+      current = await tick();
+    }
+    assert.equal(current, target);
+  };
   const position = async () => {
     const m = (await trace()).match(/位置 ([-\d.]+) \/ ([-\d.]+)/);
     return m.slice(1).map(Number);
@@ -188,22 +197,57 @@ try {
   console.log("Third-person camera clears portico pillar PASS");
 
   await click("enter");
+  await page.keyboard.press("q");
+  await page.keyboard.press("2");
+  await page.mouse.click(640, 370);
+  await atTick(5);
+  const beforeCamera = await position();
+  const hpBeforeCamera = await page.locator("#hp").innerText();
+  await page.keyboard.press("v");
+  await atTick(6);
+  assert.match(await trace(), /镜头 第一人称/);
+  assert.match(await trace(), /锁定 guard/);
+  assert.match(await trace(), /瞄向 0\.000/);
+  assert.match(await trace(), /动作 枪 · 起手/);
+  assert.equal(await page.locator("#reticle").isVisible(), true);
+  assert.equal(await page.locator("#hp").innerText(), hpBeforeCamera);
+  assert.deepEqual(await position(), beforeCamera);
+  await page.keyboard.press("v");
+  await atTick(7);
+  assert.match(await trace(), /镜头 第三人称/);
+  assert.match(await trace(), /锁定 guard/);
+  await page.keyboard.press("r");
+  await next();
+  console.log("First-person round trip preserves aim, lock, health and attack PASS");
+
+  await click("enter");
   await next(950);
-  assert.equal(await page.locator("#hp").innerText(), "45");
+  assert.equal(await page.locator("#hp").innerText(), "48");
   await next(1000);
   assert.equal(await page.locator("#headline").innerText(), "再会一招");
   await click("enter");
-  await next(80);
-  assert.equal(await page.locator("#hp").innerText(), "100");
-  await page.keyboard.down("s");
+  await next(17);
+  assert.equal(await tick(), 0);
   await page.keyboard.press("2");
-  await next(160);
+  await page.keyboard.down("s");
+  await page.mouse.click(640, 370);
+  await atTick(20);
   await page.keyboard.up("s");
-  for (let n = 0; n < 17 && (await page.locator("#panel").isHidden()); n++) {
-    await page.mouse.click(640, 370);
-    await next(160);
-  }
+  await atTick(32);
+  await page.keyboard.down("w");
+  await atTick(39);
+  await page.mouse.click(640, 370);
+  await atTick(40);
+  await page.keyboard.up("w");
+  await atTick(61);
+  await page.keyboard.down("s");
+  await atTick(67);
+  await page.keyboard.up("s");
+  await atTick(78);
+  await page.mouse.click(640, 370);
+  await atTick(90);
   assert.equal(await page.locator("#headline").innerText(), "过关");
+  assert.equal(await page.locator("#hp").innerText(), "100");
   assert.deepEqual(errors, []);
   console.log(
     "Chromium " +

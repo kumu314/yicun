@@ -1,3 +1,5 @@
+import type { Sector } from "../engine/geometry.ts";
+
 // Local practice guard only. Coordinates use metres from the guard, zero yaw along +Z.
 export const threats = {
   thrust: { near: 0.72, far: 3.15, halfAngle: 0.28 },
@@ -7,7 +9,7 @@ export function sectorMesh({
   near,
   far,
   halfAngle,
-}: (typeof threats)[keyof typeof threats]) {
+}: Sector) {
   const positions: number[] = [],
     indices: number[] = [];
   const segments = 64;

@@ -3,16 +3,15 @@ import {
   TICKS_PER_SECOND,
   type ActorId,
   type BattleView,
+  type EncounterSetup,
   type VecXZ,
   type WeaponId,
 } from "../../contracts/v2/realtime.ts";
 import { bindControls } from "../ui/controls";
+import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
-import {
-  practiceEngine as engine,
-  practiceOpponent as decide,
-  practiceSetup,
-} from "./practice";
+import { combatEngine as engine } from "../engine/index.ts";
+import { createOpponents } from "../ai/opponents.ts";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -29,16 +28,20 @@ const enemyNames = {
   "saber-bandit": "刀兵",
   archer: "弓手",
 };
+const setup: EncounterSetup = { encounterId: "duel", seed: 1501, weapons: ["sword", "spear"] };
+const cameraNames = { rear: "第三人称", first: "第一人称" };
 function setText(node: HTMLElement, value: string) {
   if (node.textContent !== value) node.textContent = value;
 }
 function boot() {
   const stage = makeStage(canvas);
-  let state = engine.start(practiceSetup);
+  let state = engine.start(setup);
+  let decide = createOpponents();
   let mode: "ready" | "play" | "paused" | "ended" = "ready";
   let strikeYaw = 0;
   let strikeWeapon: WeaponId = "sword";
   let lockId: ActorId | null = null;
+  let cameraMode: CameraMode = "rear";
   let bank = 0,
     previousTime = 0,
     until = 0;
@@ -59,16 +62,18 @@ function boot() {
   }
   function reset() {
     clear();
-    state = engine.start(practiceSetup);
+    state = engine.start(setup);
+    decide = createOpponents();
     mode = "ready";
     lockId = null;
+    cameraMode = "rear";
     input.aimAt(engine.view(state).player.yaw);
     lastEvent = "—";
     message = "";
     until = 0;
     panel(
       "试兵",
-      "枪手扼住了山门。等他亮出枪路，向左后方让开半步，再换枪回刺。",
+      "等枪手亮出枪路，斜移后回刺。遇到贴身横扫，先拉开距离。",
       "入场试兵 →",
     );
   }
@@ -96,7 +101,7 @@ function boot() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pause();
   });
-  const input = bindControls(canvas, practiceSetup.weapons, {
+  const input = bindControls(canvas, setup.weapons, {
     playing: () => mode === "play",
     restart: reset,
     pause,
@@ -105,6 +110,9 @@ function boot() {
       else pause();
     },
     selectedWeapon: () => engine.view(state).selectedWeapon,
+    switchCamera() {
+      cameraMode = cameraMode === "rear" ? "first" : "rear";
+    },
     toggleLock() {
       const v = engine.view(state);
       const target = lockedTarget(v);
@@ -172,7 +180,8 @@ function boot() {
     feedback = el("feedback"),
     action = el("action"),
     dodge = el("dodge"),
-    lock = el("lock-state");
+    lock = el("lock-state"),
+    reticle = el("reticle");
   function render() {
     const v = engine.view(state),
       i = v.intents[0];
@@ -182,7 +191,9 @@ function boot() {
       mode === "play" && !!(lastMove.x || lastMove.z),
       strikeYaw,
       yaw,
+      cameraMode,
     );
+    reticle.hidden = cameraMode !== "first" || mode !== "play";
     el("hp").textContent = String((hpbar.value = v.player.hp));
     el("enemyHp").textContent = String((enemybar.value = v.enemies[0].hp));
     el("sword").classList.toggle("selected", v.selectedWeapon === "sword");
@@ -219,6 +230,7 @@ function boot() {
           " · " +
           phaseNames[v.attackPhase],
         "瞄向 " + yaw.toFixed(3),
+        "镜头 " + cameraNames[cameraMode],
         "镜头距 " + distance.toFixed(2),
         "锁定 " + (target?.id ?? "—"),
         "最近事件 " + lastEvent,

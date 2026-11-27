@@ -17,6 +17,7 @@ export function bindControls(
     pause(): void;
     togglePause(): void;
     toggleLock(): void;
+    switchCamera(): void;
     selectedWeapon(): WeaponId;
   },
 ) {
@@ -69,13 +70,15 @@ export function bindControls(
     const dodge = event.code === "ShiftLeft" || event.code === "ShiftRight";
     const parry = event.code === "KeyF";
     const lock = event.code === "KeyQ";
-    if (!equip && !dodge && !parry && !lock) return;
+    const camera = event.code === "KeyV";
+    if (!equip && !dodge && !parry && !lock && !camera) return;
     event.preventDefault();
     if (event.repeat) return;
     if (equip) edges.push({ kind: "equip", weapon: equip });
     if (dodge) edges.push({ kind: "dodge" });
     if (parry) edges.push({ kind: "parry" });
     if (lock) actions.toggleLock();
+    if (camera) actions.switchCamera();
   });
   window.addEventListener("keyup", (event) => held.delete(event.code));
   canvas.addEventListener(
