@@ -9,125 +9,352 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
-import { CreateDisc } from "@babylonjs/core/Meshes/Builders/discBuilder";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import { threats, sectorMesh } from "./threat";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { BattleView } from "../../contracts/v2/realtime.ts";
 import { obstacles, yard } from "./yard.ts";
 
 export function makeStage(canvas: HTMLCanvasElement) {
-  const engine = new Engine(canvas, true, { stencil: true, powerPreference: "high-performance" });
+  const engine = new Engine(canvas, true, {
+    stencil: true,
+    powerPreference: "high-performance",
+  });
   engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio, 1.5));
   const scene = new Scene(engine);
-  scene.clearColor = new Color4(0.82,0.85,0.81,1);
+  scene.clearColor = new Color4(0.82, 0.85, 0.81, 1);
   scene.fogMode = Scene.FOGMODE_LINEAR;
-  scene.fogStart = 14; scene.fogEnd = 51; scene.fogColor = new Color3(.75,.8,.76);
-  const camera = new FreeCamera("rear", new Vector3(0,4,-7), scene);
-  camera.minZ = 0.08; camera.fov = 0.95;
-  new HemisphericLight("sky", new Vector3(0,1,0), scene).intensity = 0.73;
-  new DirectionalLight("sun", new Vector3(-0.5,-1,.4), scene).intensity = 0.46;
+  scene.fogStart = 14;
+  scene.fogEnd = 51;
+  scene.fogColor = new Color3(0.75, 0.8, 0.76);
+  const camera = new FreeCamera("rear", new Vector3(0, 4, -7), scene);
+  camera.minZ = 0.08;
+  camera.fov = 0.95;
+  new HemisphericLight("sky", new Vector3(0, 1, 0), scene).intensity = 0.73;
+  new DirectionalLight("sun", new Vector3(-0.5, -1, 0.4), scene).intensity =
+    0.46;
   function material(name: string, hex: string) {
-    const mat = new StandardMaterial(name,scene); mat.diffuseColor=Color3.FromHexString(hex);
-    mat.specularColor=Color3.Black(); return mat;
+    const mat = new StandardMaterial(name, scene);
+    mat.diffuseColor = Color3.FromHexString(hex);
+    mat.specularColor = Color3.Black();
+    return mat;
   }
-  const ink = material("charcoal","#343F3C"), slate=material("tile","#515F5B");
-  const stone=material("stone","#ADB1A0"), paper=material("linen","#E5D9BA");
-  const earth=material("packed-earth","#C5BDA4"), red=material("vermilion","#AB4334");
-  const timber=material("aged-timber","#6E6050"), blue=material("teal-robe","#384F53");
-  const iron=material("steel","#C1CDCA"), shadow=material("contact-shadow","#928F7C");
-  function box(name:string,x:number,y:number,z:number,w:number,h:number,d:number,mat:StandardMaterial,parent?:TransformNode) {
-    const m=CreateBox(name,{width:w,height:h,depth:d},scene); m.position.set(x,y,z); m.material=mat;
-    if(parent) m.parent=parent; return m;
+  const ink = material("charcoal", "#343F3C"),
+    slate = material("tile", "#515F5B");
+  const stone = material("stone", "#ADB1A0"),
+    paper = material("linen", "#E5D9BA");
+  const earth = material("packed-earth", "#C5BDA4"),
+    red = material("vermilion", "#AB4334");
+  const timber = material("aged-timber", "#6E6050"),
+    blue = material("teal-robe", "#384F53");
+  const iron = material("steel", "#C1CDCA"),
+    shadow = material("contact-shadow", "#928F7C");
+  function box(
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    mat: StandardMaterial,
+    parent?: TransformNode,
+  ) {
+    const m = CreateBox(name, { width: w, height: h, depth: d }, scene);
+    m.position.set(x, y, z);
+    m.material = mat;
+    if (parent) m.parent = parent;
+    return m;
   }
-  function cone(name:string,x:number,y:number,z:number,bottom:number,top:number,h:number,mat:StandardMaterial,segments=8,parent?:TransformNode) {
-    const m=CreateCylinder(name,{diameterBottom:bottom,diameterTop:top,height:h,tessellation:segments},scene);
-    m.position.set(x,y,z); m.material=mat; if(parent) m.parent=parent; return m;
+  function cone(
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    bottom: number,
+    top: number,
+    h: number,
+    mat: StandardMaterial,
+    segments = 8,
+    parent?: TransformNode,
+  ) {
+    const m = CreateCylinder(
+      name,
+      {
+        diameterBottom: bottom,
+        diameterTop: top,
+        height: h,
+        tessellation: segments,
+      },
+      scene,
+    );
+    m.position.set(x, y, z);
+    m.material = mat;
+    if (parent) m.parent = parent;
+    return m;
   }
-  function oval(name:string,x:number,y:number,z:number,w:number,h:number,d:number,mat:StandardMaterial,parent?:TransformNode) {
-    const m=CreateSphere(name,{segments:10,diameter:1},scene); m.scaling.set(w,h,d); m.position.set(x,y,z);
-    m.material=mat; if(parent) m.parent=parent; return m;
+  function oval(
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    mat: StandardMaterial,
+    parent?: TransformNode,
+  ) {
+    const m = CreateSphere(name, { segments: 10, diameter: 1 }, scene);
+    m.scaling.set(w, h, d);
+    m.position.set(x, y, z);
+    m.material = mat;
+    if (parent) m.parent = parent;
+    return m;
   }
-  box("mountain-path",0,-.32,0,120,.45,110,stone);
-  box("courtyard",0,-.085,0,yard.halfWidth*2,.17,yard.halfDepth*2,earth);
-  for(const o of obstacles) box(o.id,o.x,o.height/2,o.z,o.width,o.height,o.depth,o.height>2?timber:stone);
-  for(const side of [-1,1]) {
-    box("yard-edge",side*yard.halfWidth,.05,0,.15,.1,yard.halfDepth*2,slate);
-    box("end-cap",0,.05,side*yard.halfDepth,yard.halfWidth*2,.1,.15,slate);
-    box("lintel",side*1.65,2.57,3.9,.85,.18,.65,timber).rotation.z=side*.42;
+  box("mountain-path", 0, -0.32, 0, 120, 0.45, 110, stone);
+  box(
+    "courtyard",
+    0,
+    -0.085,
+    0,
+    yard.halfWidth * 2,
+    0.17,
+    yard.halfDepth * 2,
+    earth,
+  );
+  for (const o of obstacles)
+    box(
+      o.id,
+      o.x,
+      o.height / 2,
+      o.z,
+      o.width,
+      o.height,
+      o.depth,
+      o.height > 2 ? timber : stone,
+    );
+  for (const side of [-1, 1]) {
+    box(
+      "yard-edge",
+      side * yard.halfWidth,
+      0.05,
+      0,
+      0.15,
+      0.1,
+      yard.halfDepth * 2,
+      slate,
+    );
+    box(
+      "end-cap",
+      0,
+      0.05,
+      side * yard.halfDepth,
+      yard.halfWidth * 2,
+      0.1,
+      0.15,
+      slate,
+    );
+    box("lintel", side * 1.65, 2.57, 3.9, 0.85, 0.18, 0.65, timber).rotation.z =
+      side * 0.42;
   }
-  for (let i=0;i<11;i++) {
-    for (const side of [-1,1]) box("stone-path-edge",side*2.85,.011,-5.0+i*.92,.15,.022,.55,stone);
+  for (let i = 0; i < 11; i++) {
+    for (const side of [-1, 1])
+      box(
+        "stone-path-edge",
+        side * 2.85,
+        0.011,
+        -5.0 + i * 0.92,
+        0.15,
+        0.022,
+        0.55,
+        stone,
+      );
   }
-  box("portico-beam",0,2.91,3.9,5.65,.28,.66,timber);
-  for(const side of [-1,1]){
-    const roof=box("portico-eaves",0,3.30,3.90+side*.44,6.1,.19,1.1,slate);
-    roof.rotation.x=side*.32;
+  box("portico-beam", 0, 2.91, 3.9, 5.65, 0.28, 0.66, timber);
+  for (const side of [-1, 1]) {
+    const roof = box(
+      "portico-eaves",
+      0,
+      3.3,
+      3.9 + side * 0.44,
+      6.1,
+      0.19,
+      1.1,
+      slate,
+    );
+    roof.rotation.x = side * 0.32;
   }
-  box("ridge",0,3.53,3.9,6.26,.17,.2,ink);
-  for(const x of [-1.58,1.58]) {
-    box("lantern-cord",x,2.62,3.55,.028,.55,.028,timber);
-    cone("lantern",x,2.27,3.55,.28,.28,.38,red);
-    box("lantern-base",x,2.06,3.55,.25,.06,.25,ink);
+  box("ridge", 0, 3.53, 3.9, 6.26, 0.17, 0.2, ink);
+  for (const x of [-1.58, 1.58]) {
+    box("lantern-cord", x, 2.62, 3.55, 0.028, 0.55, 0.028, timber);
+    cone("lantern", x, 2.27, 3.55, 0.28, 0.28, 0.38, red);
+    box("lantern-base", x, 2.06, 3.55, 0.25, 0.06, 0.25, ink);
   }
   // Scenery beyond the walkable court. It never enters simulation collision.
-  const mists=["#677C78","#81948C","#9CAA9E"].map((c,i)=>material("ridge-"+i,c));
-  for(let i=0;i<39;i++){
-    const angle=i*2.39996, radius=20+(i%3)*7, h=8+((i*17)%9);
-    const peak=cone("distant-crag",Math.sin(angle)*radius,h*.36-2,Math.cos(angle)*radius,10+(i%5)*1.7,1,h,mists[i%3],5);
-    peak.rotation.z=Math.sin(i*7)*.20; peak.rotation.y=angle;
+  const mists = ["#677C78", "#81948C", "#9CAA9E"].map((c, i) =>
+    material("ridge-" + i, c),
+  );
+  for (let i = 0; i < 39; i++) {
+    const angle = i * 2.39996,
+      radius = 20 + (i % 3) * 7,
+      h = 8 + ((i * 17) % 9);
+    const peak = cone(
+      "distant-crag",
+      Math.sin(angle) * radius,
+      h * 0.36 - 2,
+      Math.cos(angle) * radius,
+      10 + (i % 5) * 1.7,
+      1,
+      h,
+      mists[i % 3],
+      5,
+    );
+    peak.rotation.z = Math.sin(i * 7) * 0.2;
+    peak.rotation.y = angle;
   }
-  for(const x of [-8,8.5,-11,11]) {
-    const z=x<0?5:9;
-    box("pine-trunk",x,2.2,z,.28,4.4,.3,timber).rotation.z=.10;
-    for(let i=0;i<4;i++) oval("pine-canopy",x+.45*Math.sin(i*1.9),2.7+i*.55,z,3-i*.48,.8,1.4,ink);
+  for (const x of [-8, 8.5, -11, 11]) {
+    const z = x < 0 ? 5 : 9;
+    box("pine-trunk", x, 2.2, z, 0.28, 4.4, 0.3, timber).rotation.z = 0.1;
+    for (let i = 0; i < 4; i++)
+      oval(
+        "pine-canopy",
+        x + 0.45 * Math.sin(i * 1.9),
+        2.7 + i * 0.55,
+        z,
+        3 - i * 0.48,
+        0.8,
+        1.4,
+        ink,
+      );
   }
-  function fighter(label:string, robe:StandardMaterial, enemy:boolean) {
-    const root=new TransformNode(label,scene);
-    oval("foot-shadow",0,.022,0,.75,.025,.48,shadow,root);
-    const legs=[-.15,.15].map(x=>box("boot",x,.25,0,.18,.50,.22,ink,root));
-    cone("robe",0,.82,0,.66,.40,.86,robe,8,root);
-    box("sash",0,.91,0,.49,.095,.39,enemy?ink:red,root);
-    oval("head",0,1.46,0,.35,.43,.35,paper,root);
-    cone("hat",0,1.71,0,enemy?.47:.85,.09,.24,enemy?ink:timber,10,root);
-    box("left-sleeve",-.26,1.08,.10,.18,.44,.22,robe,root).rotation.x=-.36;
-    const hand=new TransformNode("practice-hand",scene); hand.parent=root; hand.position.set(.27,1.07,.14);
-    box("right-sleeve",0,.01,.02,.2,.24,.32,robe,hand);
-    const shaft=box("shaft",0,0,.65,.045,.045,1.85,timber,hand);
-    const blade=cone("point",0,0,1.64,.12,0,.32,iron,4,hand); blade.rotation.x=Math.PI/2;
-    const sword=box("sword",0,0,.52,.09,.048,.89,iron,hand);
-    const hilt=box("guard",0,0,.10,.22,.07,.06,timber,hand);
-    return {root,legs,hand,shaft,blade,sword,hilt};
+  function fighter(label: string, robe: StandardMaterial, enemy: boolean) {
+    const root = new TransformNode(label, scene);
+    oval("foot-shadow", 0, 0.022, 0, 0.75, 0.025, 0.48, shadow, root);
+    const legs = [-0.15, 0.15].map((x) =>
+      box("boot", x, 0.25, 0, 0.18, 0.5, 0.22, ink, root),
+    );
+    cone("robe", 0, 0.82, 0, 0.66, 0.4, 0.86, robe, 8, root);
+    box("sash", 0, 0.91, 0, 0.49, 0.095, 0.39, enemy ? ink : red, root);
+    oval("head", 0, 1.46, 0, 0.35, 0.43, 0.35, paper, root);
+    cone(
+      "hat",
+      0,
+      1.71,
+      0,
+      enemy ? 0.47 : 0.85,
+      0.09,
+      0.24,
+      enemy ? ink : timber,
+      10,
+      root,
+    );
+    box(
+      "left-sleeve",
+      -0.26,
+      1.08,
+      0.1,
+      0.18,
+      0.44,
+      0.22,
+      robe,
+      root,
+    ).rotation.x = -0.36;
+    const hand = new TransformNode("practice-hand", scene);
+    hand.parent = root;
+    hand.position.set(0.27, 1.07, 0.14);
+    box("right-sleeve", 0, 0.01, 0.02, 0.2, 0.24, 0.32, robe, hand);
+    const shaft = box("shaft", 0, 0, 0.65, 0.045, 0.045, 1.85, timber, hand);
+    const blade = cone("point", 0, 0, 1.64, 0.12, 0, 0.32, iron, 4, hand);
+    blade.rotation.x = Math.PI / 2;
+    const sword = box("sword", 0, 0, 0.52, 0.09, 0.048, 0.89, iron, hand);
+    const hilt = box("guard", 0, 0, 0.1, 0.22, 0.07, 0.06, timber, hand);
+    return { root, legs, hand, shaft, blade, sword, hilt };
   }
-  const hero=fighter("traveller",blue,false), guard=fighter("guard",red,true);
-  const tell=box("thrust-warning",0,.036,0,.25,.023,3.15,red);
-  const arc=CreateDisc("sweep-warning",{radius:2.6,arc:0.5,tessellation:36,sideOrientation:2},scene);
-  arc.rotation.x=Math.PI/2; arc.material=red;
-  const arcRoot=new TransformNode("sweep-facing",scene); arc.parent=arcRoot; arc.position.y=.033;
-  function pose(f:typeof hero, actor:BattleView["player"], spear:boolean, extension:number, gait:number) {
-    f.root.position.set(actor.position.x,0,actor.position.z); f.root.rotation.y=actor.yaw;
-    f.shaft.setEnabled(spear); f.blade.setEnabled(spear); f.sword.setEnabled(!spear); f.hilt.setEnabled(!spear);
-    f.hand.position.z=.14+extension*.43; f.hand.rotation.x=-.15+extension*.30;
-    f.hand.rotation.y=spear?-.08:-.75+extension*1.3;
-    f.legs[0].rotation.x=gait; f.legs[1].rotation.x=-gait;
+  const hero = fighter("traveller", blue, false),
+    guard = fighter("guard", red, true);
+  const warning = material("danger-ink", "#BA4B36");
+  warning.alpha = 0.66;
+  warning.backFaceCulling = false;
+  warning.emissiveColor = Color3.FromHexString("#763125");
+  function warningMesh(kind: keyof typeof threats) {
+    const mesh = new Mesh(kind + "-warning", scene);
+    const { positions, indices } = sectorMesh(threats[kind]);
+    const data = new VertexData();
+    data.positions = positions;
+    data.indices = indices;
+    data.normals = Array.from({ length: positions.length }, (_, i) =>
+      i % 3 === 1 ? 1 : 0,
+    );
+    data.applyToMesh(mesh);
+    mesh.material = warning;
+    return mesh;
   }
-  const cameraTarget=new Vector3();
+  const tell = warningMesh("thrust"),
+    arc = warningMesh("sweep");
+  function pose(
+    f: typeof hero,
+    actor: BattleView["player"],
+    spear: boolean,
+    extension: number,
+    gait: number,
+    weaponYaw = actor.yaw,
+  ) {
+    f.root.position.set(actor.position.x, 0, actor.position.z);
+    f.root.rotation.y = actor.yaw;
+    f.shaft.setEnabled(spear);
+    f.blade.setEnabled(spear);
+    f.sword.setEnabled(!spear);
+    f.hilt.setEnabled(!spear);
+    f.hand.position.z = 0.14 + extension * 0.43;
+    f.hand.rotation.x = -0.15 + extension * 0.3;
+    f.hand.rotation.y =
+      weaponYaw - actor.yaw + (spear ? 0 : -0.75 + extension * 1.3);
+    f.legs[0].rotation.x = gait;
+    f.legs[1].rotation.x = -gait;
+  }
+  const cameraTarget = new Vector3();
   let impactTick = -100;
   let previousIntent: string | undefined;
-  function render(v:BattleView, moving:boolean) {
-    const p=v.player, g=v.enemies[0], i=v.intents[0];
-    pose(hero,p,v.shownWeapon==="spear",v.attackPhase==="active"?1:v.attackPhase==="windup"?-.45:0,moving?Math.sin(v.tick*.32)*.38:0);
-    if(v.tick===0) impactTick=-100;
-    else if(previousIntent && !i) impactTick=v.tick;
-    previousIntent=i?.id;
-    pose(guard,g,true,i?-.4:Math.max(0,1-(v.tick-impactTick)/10),0);
-    tell.setEnabled(i?.kind==="thrust"); arc.setEnabled(i?.kind==="sweep");
-    if(i){
-      tell.rotation.y=i.aimYaw;
-      tell.position.set(g.position.x+Math.sin(i.aimYaw)*1.575,.036,g.position.z+Math.cos(i.aimYaw)*1.575);
-      arcRoot.position.set(g.position.x,0,g.position.z); arcRoot.rotation.y=i.aimYaw;
+  function render(v: BattleView, moving: boolean, strikeYaw: number) {
+    const p = v.player,
+      g = v.enemies[0],
+      i = v.intents[0];
+    pose(
+      hero,
+      p,
+      v.shownWeapon === "spear",
+      v.attackPhase === "active" ? 1 : v.attackPhase === "windup" ? -0.45 : 0,
+      moving ? Math.sin(v.tick * 0.32) * 0.38 : 0,
+      v.attackPhase === "windup" || v.attackPhase === "active"
+        ? strikeYaw
+        : p.yaw,
+    );
+    if (v.tick === 0) impactTick = -100;
+    else if (previousIntent && !i) impactTick = v.tick;
+    previousIntent = i?.id;
+    pose(
+      guard,
+      g,
+      true,
+      i ? -0.4 : Math.max(0, 1 - (v.tick - impactTick) / 10),
+      0,
+    );
+    tell.setEnabled(i?.kind === "thrust");
+    arc.setEnabled(i?.kind === "sweep");
+    if (i) {
+      const mesh = i.kind === "thrust" ? tell : arc;
+      mesh.position.set(g.position.x, 0.036, g.position.z);
+      mesh.rotation.y = i.aimYaw;
     }
-    camera.position.set(p.position.x+1.9,4.0,p.position.z-5.5);
-    cameraTarget.set(p.position.x,.92,p.position.z+1.85); camera.setTarget(cameraTarget);
+    camera.position.set(p.position.x + 1.9, 4.0, p.position.z - 5.5);
+    cameraTarget.set(p.position.x, 0.92, p.position.z + 1.85);
+    camera.setTarget(cameraTarget);
     scene.render();
   }
-  return {render, loop:(frame:()=>void)=>engine.runRenderLoop(frame), resize:()=>engine.resize()};
+  return {
+    render,
+    loop: (frame: () => void) => engine.runRenderLoop(frame),
+    resize: () => engine.resize(),
+  };
 }
