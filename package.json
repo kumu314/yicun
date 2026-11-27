@@ -1,0 +1,25 @@
+{
+  "name": "yicun",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "replay": "node scripts/replay-v2.mjs",
+    "test": "node scripts/check-v2.mjs && npm run replay"
+  },
+  "dependencies": {
+    "@babylonjs/core": "8.26.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.56.1",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vite-plugin-singlefile": "2.3.0"
+  }
+}

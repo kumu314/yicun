@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { chromium } from "playwright-core";
+
+const executablePath =
+  process.env.CHROME_PATH ||
+  [
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "/usr/bin/google-chrome",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].find(existsSync);
+if (!executablePath)
+  throw Error("Set CHROME_PATH to a desktop Chromium executable");
+const browser = await chromium.launch({
+  executablePath,
+  headless: true,
+  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+});
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1100, height: 680 },
+  });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  const epoch = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({ time: epoch });
+  await page.clock.pauseAt(new Date(+epoch + 1000));
+  await page.goto(
+    process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href,
+  );
+  const click = (id) => page.locator("#" + id).click({ force: true });
+  const next = async (ms = 34) => {
+    await page.clock.runFor(ms);
+  };
+  const trace = () => page.locator("#trace").innerText();
+  const position = async () => {
+    const m = (await trace()).match(/位置 ([-\d.]+) \/ ([-\d.]+)/);
+    return m.slice(1).map(Number);
+  };
+  await click("debug");
+  await next(60);
+  assert.match(await trace(), /固定步 0/);
+  if (process.env.GAME_SHOT)
+    await page.screenshot({ path: process.env.GAME_SHOT });
+  for (const [h, v, sx, sz] of [
+    ["a", "s", -1, -1],
+    ["a", "w", -1, 1],
+    ["d", "s", 1, -1],
+    ["d", "w", 1, 1],
+  ]) {
+    await click("enter");
+    await page.keyboard.down(h);
+    await page.keyboard.down(v);
+    await page.keyboard.press("2");
+    await page.mouse.click(640, 370);
+    await next(120);
+    const p = await position();
+    assert.deepEqual(p.map(Math.sign), [sx, sz]);
+    assert.match(await trace(), /已选 枪　动作 枪 · 起手/);
+    await page.keyboard.press("1");
+    await next(110);
+    const q = await position();
+    assert.deepEqual(
+      q.map((n, i) => Math.sign(n - p[i])),
+      [sx, sz],
+    );
+    assert.match(await trace(), /已选 剑　动作 枪 · 出招/);
+    await page.mouse.move(640, 370);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(672, 370);
+    await page.mouse.up({ button: "right" });
+    await next(34);
+    assert.match(await trace(), /瞄向 0\.256/);
+    const r = await position();
+    assert.deepEqual(
+      r.map((n, i) => Math.sign(n - q[i])),
+      [sx, sz],
+    );
+    await page.keyboard.up(v);
+    await page.keyboard.up(h);
+    await page.keyboard.press("Escape");
+    await next();
+    const frozen = await trace();
+    await next(120);
+    assert.equal(await trace(), frozen);
+    await page.keyboard.press("Escape");
+    await next(70);
+    assert.notEqual(await trace(), frozen);
+    await page.keyboard.press("r");
+    await next();
+    assert.deepEqual(await position(), [0, 0]);
+    assert.match(await trace(), /固定步 0/);
+    console.log(
+      h +
+        "+" +
+        v +
+        " spear while moving " +
+        p +
+        " -> " +
+        q +
+        "; switch during strike, pause/resume, retry PASS",
+    );
+  }
+  await click("enter");
+  await next(950);
+  assert.equal(await page.locator("#hp").innerText(), "45");
+  await next(1000);
+  assert.equal(await page.locator("#headline").innerText(), "再会一招");
+  await click("enter");
+  await next(80);
+  assert.equal(await page.locator("#hp").innerText(), "100");
+  await page.keyboard.down("s");
+  await page.keyboard.press("2");
+  await next(160);
+  await page.keyboard.up("s");
+  for (let n = 0; n < 17 && (await page.locator("#panel").isHidden()); n++) {
+    await page.mouse.click(640, 370);
+    await next(160);
+  }
+  assert.equal(await page.locator("#headline").innerText(), "过关");
+  assert.deepEqual(errors, []);
+  console.log(
+    "Chrome " +
+      browser.version() +
+      "; loss, retry and repositioned spear victory PASS; 0 browser errors",
+  );
+} finally {
+  await browser.close();
+}
