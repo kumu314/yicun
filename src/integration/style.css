@@ -108,11 +108,17 @@ kbd {
   width: min(155px, 27vw);
   color: #293731;
 }
-.vitals div {
+.vitals div,
+#enemies li {
   background: #f0ecdadc;
   padding: 6px 10px;
   margin-bottom: 3px;
   font: 12px sans-serif;
+}
+#enemies {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .vitals b {
   float: right;
@@ -135,7 +141,7 @@ meter::-webkit-meter-bar {
 meter::-webkit-meter-optimum-value {
   background: #4b665a;
 }
-#enemybar::-webkit-meter-optimum-value {
+#enemies meter::-webkit-meter-optimum-value {
   background: #a34d3e;
 }
 #panel {
@@ -166,6 +172,37 @@ meter::-webkit-meter-optimum-value {
   font-size: 14px;
   margin: 0 0 17px;
 }
+#preparation, #recap {
+  margin-bottom: 15px;
+  font-size: 13px;
+}
+#challenge {
+  border: 1px solid #b1aa92;
+  background: #f4efdf;
+  color: #263730;
+  font: inherit;
+  padding: 5px 8px;
+  margin-left: 8px;
+}
+#loadout {
+  margin: 10px 0 0;
+  padding: 8px;
+  border: 1px solid #b1aa92;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+#loadout input {
+  margin: 0 3px 0 0;
+  accent-color: #924532;
+}
+#recap ol {
+  max-height: 9em;
+  overflow: auto;
+  padding-left: 22px;
+  margin: 6px 0 0;
+  line-height: 1.6;
+}
 .primary {
   border: none;
   background: #924532;
@@ -174,12 +211,6 @@ meter::-webkit-meter-optimum-value {
 }
 .primary span {
   margin-left: 12px;
-}
-#panel small {
-  display: block;
-  margin-top: 12px;
-  color: #626d61;
-  letter-spacing: 0.07em;
 }
 footer {
   bottom: 0;
@@ -212,6 +243,9 @@ footer {
   padding: 7px 11px;
   background: #1d2f2bcc;
   border: 1px solid #bcc8b691;
+}
+.equipment kbd {
+  margin-right: 4px;
 }
 .equipment .selected {
   background: #f5e9d4;
@@ -249,6 +283,9 @@ footer p {
   box-shadow: 0 0 0 1px #263730;
   transform: translate(-50%, -50%) rotate(45deg);
   pointer-events: none;
+}
+#danger, #feedback {
+  white-space: pre-line;
 }
 #feedback {
   pointer-events: none;

@@ -27,19 +27,37 @@
           行者 <b id="hp">100</b
           ><meter id="hpbar" max="100" value="100"></meter>
         </div>
-        <div>
-          守关枪手 <b id="enemyHp">100</b
-          ><meter id="enemybar" max="100" value="100"></meter>
-        </div>
+        <ul id="enemies" aria-label="对手气血"></ul>
       </section>
+      <template id="enemy-health">
+        <li><span></span> <b></b><meter max="100"></meter></li>
+      </template>
       <section id="panel">
-        <p class="overline">山道驿站 · 剑枪对练</p>
+        <p class="overline" id="encounter-name">山道驿站 · 单挑</p>
         <h2 id="headline">试兵</h2>
         <p id="copy">
           等枪手亮出枪路，斜移后回刺。遇到贴身横扫，先拉开距离。
         </p>
-        <button class="primary" id="enter">入场试兵 <span>→</span></button
-        >
+        <div id="preparation">
+          <label for="challenge">挑战</label>
+          <select id="challenge">
+            <option value="duel">驿站单挑</option>
+            <option value="pair">刀弓双敌</option>
+            <option value="four">四敌试炼</option>
+          </select>
+          <fieldset id="loadout">
+            <legend>随身兵器</legend>
+            <label><input type="checkbox" value="sword" checked />剑</label>
+            <label><input type="checkbox" value="spear" checked />枪</label>
+            <label><input type="checkbox" value="whip" checked />鞭</label>
+            <label><input type="checkbox" value="bow" checked />弓</label>
+          </fieldset>
+        </div>
+        <details id="recap" hidden>
+          <summary>交手记录</summary>
+          <ol id="recap-events"></ol>
+        </details>
+        <button class="primary" id="enter">入场试兵</button>
       </section>
       <div id="reticle" hidden aria-hidden="true"></div>
       <div id="danger" role="status"></div>
@@ -52,13 +70,10 @@
             <span id="dodge">闪步可用</span>
             <span id="lock-state">未锁定</span>
           </div>
-          <div class="equipment" aria-label="随身兵器">
-            <span id="sword"><kbd>1</kbd> 剑</span>
-            <span id="spear"><kbd>2</kbd> 枪</span>
-          </div>
+          <div class="equipment" id="equipment" aria-label="随身兵器"></div>
         </div>
         <p>
-          WASD 移动　左键出招　右键拖动瞄准　1／2 或滚轮换兵器<br />
+          WASD 移动　左键出招　右键拖动瞄准　数字键或滚轮换兵器<br />
           Shift 闪步　F 拨枪　Q 锁定／解除　V 切镜头　Esc 暂停
         </p>
       </footer>

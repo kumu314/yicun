@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
@@ -31,9 +31,8 @@ try {
   const epoch = new Date("2026-01-01T00:00:00Z");
   await page.clock.install({ time: epoch });
   await page.clock.pauseAt(new Date(+epoch + 1000));
-  await page.goto(
-    process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href,
-  );
+  const gameUrl = process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href;
+  await page.goto(gameUrl);
   const click = (id) => page.locator("#" + id).click({ force: true });
   const next = async (ms = 34) => {
     await page.clock.runFor(ms);
@@ -248,6 +247,50 @@ try {
   await atTick(90);
   assert.equal(await page.locator("#headline").innerText(), "过关");
   assert.equal(await page.locator("#hp").innerText(), "100");
+  assert.match(await page.locator("#copy").innerText(), /无伤/);
+  await page.keyboard.press("r");
+  await next();
+  await page.locator("#challenge").selectOption("pair");
+  for (const weapon of ["sword", "spear", "whip"]) {
+    await page.locator(`#loadout input[value=${weapon}]`).uncheck({ force: true });
+  }
+  assert(await page.locator("#loadout input[value=bow]").isDisabled());
+  await next();
+  assert.equal(await page.locator("#enemies li").count(), 2);
+  await click("enter");
+  await page.keyboard.press("q");
+  await atTick(3);
+  assert.match(await page.locator("#danger").innerText(), /刀兵横扫/);
+  assert.match(await page.locator("#danger").innerText(), /弓手箭路/);
+  const beforeHigh = await position();
+  await page.keyboard.press("v");
+  await atTick(4);
+  await page.keyboard.press("v");
+  await atTick(5);
+  assert.match(await trace(), /镜头 高位俯视/);
+  assert.match(await trace(), /锁定 bandit/);
+  assert.match(await trace(), /已选 弓/);
+  assert.deepEqual(await position(), beforeHigh);
+  console.log("Two enemies, one-weapon loadout, distinct danger sources and high camera PASS");
+
+  const routes = JSON.parse(readFileSync(new URL("../fixtures/v2/encounters.json", import.meta.url), "utf8"));
+  for (const route of routes) {
+    const url = new URL(gameUrl);
+    url.hash = `replay=${route.id}`;
+    await page.goto("about:blank");
+    await page.goto(url.href);
+    await click("debug");
+    await next(60);
+    assert.equal(await page.locator("#headline").innerText(), "实战回放");
+    assert.equal(await page.locator("#enemies li").count(), route.setup.encounterId === "pair" ? 2 : 4);
+    await click("enter");
+    await atTick(route.throughTick + 1);
+    assert.equal(await page.locator("#headline").innerText(), "过关");
+    assert.equal(await page.locator("#hp").innerText(), "100");
+    assert.match(await page.locator("#copy").innerText(), /无伤/);
+    assert((await page.locator("#recap-events li[data-event-id]").count()) > 0);
+    console.log(`${route.id} rendered to a no-damage victory in ${route.throughTick + 1} ticks`);
+  }
   assert.deepEqual(errors, []);
   console.log(
     "Chromium " +

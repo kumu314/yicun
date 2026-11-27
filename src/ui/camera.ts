@@ -5,7 +5,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { VecXZ } from "../../contracts/v2/realtime.ts";
 
-export type CameraMode = "rear" | "first";
+export type CameraMode = "rear" | "first" | "high";
 
 export function makeBattleCamera(scene: Scene, blockers: readonly AbstractMesh[]) {
   const camera = new FreeCamera("rear", new Vector3(0, 4, -5.5), scene);
@@ -31,6 +31,10 @@ export function makeBattleCamera(scene: Scene, blockers: readonly AbstractMesh[]
     if (nextMode === "first") {
       destination.set(player.x + x * 0.12, 1.53, player.z + z * 0.12);
       focus.set(player.x + x * 5, 1.48, player.z + z * 5);
+    } else if (nextMode === "high") {
+      distance = 11;
+      destination.set(player.x - x * 1.5, distance, player.z - z * 1.5);
+      focus.set(player.x + x * 0.5, 0.35, player.z + z * 0.5);
     } else {
       focus.set(player.x + x * 1.05, 1.12, player.z + z * 1.05);
       direction.set(-x * 5.5, 2.72, -z * 5.5);

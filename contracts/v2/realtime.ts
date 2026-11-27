@@ -47,6 +47,13 @@ export interface ActorView {
   readonly maxHp: number;
 }
 
+export interface ProjectileView {
+  readonly id: string;
+  readonly actorId: ActorId;
+  readonly position: VecXZ;
+  readonly yaw: number;
+}
+
 export interface BattleView {
   readonly tick: number;
   readonly runId: string;
@@ -57,6 +64,7 @@ export interface BattleView {
   readonly dodgeReady: boolean;
   readonly attackPhase: "idle" | "windup" | "active" | "recovery";
   readonly intents: readonly Intent[];
+  readonly projectiles?: readonly ProjectileView[];
   readonly outcome: "running" | "win" | "loss";
 }
 
@@ -87,7 +95,7 @@ type EventData =
   | Readonly<{ kind: "equip"; weapon: WeaponId }>
   | Readonly<{ kind: "attackStart"; attackId: string; weapon: WeaponId }>
   | Readonly<{ kind: "hit"; attackId: string; targetId: ActorId; damage: number }>
-  | Readonly<{ kind: "parry" | "dodge" | "miss"; attackId: string; targetId: ActorId }>
+  | Readonly<{ kind: "parry" | "dodge" | "miss" | "interrupt"; attackId: string; targetId: ActorId }>
   | Readonly<{ kind: "end"; outcome: "win" | "loss" }>;
 
 export type BattleEvent = Readonly<{
