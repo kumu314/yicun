@@ -11,7 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "replay": "node scripts/replay-v2.mjs",
-    "test": "node scripts/check-v2.mjs && npm run replay"
+    "replay:engine": "node test/engine/replay.mjs",
+    "test": "node scripts/check-v2.mjs && npm run replay && npm run replay:engine"
   },
   "dependencies": {
     "@babylonjs/core": "8.26.0"
