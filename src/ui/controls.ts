@@ -6,7 +6,8 @@ import type {
 
 const movement = new Set(["KeyW", "KeyA", "KeyS", "KeyD"]);
 const attackButton = 1;
-const aimButton = 2;
+const switchButton = 2;
+const turnKeys = new Set(["ArrowLeft", "ArrowRight"]);
 
 export function bindControls(
   canvas: HTMLCanvasElement,
@@ -26,7 +27,7 @@ export function bindControls(
   let aimYaw = 0;
   let pointerId: number | null = null;
   let buttons = 0;
-  let lastX = 0;
+  let lastX: number | null = null;
 
   function clearPointer() {
     const captured = pointerId;
@@ -37,15 +38,24 @@ export function bindControls(
     }
   }
 
+  function cycleWeapon(direction: number) {
+    if (weapons.length < 2) return;
+    let selected = actions.selectedWeapon();
+    for (const edge of edges) {
+      if (edge.kind === "equip") selected = edge.weapon;
+    }
+    const index = weapons.indexOf(selected);
+    const next = (index + direction + weapons.length) % weapons.length;
+    edges.push({ kind: "equip", weapon: weapons[next] });
+  }
+
   function updatePointer(event: PointerEvent) {
-    if ((event.buttons & attackButton) && !(buttons & attackButton)) {
+    if (event.buttons & switchButton && !(buttons & switchButton))
+      cycleWeapon(1);
+    if (event.buttons & attackButton && !(buttons & attackButton)) {
       edges.push({ kind: "attack" });
     }
-    if (event.buttons & buttons & aimButton) {
-      aimYaw += (event.clientX - lastX) * 0.008;
-    }
     buttons = event.buttons;
-    lastX = event.clientX;
     if (!buttons) clearPointer();
   }
 
@@ -60,7 +70,7 @@ export function bindControls(
       return;
     }
     if (!actions.playing()) return;
-    if (movement.has(event.code)) {
+    if (movement.has(event.code) || turnKeys.has(event.code)) {
       event.preventDefault();
       held.add(event.code);
       return;
@@ -84,30 +94,41 @@ export function bindControls(
   canvas.addEventListener(
     "wheel",
     (event) => {
-      if (!actions.playing() || event.ctrlKey || !event.deltaY || weapons.length < 2) return;
+      if (
+        !actions.playing() ||
+        event.ctrlKey ||
+        !event.deltaY ||
+        weapons.length < 2
+      )
+        return;
       event.preventDefault();
-      let selected = actions.selectedWeapon();
-      for (const edge of edges) {
-        if (edge.kind === "equip") selected = edge.weapon;
-      }
-      const index = weapons.indexOf(selected);
-      const next = (index + Math.sign(event.deltaY) + weapons.length) % weapons.length;
-      edges.push({ kind: "equip", weapon: weapons[next] });
+      cycleWeapon(Math.sign(event.deltaY));
     },
     { passive: false },
   );
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (event) => {
     if (!actions.playing() || !event.isPrimary || pointerId !== null) return;
-    if (!(event.buttons & (attackButton | aimButton))) return;
+    if (!(event.buttons & (attackButton | switchButton))) return;
     canvas.focus({ preventScroll: true });
     pointerId = event.pointerId;
     canvas.setPointerCapture(event.pointerId);
     updatePointer(event);
   });
-  // Chords change the mask on pointermove and can end capture before all buttons are up.
+  canvas.addEventListener("pointerleave", () => {
+    lastX = null;
+  });
   window.addEventListener("pointermove", (event) => {
+    if (!actions.playing() || !event.isPrimary || event.pointerType !== "mouse")
+      return;
+    if (event.target === canvas || event.pointerId === pointerId) {
+      if (lastX !== null) aimYaw += (event.clientX - lastX) * 0.007;
+      lastX = event.clientX;
+    }
     if (event.pointerId === pointerId) updatePointer(event);
+  });
+  canvas.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId === pointerId) actions.pause();
   });
   window.addEventListener("pointerup", (event) => {
     if (event.pointerId === pointerId) updatePointer(event);
@@ -120,6 +141,7 @@ export function bindControls(
     clear() {
       held.clear();
       edges.length = 0;
+      lastX = null;
       clearPointer();
     },
     aimAt(yaw: number) {
@@ -128,7 +150,16 @@ export function bindControls(
     get aimYaw() {
       return aimYaw;
     },
-    consume(tick: number, viewYaw: number): InputFrame {
+    advanceAim() {
+      aimYaw +=
+        (Number(held.has("ArrowRight")) - Number(held.has("ArrowLeft"))) *
+        0.045;
+    },
+    consume(
+      tick: number,
+      viewYaw: number,
+      targetYaw: number = viewYaw,
+    ): InputFrame {
       const x = Number(held.has("KeyD")) - Number(held.has("KeyA"));
       const z = Number(held.has("KeyW")) - Number(held.has("KeyS"));
       const length = Math.max(1, Math.hypot(x, z));
@@ -140,7 +171,7 @@ export function bindControls(
           x: (x * cos + z * sin) / length,
           z: (z * cos - x * sin) / length,
         },
-        aimYaw: viewYaw,
+        aimYaw: targetYaw,
         edges: edges.splice(0),
       };
     },

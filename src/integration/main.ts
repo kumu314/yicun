@@ -3,15 +3,20 @@ import {
   TICKS_PER_SECOND,
   type ActorId,
   type BattleView,
-  type EncounterSetup,
   type VecXZ,
   type WeaponId,
 } from "../../contracts/v2/realtime.ts";
 import { bindControls } from "../ui/controls";
 import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
-import { combatEngine as engine } from "../engine/index.ts";
-import { createOpponents } from "../ai/opponents.ts";
+import { bladeShape } from "../engine/weapons.ts";
+import {
+  createTrainingOpponent,
+  guardedDamage,
+  trainingEngine as engine,
+  trainingRecovery,
+  trainingSetup as setup,
+} from "./training.ts";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -28,7 +33,6 @@ const enemyNames = {
   "saber-bandit": "刀兵",
   archer: "弓手",
 };
-const setup: EncounterSetup = { encounterId: "duel", seed: 1501, weapons: ["sword", "spear"] };
 const cameraNames = { rear: "第三人称", first: "第一人称" };
 function setText(node: HTMLElement, value: string) {
   if (node.textContent !== value) node.textContent = value;
@@ -36,7 +40,7 @@ function setText(node: HTMLElement, value: string) {
 function boot() {
   const stage = makeStage(canvas);
   let state = engine.start(setup);
-  let decide = createOpponents();
+  let decide = createTrainingOpponent();
   let mode: "ready" | "play" | "paused" | "ended" = "ready";
   let strikeYaw = 0;
   let strikeWeapon: WeaponId = "sword";
@@ -45,6 +49,7 @@ function boot() {
   let bank = 0,
     previousTime = 0,
     until = 0;
+  let recoveryUntil = -1;
   let lastMove = { x: 0, z: 0 };
   let lastEvent = "—",
     message = "";
@@ -63,7 +68,7 @@ function boot() {
   function reset() {
     clear();
     state = engine.start(setup);
-    decide = createOpponents();
+    decide = createTrainingOpponent();
     mode = "ready";
     lockId = null;
     cameraMode = "rear";
@@ -71,9 +76,10 @@ function boot() {
     lastEvent = "—";
     message = "";
     until = 0;
+    recoveryUntil = -1;
     panel(
       "试兵",
-      "等枪手亮出枪路，斜移后回刺。遇到贴身横扫，先拉开距离。",
+      "先横移离开锁定的枪路。看见「收枪空档」就贴近出剑，或在中距右键换枪回刺。",
       "入场试兵 →",
     );
   }
@@ -117,16 +123,16 @@ function boot() {
       const v = engine.view(state);
       const target = lockedTarget(v);
       if (target) {
-        input.aimAt(yawTo(v.player.position, target.position));
         lockId = null;
         return;
       }
       const position = v.player.position;
       const nearest = v.enemies
         .filter((enemy) => enemy.hp > 0)
-        .sort((a, b) =>
-          Math.hypot(a.position.x - position.x, a.position.z - position.z) -
-          Math.hypot(b.position.x - position.x, b.position.z - position.z),
+        .sort(
+          (a, b) =>
+            Math.hypot(a.position.x - position.x, a.position.z - position.z) -
+            Math.hypot(b.position.x - position.x, b.position.z - position.z),
         )[0];
       lockId = nearest?.id ?? null;
     },
@@ -140,7 +146,8 @@ function boot() {
   }
   function step() {
     const v = engine.view(state);
-    const frame = input.consume(v.tick, viewYaw(v));
+    input.advanceAim();
+    const frame = input.consume(v.tick, input.aimYaw, viewYaw(v));
     lastMove = frame.move;
     const result = engine.step(state, frame, decide(engine.enemyView(state)));
     state = result.state;
@@ -150,9 +157,18 @@ function boot() {
         strikeWeapon = e.weapon;
       }
       lastEvent = e.tick + " " + e.actorId + " " + e.kind;
+      if (
+        (e.kind === "miss" && e.actorId === "guard") ||
+        ((e.kind === "parry" || e.kind === "dodge") && e.targetId === "guard")
+      )
+        recoveryUntil = e.tick + trainingRecovery;
       if (e.kind === "hit")
         message =
-          e.targetId === "player" ? "中招 · " + e.damage : "命中 · " + e.damage;
+          e.targetId === "player"
+            ? "中招 · " + e.damage
+            : e.damage === guardedDamage && v.enemies[0].hp > guardedDamage
+              ? "对方护住正面 · " + e.damage
+              : "命中 · " + e.damage;
       else if (e.kind === "parry") message = "拨开枪尖";
       else if (e.kind === "miss")
         message = e.actorId === "player" ? "未命中" : "避开了";
@@ -161,7 +177,6 @@ function boot() {
     }
     const view = engine.view(state);
     if (lockId && !lockedTarget(view)) {
-      input.aimAt(frame.aimYaw);
       lockId = null;
     }
     if (view.outcome !== "running") {
@@ -190,7 +205,7 @@ function boot() {
       v,
       mode === "play" && !!(lastMove.x || lastMove.z),
       strikeYaw,
-      yaw,
+      input.aimYaw,
       cameraMode,
     );
     reticle.hidden = cameraMode !== "first" || mode !== "play";
@@ -200,20 +215,46 @@ function boot() {
     el("spear").classList.toggle("selected", v.selectedWeapon === "spear");
     const target = lockedTarget(v);
     const source = i && v.enemies.find((enemy) => enemy.id === i.actorId);
-    const direction = source && facing(yawTo(v.player.position, source.position) - yaw);
+    const direction =
+      source && facing(yawTo(v.player.position, source.position) - yaw);
     setText(
       danger,
       mode === "play" && i && direction
-        ? direction + " · " + (i.kind === "thrust" ? "直刺，离开枪路" : "横扫，拉开距离")
-        : "",
+        ? direction +
+            " · " +
+            (i.kind === "thrust"
+              ? v.tick <= i.aimLocksAt
+                ? "枪手蓄势"
+                : "枪路已锁 · 横移或侧闪"
+              : "横扫 · 后撤或闪步")
+        : mode === "play" && v.tick <= recoveryUntil
+          ? "收枪空档 · 回击"
+          : "",
     );
     setText(feedback, mode === "play" && v.tick < until ? message : "");
     setText(
       action,
-      v.attackPhase === "idle" ? "候招" : names[strikeWeapon] + " · " + phaseNames[v.attackPhase],
+      v.attackPhase === "idle"
+        ? "候招"
+        : names[strikeWeapon] + " · " + phaseNames[v.attackPhase],
     );
     setText(dodge, v.dodgeReady ? "闪步可用" : "闪步恢复中");
-    setText(lock, target ? "锁定" + enemyNames[target.archetype] : "未锁定");
+    setText(
+      lock,
+      target ? "Q · 瞄准" + enemyNames[target.archetype] : "Q · 辅助瞄准",
+    );
+    const enemy = v.enemies[0];
+    const gap = Math.hypot(
+      v.player.position.x - enemy.position.x,
+      v.player.position.z - enemy.position.z,
+    );
+    const range = bladeShape(v.selectedWeapon);
+    const rangeHint =
+      gap > range.far ? "太远" : gap < range.near ? "太近" : "距离合适";
+    setText(
+      el("range"),
+      gap.toFixed(1) + " 米 · " + names[v.selectedWeapon] + rangeHint,
+    );
     lock.dataset.locked = String(!!target);
     if (!el("trace").hidden)
       el("trace").textContent = [
@@ -230,6 +271,7 @@ function boot() {
           " · " +
           phaseNames[v.attackPhase],
         "瞄向 " + yaw.toFixed(3),
+        "相机朝向 " + input.aimYaw.toFixed(3),
         "镜头 " + cameraNames[cameraMode],
         "镜头距 " + distance.toFixed(2),
         "锁定 " + (target?.id ?? "—"),

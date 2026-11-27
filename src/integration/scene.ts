@@ -14,6 +14,7 @@ import { sectorMesh } from "./threat";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { BattleView } from "../../contracts/v2/realtime.ts";
 import { makeBattleCamera, type CameraMode } from "../ui/camera";
+import { bladeShape } from "../engine/weapons.ts";
 import { obstacles, threatShapes, yard } from "../engine/index.ts";
 
 export function makeStage(canvas: HTMLCanvasElement) {
@@ -169,9 +170,7 @@ export function makeStage(canvas: HTMLCanvasElement) {
         stone,
       );
   }
-  blockers.push(
-    box("portico-beam", 0, 2.91, 3.9, 5.65, 0.28, 0.66, timber),
-  );
+  blockers.push(box("portico-beam", 0, 2.91, 3.9, 5.65, 0.28, 0.66, timber));
   for (const side of [-1, 1]) {
     const roof = box(
       "portico-eaves",
@@ -315,6 +314,19 @@ export function makeStage(canvas: HTMLCanvasElement) {
     f.legs[0].rotation.x = gait;
     f.legs[1].rotation.x = -gait;
   }
+  const aimInk = material("player-aim", "#4B6B57");
+  aimInk.emissiveColor = Color3.FromHexString("#334936");
+  const aimGuide = box("player-aim", 0, 0.027, 0, 0.044, 0.014, 1, aimInk);
+  const aimTip = box(
+    "player-range-tip",
+    0,
+    0.027,
+    0,
+    0.19,
+    0.015,
+    0.04,
+    aimInk,
+  );
   const placeCamera = makeBattleCamera(scene, blockers);
   let impactTick = -100;
   let previousIntent: string | undefined;
@@ -339,14 +351,35 @@ export function makeStage(canvas: HTMLCanvasElement) {
         : p.yaw,
     );
     for (const mesh of hero.body) mesh.setEnabled(cameraMode !== "first");
+    const range = bladeShape(v.shownWeapon);
+    const aim =
+      v.attackPhase === "windup" || v.attackPhase === "active"
+        ? strikeYaw
+        : p.yaw;
+    const midpoint = (range.near + range.far) / 2;
+    aimGuide.rotation.y = aimTip.rotation.y = aim;
+    aimGuide.scaling.z = range.far - range.near;
+    aimGuide.position.set(
+      p.position.x + Math.sin(aim) * midpoint,
+      0.027,
+      p.position.z + Math.cos(aim) * midpoint,
+    );
+    aimTip.position.set(
+      p.position.x + Math.sin(aim) * range.far,
+      0.027,
+      p.position.z + Math.cos(aim) * range.far,
+    );
     if (v.tick === 0) impactTick = -100;
     else if (previousIntent && !i) impactTick = v.tick;
     previousIntent = i?.id;
+    const drawBack = i
+      ? Math.min(1, (v.tick - i.startsAt + 1) / (i.impactAt - i.startsAt))
+      : 0;
     pose(
       guard,
       g,
       true,
-      i ? -0.4 : Math.max(0, 1 - (v.tick - impactTick) / 10),
+      i ? -0.2 - drawBack * 0.8 : Math.max(0, 1 - (v.tick - impactTick) / 10),
       0,
     );
     tell.setEnabled(i?.kind === "thrust");

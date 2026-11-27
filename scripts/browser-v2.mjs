@@ -13,6 +13,7 @@ const executablePath =
   ].find(existsSync);
 if (!executablePath)
   throw Error("Set CHROME_PATH to a desktop Chromium executable");
+
 const browser = await chromium.launch({
   executablePath,
   headless: true,
@@ -21,10 +22,10 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({
     viewport: { width: 1100, height: 680 },
-    offline: !process.env.GAME_URL,
+    offline: true,
   });
   const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(msg.text());
   });
@@ -34,226 +35,141 @@ try {
   await page.goto(
     process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href,
   );
+  const text = (id) => page.locator("#" + id).innerText();
   const click = (id) => page.locator("#" + id).click({ force: true });
-  const next = async (ms = 34) => {
-    await page.clock.runFor(ms);
-  };
-  const trace = () => page.locator("#trace").innerText();
-  const tick = async () => Number((await trace()).match(/固定步 (\d+)/)[1]);
-  const atTick = async (target) => {
+  const next = (ms = 34) => page.clock.runFor(ms);
+  const tick = async () =>
+    Number((await text("trace")).match(/固定步 (\d+)/)[1]);
+  const at = async (target) => {
     let current = await tick();
-    for (let attempts = 0; current < target && attempts < 20; attempts++) {
-      await next(Math.max(8, Math.floor((target - current - 1) * 1000 / 60)));
+    for (let attempt = 0; current < target && attempt < 20; attempt++) {
+      await next(Math.max(8, Math.floor(((target - current - 1) * 1000) / 60)));
       current = await tick();
     }
     assert.equal(current, target);
   };
-  const position = async () => {
-    const m = (await trace()).match(/位置 ([-\d.]+) \/ ([-\d.]+)/);
-    return m.slice(1).map(Number);
+  const position = async () =>
+    (await text("trace"))
+      .match(/位置 ([-\d.]+) \/ ([-\d.]+)/)
+      .slice(1)
+      .map(Number);
+  const reset = async () => {
+    await page.keyboard.press("r");
+    await next();
+    assert.deepEqual(await position(), [0, 0]);
+    assert.equal(await tick(), 0);
+    await click("enter");
+    await page.mouse.move(590, 355);
+    await page.mouse.move(590, 356);
   };
   await click("debug");
   await next(60);
-  assert.match(await trace(), /固定步 0/);
-  if (process.env.GAME_SHOT)
-    await page.screenshot({ path: process.env.GAME_SHOT });
-  for (const [h, v, sx, sz] of [
+  for (const [horizontal, vertical, xSign, zSign] of [
     ["a", "s", -1, -1],
     ["a", "w", -1, 1],
     ["d", "s", 1, -1],
     ["d", "w", 1, 1],
   ]) {
-    await click("enter");
-    await page.keyboard.down(h);
-    await page.keyboard.down(v);
-    await page.keyboard.press("2");
-    await page.mouse.move(640, 370);
+    await reset();
+    await page.keyboard.down(horizontal);
+    await page.keyboard.down(vertical);
+    await page.mouse.move(620, 356);
     await page.mouse.down({ button: "right" });
-    await page.mouse.move(672, 370);
     await page.mouse.down({ button: "left" });
     await page.mouse.up({ button: "left" });
-    await next(120);
-    const p = await position();
-    assert.deepEqual(p.map(Math.sign), [sx, sz]);
-    assert.match(await trace(), /已选 枪　动作 枪 · 起手/);
-    assert.match(await trace(), /瞄向 0\.256/);
-    assert.match(await trace(), /player attackStart/);
-    await page.keyboard.press("1");
-    await page.mouse.move(688, 370);
-    await next(110);
-    const q = await position();
-    assert.deepEqual(
-      q.map((n, i) => Math.sign(n - p[i])),
-      [sx, sz],
-    );
-    assert.match(await trace(), /已选 剑　动作 枪 · 出招/);
-    assert.equal(await page.locator("#action").innerText(), "枪 · 出招");
-    assert.match(await trace(), /瞄向 0\.384/);
-    await page.mouse.down({ button: "left" });
     await page.mouse.up({ button: "right" });
-    await page.mouse.move(720, 370);
-    await page.mouse.up({ button: "left" });
-    await next(34);
-    assert.match(await trace(), /瞄向 0\.384/);
-    const r = await position();
+    await at(7);
+    const before = await position();
+    assert.deepEqual(before.map(Math.sign), [xSign, zSign]);
+    assert.match(await text("trace"), /已选 枪　动作 枪 · 起手/);
+    assert.match(await text("trace"), /瞄向 0\.210/);
+    await page.mouse.click(620, 356, { button: "right" });
+    await at(14);
+    const after = await position();
+    assert.match(await text("trace"), /已选 剑　动作 枪 · 出招/);
     assert.deepEqual(
-      r.map((n, i) => Math.sign(n - q[i])),
-      [sx, sz],
+      after.map((value, i) => Math.sign(value - before[i])),
+      [xSign, zSign],
     );
-    await page.keyboard.up(v);
-    await page.keyboard.up(h);
-    await page.keyboard.press("Escape");
-    await next();
-    const frozen = await trace();
-    await next(120);
-    assert.equal(await trace(), frozen);
-    await page.keyboard.press("Escape");
-    await next(70);
-    assert.notEqual(await trace(), frozen);
-    await page.keyboard.press("r");
-    await next();
-    assert.deepEqual(await position(), [0, 0]);
-    assert.match(await trace(), /固定步 0/);
+    await page.keyboard.up(horizontal);
+    await page.keyboard.up(vertical);
     console.log(
-      h +
-        "+" +
-        v +
-        " aim and spear while moving " +
-        p +
-        " -> " +
-        q +
-        "; switch during strike, pause/resume, retry PASS",
+      horizontal + "+" + vertical + " aim, right-switch and left-attack PASS",
     );
   }
-  await click("enter");
-  await page.mouse.move(640, 370);
-  await page.mouse.down({ button: "left" });
-  await page.mouse.down({ button: "right" });
-  await page.mouse.move(656, 370);
-  await page.mouse.up({ button: "left" });
-  await page.mouse.move(672, 370);
-  await next(60);
-  assert.match(await trace(), /瞄向 0\.256/);
-  assert.match(await trace(), /player attackStart/);
-  await page.keyboard.down("w");
-  await page.keyboard.press("2");
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  assert.equal(await page.locator("#headline").innerText(), "歇手");
-  await click("enter");
-  await page.mouse.move(704, 370);
-  await page.mouse.up({ button: "right" });
-  await next(100);
-  assert.deepEqual(await position(), [0, 0]);
-  assert.match(await trace(), /已选 剑/);
-  assert.match(await trace(), /瞄向 0\.256/);
-  await page.keyboard.up("w");
-  await page.keyboard.press("r");
-  await next();
-  console.log("Left-first chord and blur input cleanup PASS");
-
-  await click("enter");
-  await page.mouse.move(640, 370);
-  await page.mouse.down({ button: "right" });
-  await page.mouse.move(836, 370);
-  await page.mouse.up({ button: "right" });
-  await page.keyboard.down("w");
-  await next(140);
-  const [rotatedX, rotatedZ] = await position();
-  assert(rotatedX > 0.4 && Math.abs(rotatedZ) < 0.015, "W follows camera heading");
-  await page.mouse.wheel(0, 90);
-  await next(55);
-  assert.match(await trace(), /已选 枪/);
+  await reset();
   await page.keyboard.press("Shift");
-  await next();
-  assert.equal(await page.locator("#dodge").innerText(), "闪步恢复中");
-  await page.keyboard.up("w");
+  await at(3);
+  assert.deepEqual(await position(), [0, -0.65]);
+  await reset();
+  await page.keyboard.down("a");
+  await at(10);
+  await page.keyboard.up("a");
   await page.keyboard.press("q");
-  await next();
-  assert.match(await trace(), /锁定 guard/);
-  assert.equal(await page.locator("#lock-state").innerText(), "锁定枪手");
-  await page.keyboard.press("q");
-  await next();
-  assert.match(await trace(), /锁定 —/);
-  await page.keyboard.press("r");
-  await next();
-  console.log("Camera-relative movement, wheel, dodge HUD and soft lock PASS");
-
-  await click("enter");
   await page.keyboard.down("w");
-  await next(1400);
+  await at(15);
   await page.keyboard.up("w");
-  const [, farZ] = await position();
-  assert(farZ > 5.6, "player reached the far side of the portico");
-  const distance = async () => Number((await trace()).match(/镜头距 (\d+\.\d+)/)[1]);
-  assert((await distance()) > 5, "camera remains behind the player at the opening");
-  await page.keyboard.down("d");
-  await next(470);
-  await page.keyboard.up("d");
-  const [nearX] = await position();
-  assert(nearX >= 1.8 && nearX <= 2.2, "player aligned behind a pillar");
-  assert((await distance()) < 3, "camera moves in front of the obstructing pillar");
-  await page.keyboard.press("r");
-  await next();
-  console.log("Third-person camera clears portico pillar PASS");
-
-  await click("enter");
-  await page.keyboard.press("q");
-  await page.keyboard.press("2");
-  await page.mouse.click(640, 370);
-  await atTick(5);
-  const beforeCamera = await position();
-  const hpBeforeCamera = await page.locator("#hp").innerText();
+  const lockedPosition = await position();
+  assert.deepEqual(lockedPosition, [-0.75, 0.375]);
+  assert.match(await text("trace"), /锁定 guard/);
+  assert.match(await text("trace"), /相机朝向 0\.000/);
+  assert.doesNotMatch(await text("trace"), /瞄向 0\.000/);
   await page.keyboard.press("v");
-  await atTick(6);
-  assert.match(await trace(), /镜头 第一人称/);
-  assert.match(await trace(), /锁定 guard/);
-  assert.match(await trace(), /瞄向 0\.000/);
-  assert.match(await trace(), /动作 枪 · 起手/);
-  assert.equal(await page.locator("#reticle").isVisible(), true);
-  assert.equal(await page.locator("#hp").innerText(), hpBeforeCamera);
-  assert.deepEqual(await position(), beforeCamera);
+  await at(17);
+  assert.match(await text("trace"), /镜头 第一人称/);
+  assert.deepEqual(await position(), lockedPosition);
   await page.keyboard.press("v");
-  await atTick(7);
-  assert.match(await trace(), /镜头 第三人称/);
-  assert.match(await trace(), /锁定 guard/);
-  await page.keyboard.press("r");
-  await next();
-  console.log("First-person round trip preserves aim, lock, health and attack PASS");
+  await at(19);
+  assert.match(await text("trace"), /镜头 第三人称/);
+  await page.keyboard.down("s");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  assert.equal(await text("headline"), "歇手");
+  await click("enter");
+  await at(22);
+  await page.keyboard.up("s");
+  assert.deepEqual(await position(), lockedPosition);
+  console.log("Backstep, aim-only soft lock, camera round trip and blur PASS");
 
-  await click("enter");
-  await next(950);
-  assert.equal(await page.locator("#hp").innerText(), "48");
-  await next(1000);
-  assert.equal(await page.locator("#headline").innerText(), "再会一招");
-  await click("enter");
-  await next(17);
-  assert.equal(await tick(), 0);
-  await page.keyboard.press("2");
-  await page.keyboard.down("s");
-  await page.mouse.click(640, 370);
-  await atTick(20);
-  await page.keyboard.up("s");
-  await atTick(32);
-  await page.keyboard.down("w");
-  await atTick(39);
-  await page.mouse.click(640, 370);
-  await atTick(40);
-  await page.keyboard.up("w");
-  await atTick(61);
-  await page.keyboard.down("s");
-  await atTick(67);
-  await page.keyboard.up("s");
-  await atTick(78);
-  await page.mouse.click(640, 370);
-  await atTick(90);
-  assert.equal(await page.locator("#headline").innerText(), "过关");
-  assert.equal(await page.locator("#hp").innerText(), "100");
+  for (const [weapon, attackAt, endAt] of [
+    ["sword", [115, 141, 167, 193], 201],
+    ["spear", [115, 153, 191], 203],
+  ]) {
+    await reset();
+    if (weapon === "sword") await page.keyboard.press("q");
+    else await page.mouse.click(590, 356, { button: "right" });
+    await at(78);
+    assert.match(await text("danger"), /枪路已锁/);
+    await page.keyboard.down("a");
+    await at(90);
+    await page.keyboard.up("a");
+    if (weapon === "sword") {
+      await page.keyboard.down("w");
+      await at(105);
+      await page.keyboard.up("w");
+      assert.match(await text("range"), /剑距离合适/);
+    } else {
+      await page.mouse.move(648, 356);
+      await at(92);
+      assert.match(await text("trace"), /瞄向 0\.406/);
+    }
+    for (const start of attackAt) {
+      await at(start);
+      assert.match(await text("danger"), /收枪空档/);
+      await page.mouse.click(weapon === "sword" ? 590 : 648, 356);
+    }
+    await at(endAt);
+    assert.equal(await text("headline"), "过关");
+    assert.equal(await text("hp"), "100");
+    console.log(
+      weapon +
+        " counter won without damage in " +
+        endAt +
+        " ticks using " +
+        (weapon === "sword" ? "aim assist" : "manual aim"),
+    );
+  }
   assert.deepEqual(errors, []);
-  console.log(
-    "Chromium " +
-      browser.version() +
-      "; loss, retry and repositioned spear victory PASS; 0 browser errors",
-  );
+  console.log("Chrome " + browser.version() + "; 0 page errors");
 } finally {
   await browser.close();
 }

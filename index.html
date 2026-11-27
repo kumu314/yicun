@@ -33,13 +33,12 @@
         </div>
       </section>
       <section id="panel">
-        <p class="overline">山道驿站 · 剑枪对练</p>
+        <p class="overline">山道驿站 · 剑枪入门</p>
         <h2 id="headline">试兵</h2>
         <p id="copy">
-          等枪手亮出枪路，斜移后回刺。遇到贴身横扫，先拉开距离。
+          先横移离开锁定的枪路。看见「收枪空档」就贴近出剑，或在中距右键换枪回刺。
         </p>
-        <button class="primary" id="enter">入场试兵 <span>→</span></button
-        >
+        <button class="primary" id="enter">入场试兵 <span>→</span></button>
       </section>
       <div id="reticle" hidden aria-hidden="true"></div>
       <div id="danger" role="status"></div>
@@ -50,7 +49,8 @@
           <div class="combat-state" aria-label="战斗状态">
             <span id="action">候招</span>
             <span id="dodge">闪步可用</span>
-            <span id="lock-state">未锁定</span>
+            <span id="lock-state">Q · 辅助瞄准</span>
+            <span id="range">2.1 米 · 剑太远</span>
           </div>
           <div class="equipment" aria-label="随身兵器">
             <span id="sword"><kbd>1</kbd> 剑</span>
@@ -58,8 +58,9 @@
           </div>
         </div>
         <p>
-          WASD 移动　左键出招　右键拖动瞄准　1／2 或滚轮换兵器<br />
-          Shift 闪步　F 拨枪　Q 锁定／解除　V 切镜头　Esc 暂停
+          WASD 移动　鼠标或 ← → 转向　左键出招　右键换兵器<br />
+          Shift 沿移动方向闪／松开方向键后撤　F 拨枪　Q 辅助瞄准　V 切镜头　Esc
+          暂停
         </p>
       </footer>
     </main>
