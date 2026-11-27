@@ -1,5 +1,11 @@
 import "./style.css";
-import { TICKS_PER_SECOND } from "../../contracts/v2/realtime.ts";
+import {
+  TICKS_PER_SECOND,
+  type ActorId,
+  type BattleView,
+  type VecXZ,
+  type WeaponId,
+} from "../../contracts/v2/realtime.ts";
 import { bindControls } from "../ui/controls";
 import { makeStage } from "./scene";
 import {
@@ -18,11 +24,21 @@ const phaseNames = {
   recovery: "收招",
 };
 const names = { sword: "剑", spear: "枪", whip: "鞭", bow: "弓" };
+const enemyNames = {
+  "spear-guard": "枪手",
+  "saber-bandit": "刀兵",
+  archer: "弓手",
+};
+function setText(node: HTMLElement, value: string) {
+  if (node.textContent !== value) node.textContent = value;
+}
 function boot() {
   const stage = makeStage(canvas);
   let state = engine.start(practiceSetup);
   let mode: "ready" | "play" | "paused" | "ended" = "ready";
   let strikeYaw = 0;
+  let strikeWeapon: WeaponId = "sword";
+  let lockId: ActorId | null = null;
   let bank = 0,
     previousTime = 0,
     until = 0;
@@ -45,6 +61,7 @@ function boot() {
     clear();
     state = engine.start(practiceSetup);
     mode = "ready";
+    lockId = null;
     input.aimAt(engine.view(state).player.yaw);
     lastEvent = "—";
     message = "";
@@ -87,27 +104,58 @@ function boot() {
       if (mode === "paused") begin();
       else pause();
     },
+    selectedWeapon: () => engine.view(state).selectedWeapon,
+    toggleLock() {
+      const v = engine.view(state);
+      const target = lockedTarget(v);
+      if (target) {
+        input.aimAt(yawTo(v.player.position, target.position));
+        lockId = null;
+        return;
+      }
+      const position = v.player.position;
+      const nearest = v.enemies
+        .filter((enemy) => enemy.hp > 0)
+        .sort((a, b) =>
+          Math.hypot(a.position.x - position.x, a.position.z - position.z) -
+          Math.hypot(b.position.x - position.x, b.position.z - position.z),
+        )[0];
+      lockId = nearest?.id ?? null;
+    },
   });
+  function lockedTarget(v: BattleView) {
+    return v.enemies.find((enemy) => enemy.id === lockId && enemy.hp > 0);
+  }
+  function viewYaw(v: BattleView) {
+    const target = lockedTarget(v);
+    return target ? yawTo(v.player.position, target.position) : input.aimYaw;
+  }
   function step() {
     const v = engine.view(state);
-    const frame = input.consume(v.tick);
+    const frame = input.consume(v.tick, viewYaw(v));
     lastMove = frame.move;
     const result = engine.step(state, frame, decide(engine.enemyView(state)));
     state = result.state;
     for (const e of result.events) {
-      if (e.kind === "attackStart" && e.actorId === "player")
+      if (e.kind === "attackStart" && e.actorId === "player") {
         strikeYaw = frame.aimYaw;
+        strikeWeapon = e.weapon;
+      }
       lastEvent = e.tick + " " + e.actorId + " " + e.kind;
       if (e.kind === "hit")
         message =
           e.targetId === "player" ? "中招 · " + e.damage : "命中 · " + e.damage;
       else if (e.kind === "parry") message = "拨开枪尖";
       else if (e.kind === "miss")
-        message = e.actorId === "guard" ? "避开了" : "刺空";
+        message = e.actorId === "player" ? "未命中" : "避开了";
       else continue;
       until = v.tick + 35;
     }
     const view = engine.view(state);
+    if (lockId && !lockedTarget(view)) {
+      input.aimAt(frame.aimYaw);
+      lockId = null;
+    }
     if (view.outcome !== "running") {
       mode = "ended";
       clear();
@@ -120,24 +168,42 @@ function boot() {
   }
   const hpbar = el<HTMLMeterElement>("hpbar"),
     enemybar = el<HTMLMeterElement>("enemybar");
+  const danger = el("danger"),
+    feedback = el("feedback"),
+    action = el("action"),
+    dodge = el("dodge"),
+    lock = el("lock-state");
   function render() {
     const v = engine.view(state),
       i = v.intents[0];
-    stage.render(v, mode === "play" && !!(lastMove.x || lastMove.z), strikeYaw);
+    const yaw = viewYaw(v);
+    const distance = stage.render(
+      v,
+      mode === "play" && !!(lastMove.x || lastMove.z),
+      strikeYaw,
+      yaw,
+    );
     el("hp").textContent = String((hpbar.value = v.player.hp));
     el("enemyHp").textContent = String((enemybar.value = v.enemies[0].hp));
     el("sword").classList.toggle("selected", v.selectedWeapon === "sword");
     el("spear").classList.toggle("selected", v.selectedWeapon === "spear");
-    el("feedback").textContent =
-      mode !== "play"
-        ? ""
-        : i
-          ? i.kind === "thrust"
-            ? "直刺 · 让开枪路"
-            : "横扫 · 拉开距离"
-          : v.tick < until
-            ? message
-            : "";
+    const target = lockedTarget(v);
+    const source = i && v.enemies.find((enemy) => enemy.id === i.actorId);
+    const direction = source && facing(yawTo(v.player.position, source.position) - yaw);
+    setText(
+      danger,
+      mode === "play" && i && direction
+        ? direction + " · " + (i.kind === "thrust" ? "直刺，离开枪路" : "横扫，拉开距离")
+        : "",
+    );
+    setText(feedback, mode === "play" && v.tick < until ? message : "");
+    setText(
+      action,
+      v.attackPhase === "idle" ? "候招" : names[strikeWeapon] + " · " + phaseNames[v.attackPhase],
+    );
+    setText(dodge, v.dodgeReady ? "闪步可用" : "闪步恢复中");
+    setText(lock, target ? "锁定" + enemyNames[target.archetype] : "未锁定");
+    lock.dataset.locked = String(!!target);
     if (!el("trace").hidden)
       el("trace").textContent = [
         "固定步 " + v.tick,
@@ -152,7 +218,9 @@ function boot() {
           names[v.shownWeapon] +
           " · " +
           phaseNames[v.attackPhase],
-        "瞄向 " + input.aimYaw.toFixed(3),
+        "瞄向 " + yaw.toFixed(3),
+        "镜头距 " + distance.toFixed(2),
+        "锁定 " + (target?.id ?? "—"),
         "最近事件 " + lastEvent,
       ].join("\n");
   }
@@ -170,6 +238,18 @@ function boot() {
     }
     render();
   });
+}
+
+function yawTo(from: VecXZ, to: VecXZ) {
+  return Math.atan2(to.x - from.x, to.z - from.z);
+}
+
+function facing(angle: number) {
+  const relative = Math.atan2(Math.sin(angle), Math.cos(angle));
+  const quadrant = Math.round(relative / (Math.PI / 2));
+  if (quadrant === 0) return "前方";
+  if (Math.abs(quadrant) === 2) return "后方";
+  return quadrant > 0 ? "右侧" : "左侧";
 }
 try {
   boot();

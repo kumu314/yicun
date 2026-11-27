@@ -16,6 +16,8 @@ export function bindControls(
     restart(): void;
     pause(): void;
     togglePause(): void;
+    toggleLock(): void;
+    selectedWeapon(): WeaponId;
   },
 ) {
   const held = new Set<string>();
@@ -66,14 +68,31 @@ export function bindControls(
     const equip = weapon && weapons[Number(weapon[1]) - 1];
     const dodge = event.code === "ShiftLeft" || event.code === "ShiftRight";
     const parry = event.code === "KeyF";
-    if (!equip && !dodge && !parry) return;
+    const lock = event.code === "KeyQ";
+    if (!equip && !dodge && !parry && !lock) return;
     event.preventDefault();
     if (event.repeat) return;
     if (equip) edges.push({ kind: "equip", weapon: equip });
     if (dodge) edges.push({ kind: "dodge" });
     if (parry) edges.push({ kind: "parry" });
+    if (lock) actions.toggleLock();
   });
   window.addEventListener("keyup", (event) => held.delete(event.code));
+  canvas.addEventListener(
+    "wheel",
+    (event) => {
+      if (!actions.playing() || event.ctrlKey || !event.deltaY || weapons.length < 2) return;
+      event.preventDefault();
+      let selected = actions.selectedWeapon();
+      for (const edge of edges) {
+        if (edge.kind === "equip") selected = edge.weapon;
+      }
+      const index = weapons.indexOf(selected);
+      const next = (index + Math.sign(event.deltaY) + weapons.length) % weapons.length;
+      edges.push({ kind: "equip", weapon: weapons[next] });
+    },
+    { passive: false },
+  );
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (event) => {
     if (!actions.playing() || !event.isPrimary || pointerId !== null) return;
@@ -106,14 +125,19 @@ export function bindControls(
     get aimYaw() {
       return aimYaw;
     },
-    consume(tick: number): InputFrame {
+    consume(tick: number, viewYaw: number): InputFrame {
       const x = Number(held.has("KeyD")) - Number(held.has("KeyA"));
       const z = Number(held.has("KeyW")) - Number(held.has("KeyS"));
       const length = Math.max(1, Math.hypot(x, z));
+      const sin = Math.sin(viewYaw);
+      const cos = Math.cos(viewYaw);
       return {
         tick,
-        move: { x: x / length, z: z / length },
-        aimYaw,
+        move: {
+          x: (x * cos + z * sin) / length,
+          z: (z * cos - x * sin) / length,
+        },
+        aimYaw: viewYaw,
         edges: edges.splice(0),
       };
     },
