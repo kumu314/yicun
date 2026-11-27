@@ -10,11 +10,11 @@ import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder"
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
-import { threats, sectorMesh } from "./threat";
+import { sectorMesh } from "./threat";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { BattleView } from "../../contracts/v2/realtime.ts";
-import { makeRearCamera } from "../ui/camera";
-import { obstacles, yard } from "./yard.ts";
+import { makeBattleCamera, type CameraMode } from "../ui/camera";
+import { obstacles, threatShapes, yard } from "../engine/index.ts";
 
 export function makeStage(canvas: HTMLCanvasElement) {
   const engine = new Engine(canvas, true, {
@@ -261,7 +261,8 @@ export function makeStage(canvas: HTMLCanvasElement) {
       robe,
       root,
     ).rotation.x = -0.36;
-    const hand = new TransformNode("practice-hand", scene);
+    const body = root.getChildMeshes();
+    const hand = new TransformNode("weapon-hand", scene);
     hand.parent = root;
     hand.position.set(0.27, 1.07, 0.14);
     box("right-sleeve", 0, 0.01, 0.02, 0.2, 0.24, 0.32, robe, hand);
@@ -270,7 +271,7 @@ export function makeStage(canvas: HTMLCanvasElement) {
     blade.rotation.x = Math.PI / 2;
     const sword = box("sword", 0, 0, 0.52, 0.09, 0.048, 0.89, iron, hand);
     const hilt = box("guard", 0, 0, 0.1, 0.22, 0.07, 0.06, timber, hand);
-    return { root, legs, hand, shaft, blade, sword, hilt };
+    return { root, body, legs, hand, shaft, blade, sword, hilt };
   }
   const hero = fighter("traveller", blue, false),
     guard = fighter("guard", red, true);
@@ -278,9 +279,9 @@ export function makeStage(canvas: HTMLCanvasElement) {
   warning.alpha = 0.66;
   warning.backFaceCulling = false;
   warning.emissiveColor = Color3.FromHexString("#763125");
-  function warningMesh(kind: keyof typeof threats) {
+  function warningMesh(kind: keyof typeof threatShapes) {
     const mesh = new Mesh(kind + "-warning", scene);
-    const { positions, indices } = sectorMesh(threats[kind]);
+    const { positions, indices } = sectorMesh(threatShapes[kind]);
     const data = new VertexData();
     data.positions = positions;
     data.indices = indices;
@@ -314,7 +315,7 @@ export function makeStage(canvas: HTMLCanvasElement) {
     f.legs[0].rotation.x = gait;
     f.legs[1].rotation.x = -gait;
   }
-  const placeCamera = makeRearCamera(scene, blockers);
+  const placeCamera = makeBattleCamera(scene, blockers);
   let impactTick = -100;
   let previousIntent: string | undefined;
   function render(
@@ -322,6 +323,7 @@ export function makeStage(canvas: HTMLCanvasElement) {
     moving: boolean,
     strikeYaw: number,
     viewYaw: number,
+    cameraMode: CameraMode,
   ) {
     const p = v.player,
       g = v.enemies[0],
@@ -336,6 +338,7 @@ export function makeStage(canvas: HTMLCanvasElement) {
         ? strikeYaw
         : p.yaw,
     );
+    for (const mesh of hero.body) mesh.setEnabled(cameraMode !== "first");
     if (v.tick === 0) impactTick = -100;
     else if (previousIntent && !i) impactTick = v.tick;
     previousIntent = i?.id;
@@ -353,7 +356,7 @@ export function makeStage(canvas: HTMLCanvasElement) {
       mesh.position.set(g.position.x, 0.036, g.position.z);
       mesh.rotation.y = i.aimYaw;
     }
-    const distance = placeCamera(p.position, viewYaw);
+    const distance = placeCamera(p.position, viewYaw, cameraMode);
     scene.render();
     return distance;
   }

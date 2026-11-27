@@ -7,7 +7,7 @@ export type Anchor = Readonly<{
   seesPlayer: boolean;
 }>;
 
-const rings = [1.4, 2.2, 3.0] as const;
+const rings = [1.4, 2.2, 3.0, 4.4, 5.6] as const;
 const headings = 8;
 
 // 由 A 的地图与碰撞枚举出的落点。C 只提议 id，实际位移与碰撞仍由引擎结算。

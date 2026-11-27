@@ -80,10 +80,11 @@ export const threatShapes: Record<"thrust" | "sweep" | "shot", Sector> = {
 };
 
 export const threatDamage: Record<"thrust" | "sweep" | "shot", number> = {
-  thrust: 34,
+  thrust: 52,
   sweep: 24,
   shot: 20,
 };
+export const guardSweepDamage = 48;
 
 export const tuning = {
   playerSpeed: 0.075,
@@ -95,6 +96,6 @@ export const tuning = {
   bufferTicks: 6,
   playerHp: 100,
   enemyHp: 100,
-  enemyRecover: 20,
+  enemyRecover: 16,
   parryFacing: 0.5,
 } as const;

@@ -12,7 +12,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "replay": "node scripts/replay-v2.mjs",
     "replay:engine": "node test/engine/replay.mjs",
-    "test": "node scripts/check-v2.mjs && npm run replay && npm run replay:engine"
+    "test": "node scripts/check-v2.mjs && npm run replay && npm run replay:engine && node test/ai/duel.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "8.26.0"

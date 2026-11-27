@@ -20,6 +20,7 @@ import { blocksLine, clearWalk, slideWalk } from "./yard.ts";
 import {
   activeWindow,
   bladeShape,
+  guardSweepDamage,
   threatDamage,
   threatShapes,
   totalTicks,
@@ -132,7 +133,7 @@ export const combatEngine: BattleEngine<CombatState> = {
 
   view(state: CombatState): BattleView {
     const strike = state.strike;
-    const phase = strike ? phaseOf(strike, state.tick) : "idle";
+    const phase = strike ? phaseOf(strike, state.tick - 1) : "idle";
     return {
       tick: state.tick,
       runId: state.runId,
@@ -156,7 +157,7 @@ export const combatEngine: BattleEngine<CombatState> = {
         strike && phase !== "recovery" ? strike.weapon : state.selectedWeapon,
       dodgeReady: state.tick >= state.player.dodgeReadyAt,
       attackPhase: phase,
-      intents: state.intents.filter((intent) => intent.impactAt > state.tick),
+      intents: state.intents,
       outcome: state.outcome,
     };
   },
@@ -221,7 +222,7 @@ export const combatEngine: BattleEngine<CombatState> = {
     const wantsDodge = pressed("dodge") && tick >= player.dodgeReadyAt;
     if (wantsDodge) {
       const heading =
-        direction ?? { x: Math.sin(player.yaw), z: Math.cos(player.yaw) };
+        direction ?? { x: Math.sin(input.aimYaw), z: Math.cos(input.aimYaw) };
       player.dodgeReadyAt = tick + tuning.dodgeCooldown;
       player.dodgeUntil = tick + tuning.dodgeTicks;
       player.dodgeOrigin = { ...player.position };
@@ -263,6 +264,7 @@ export const combatEngine: BattleEngine<CombatState> = {
       )
         continue;
       intents.push(intent);
+      enemy.anchorId = null;
       enemy.yaw = intent.aimYaw;
       enemy.nextAttackAt = intent.impactAt + tuning.enemyRecover;
       emit(enemy.id, { kind: "intent", intent });
@@ -357,14 +359,22 @@ export const combatEngine: BattleEngine<CombatState> = {
     );
     const pending: Intent[] = [];
     const spent: string[] = [...state.spentIntents];
-    for (const intent of intents) {
-      if (intent.impactAt !== tick) {
+    for (const proposed of intents) {
+      const source = enemies.find((enemy) => enemy.id === proposed.actorId);
+      if (!source || source.hp <= 0) continue;
+      let intent = proposed;
+      // 蓄招期间继续贴脸：锁定步之前重算瞄向，锁定后保持预警与结算一致。
+      if (intent.startsAt < tick && tick <= intent.aimLocksAt) {
+        intent = { ...intent, aimYaw: yawTo(source.position, player.position) };
+        source.yaw = intent.aimYaw;
+      }
+      if (intent.impactAt > tick) {
         pending.push(intent);
         continue;
       }
-      const source = enemies.find((enemy) => enemy.id === intent.actorId);
+      // 已过结算步的残留意图作废：不补结算，也不重复命中。
+      if (intent.impactAt !== tick) continue;
       spent.push(intent.id);
-      if (!source || source.hp <= 0) continue;
       const shape = threatShapes[intent.kind];
       const frontal =
         Math.cos(angleGap(yawTo(player.position, source.position), player.yaw)) >=
@@ -376,6 +386,8 @@ export const combatEngine: BattleEngine<CombatState> = {
       const parried =
         reaches && intent.kind === "thrust" && tick <= player.parryUntil && frontal;
       if (parried) {
+        // 一次拨枪只消解一次进入枪路的刺击。
+        player.parryUntil = -1;
         emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
         continue;
       }
@@ -389,7 +401,9 @@ export const combatEngine: BattleEngine<CombatState> = {
         else emit(source.id, { kind: "miss", attackId: intent.id, targetId: "player" });
         continue;
       }
-      const damage = Math.min(threatDamage[intent.kind], player.hp);
+      const power = intent.kind === "sweep" && source.archetype === "spear-guard"
+        ? guardSweepDamage : threatDamage[intent.kind];
+      const damage = Math.min(power, player.hp);
       player.hp -= damage;
       emit(source.id, {
         kind: "hit",

@@ -26,6 +26,7 @@ header,
 footer,
 .vitals,
 #panel,
+#reticle,
 #danger,
 #feedback,
 #trace {
@@ -238,6 +239,16 @@ footer p {
 }
 #danger:empty {
   display: none;
+}
+#reticle {
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border: 1px solid #f3edda;
+  box-shadow: 0 0 0 1px #263730;
+  transform: translate(-50%, -50%) rotate(45deg);
+  pointer-events: none;
 }
 #feedback {
   pointer-events: none;

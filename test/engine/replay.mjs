@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { combatEngine as engine } from "../../src/engine/index.ts";
+import { threatDamage, tuning } from "../../src/engine/weapons.ts";
 
 // A 的回放台：与 scripts/replay-v2.mjs 相同的稀疏输入语义，跑真引擎而不是练习替身。
 const scenarios = JSON.parse(
@@ -85,8 +86,8 @@ const thrustAt = (impactAt, id = "g1") => ({
       targetId: "player",
       kind: "thrust",
       aimYaw: Math.PI,
-      startsAt: 0,
-      aimLocksAt: 0,
+      startsAt: Math.max(0, impactAt - 24),
+      aimLocksAt: Math.max(0, impactAt - 24),
       impactAt,
       interruptibleUntil: impactAt - 6,
     },
@@ -328,7 +329,12 @@ const thrustAt = (impactAt, id = "g1") => ({
   const announces = run.events.filter((event) => event.kind === "intent" && event.intent.id === "dup");
   assert.equal(hits.length, 1, "同 ID 重复提案只能命中一次");
   assert.equal(announces.length, 1, "同 ID 只预告一次");
-  assert.equal(run.view.player.hp, 66, "只扣一次伤害");
+  // 断言只关心「扣一次」，伤害值随平衡调整，从常量取，避免硬编码血量。
+  assert.equal(
+    run.view.player.hp,
+    tuning.playerHp - threatDamage.thrust,
+    "只扣一次伤害",
+  );
   console.log(`dup-id PASS  同 ID 两次提案 = ${announces.length} 次预告 / ${hits.length} 次命中 / hp ${run.view.player.hp}`);
 }
 
