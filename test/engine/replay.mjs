@@ -248,4 +248,161 @@ const thrustAt = (impactAt, id = "g1") => ({
   console.log(`outcome PASS  玩家 hp ${loss.view.player.hp}，end=${ends[0].outcome}，共 ${ends.length} 条`);
 }
 
+// 过期提案：冲击步已经过去的旧意图不进预告，也不占冷却。
+{
+  const stale = {
+    tick: 20,
+    decision: {
+      kind: "telegraph",
+      intent: {
+        id: "stale",
+        actorId: "guard",
+        targetId: "player",
+        kind: "thrust",
+        aimYaw: Math.PI,
+        startsAt: 20,
+        aimLocksAt: 20,
+        impactAt: 10,
+        interruptibleUntil: 4,
+      },
+    },
+  };
+  const fresh = {
+    tick: 21,
+    decision: {
+      kind: "telegraph",
+      intent: {
+        id: "fresh",
+        actorId: "guard",
+        targetId: "player",
+        kind: "thrust",
+        aimYaw: Math.PI,
+        startsAt: 21,
+        aimLocksAt: 21,
+        impactAt: 45,
+        interruptibleUntil: 39,
+      },
+    },
+  };
+  const run = replay({
+    setup: base,
+    duelStart: { player: { position: { x: 0, z: 0 }, yaw: 0 }, guard: guardAt(0, 2.1), selectedWeapon: "sword" },
+    inputs: [{ tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [] }],
+    decisions: [stale, fresh],
+    throughTick: 47,
+  });
+  const intents = run.events.filter((event) => event.kind === "intent");
+  assert.deepEqual(intents.map((event) => event.intent.id), ["fresh"], "过期提案不该进预告");
+  assert.ok(!run.events.some((event) => event.attackId === "stale"), "过期提案不该结算");
+  assert.ok(run.events.some((event) => event.attackId === "fresh" && event.kind === "hit"), "冷却未被旧提案占用");
+  console.log("stale-intent PASS  过期提案被丢弃，同一步后仍可正常起刺");
+}
+
+// 重复攻击 ID：两次提案同 ID 只能结算一次。
+{
+  const twin = (at, impactAt) => ({
+    tick: at,
+    decision: {
+      kind: "telegraph",
+      intent: {
+        id: "dup",
+        actorId: "guard",
+        targetId: "player",
+        kind: "thrust",
+        aimYaw: Math.PI,
+        startsAt: at,
+        aimLocksAt: at,
+        impactAt,
+        interruptibleUntil: impactAt - 6,
+      },
+    },
+  });
+  const run = replay({
+    setup: base,
+    duelStart: { player: { position: { x: 0, z: 0 }, yaw: 0 }, guard: guardAt(0, 2.1), selectedWeapon: "sword" },
+    inputs: [{ tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [] }],
+    decisions: [twin(0, 30), twin(55, 80)],
+    throughTick: 85,
+  });
+  const hits = run.events.filter((event) => event.attackId === "dup" && event.kind === "hit");
+  const announces = run.events.filter((event) => event.kind === "intent" && event.intent.id === "dup");
+  assert.equal(hits.length, 1, "同 ID 重复提案只能命中一次");
+  assert.equal(announces.length, 1, "同 ID 只预告一次");
+  assert.equal(run.view.player.hp, 66, "只扣一次伤害");
+  console.log(`dup-id PASS  同 ID 两次提案 = ${announces.length} 次预告 / ${hits.length} 次命中 / hp ${run.view.player.hp}`);
+}
+
+// 拨枪只在枪刺真进身时才成立：侧移出枪路时按 F 仍是空刺。
+{
+  const sideways = replay({
+    setup: base,
+    duelStart: {
+      player: { position: { x: 0.85, z: 2.1 }, yaw: Math.atan2(-0.85, -2.1) },
+      guard: { position: { x: 0, z: 0 }, yaw: 0 },
+      selectedWeapon: "sword",
+    },
+    inputs: [
+      { tick: 0, move: { x: 0, z: 0 }, aimYaw: Math.atan2(-0.85, -2.1), edges: [] },
+      { tick: 20, move: { x: 0, z: 0 }, aimYaw: Math.atan2(-0.85, -2.1), edges: [{ kind: "parry" }] },
+    ],
+    decisions: [
+      {
+        tick: 0,
+        decision: {
+          kind: "telegraph",
+          intent: {
+            id: "offline",
+            actorId: "guard",
+            targetId: "player",
+            kind: "thrust",
+            aimYaw: 0,
+            startsAt: 0,
+            aimLocksAt: 0,
+            impactAt: 24,
+            interruptibleUntil: 18,
+          },
+        },
+      },
+    ],
+    throughTick: 26,
+  });
+  const kinds = sideways.events.filter((event) => event.attackId === "offline").map((event) => event.kind);
+  assert.deepEqual(kinds, ["miss"], "枪刺没进身，不该记 parry");
+  assert.equal(sideways.view.player.hp, 100, "空刺不扣血");
+  console.log("parry-reach PASS  站到枪路外按 F 记为 miss，hp 100");
+}
+
+// 导航点：墙另一侧的点不列为可达，跟随后不会卡在墙边。
+{
+  const setup = { ...scenarios.setup, weapons: loadout };
+  const opening = {
+    player: { position: { x: -3, z: 0.6 }, yaw: 0 },
+    guard: guardAt(-4.8, 0.6),
+    selectedWeapon: "sword",
+  };
+  let state = engine.start({ ...setup, duelStart: opening });
+  const nav = engine.enemyView(state).navigation[0];
+  const far = nav.reachableAnchors.find((anchor) => anchor.id === "a0-2");
+  assert.equal(far, undefined, "墙另一侧的 a0-2 不该出现在可达列表");
+  for (const anchor of nav.reachableAnchors)
+    assert.ok(
+      Math.abs(anchor.position.x + 3.9) > 0.28 || Math.abs(anchor.position.z - 0.6) > 2.38,
+      "可达点不能落在矮墙里：" + JSON.stringify(anchor.position),
+    );
+  for (let tick = 0; tick <= 120; tick++) {
+    const rows = tick === 0 ? [{ kind: "move", actorId: "guard", anchorId: "a0-2" }] : [];
+    const result = engine.step(
+      state,
+      { tick, move: { x: 0, z: 0 }, aimYaw: 0, edges: [] },
+      rows,
+    );
+    state = result.state;
+  }
+  const guard = engine.view(state).enemies[0];
+  assert.deepEqual(guard.position, { x: -4.8, z: 0.6 }, "不可达落点不应让枪手动起来");
+  console.log(
+    `nav PASS  可达点 ${nav.reachableAnchors.length} 个（不含墙后），120 步后枪手停在 (${guard.position.x}, ${guard.position.z})`,
+  );
+}
+
 console.log("engine replay: all routes PASS");

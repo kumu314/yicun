@@ -16,7 +16,7 @@ import { spawnsByEncounter } from "./encounters.ts";
 import type { Archetype } from "./encounters.ts";
 import { angleGap, gap, insideSector, normalized, yawTo } from "./geometry.ts";
 import { anchorsAround, findAnchor } from "./navigation.ts";
-import { blocksLine, slideWalk } from "./yard.ts";
+import { blocksLine, clearWalk, slideWalk } from "./yard.ts";
 import {
   activeWindow,
   bladeShape,
@@ -66,6 +66,7 @@ export type CombatState = Readonly<{
   strike: Strike | null;
   bufferedAttackAt: number;
   intents: readonly Intent[];
+  spentIntents: readonly string[];
   seq: number;
   attackSeq: number;
 }>;
@@ -123,6 +124,7 @@ export const combatEngine: BattleEngine<CombatState> = {
       strike: null,
       bufferedAttackAt: -1,
       intents: [],
+      spentIntents: [],
       seq: 0,
       attackSeq: 0,
     };
@@ -165,7 +167,10 @@ export const combatEngine: BattleEngine<CombatState> = {
       actorId: enemy.id,
       seesPlayer: !blocksLine(enemy.position, state.player.position),
       nextAttackAt: enemy.nextAttackAt,
-      reachableAnchors: anchors,
+      // 只承诺从该敌人当前位置能直线走到的落点，墙另一侧的点不算可达。
+      reachableAnchors: anchors.filter((anchor) =>
+        clearWalk(enemy.position, anchor.position),
+      ),
     }));
     return { battle: combatEngine.view(state), navigation };
   },
@@ -236,7 +241,8 @@ export const combatEngine: BattleEngine<CombatState> = {
       if (decision.kind === "move") {
         const enemy = enemies.find((item) => item.id === decision.actorId);
         if (!enemy || enemy.hp <= 0) continue;
-        if (!findAnchor(decision.anchorId, player.position)) continue;
+        const anchor = findAnchor(decision.anchorId, player.position);
+        if (!anchor || !clearWalk(enemy.position, anchor.position)) continue;
         enemy.anchorId = decision.anchorId;
         continue;
       }
@@ -244,6 +250,17 @@ export const combatEngine: BattleEngine<CombatState> = {
       const enemy = enemies.find((item) => item.id === intent.actorId);
       if (!enemy || enemy.hp <= 0) continue;
       if (tick < enemy.nextAttackAt) continue;
+      if (intent.targetId !== "player") continue;
+      // 过期或次序倒置的提案直接丢弃：不预告，也不占冷却。
+      if (intent.startsAt > tick || intent.impactAt <= tick) continue;
+      if (intent.aimLocksAt < intent.startsAt || intent.impactAt <= intent.aimLocksAt)
+        continue;
+      // 同一攻击 ID 只允许提交一次，重复提案不得再次命中。
+      if (
+        state.spentIntents.includes(intent.id) ||
+        intents.some((pending) => pending.id === intent.id)
+      )
+        continue;
       intents.push(intent);
       enemy.yaw = intent.aimYaw;
       enemy.nextAttackAt = intent.impactAt + tuning.enemyRecover;
@@ -253,7 +270,7 @@ export const combatEngine: BattleEngine<CombatState> = {
     for (const enemy of enemies) {
       if (!enemy.anchorId || enemy.hp <= 0) continue;
       const anchor = findAnchor(enemy.anchorId, player.position);
-      if (!anchor) {
+      if (!anchor || !clearWalk(enemy.position, anchor.position)) {
         enemy.anchorId = null;
         continue;
       }
@@ -335,29 +352,29 @@ export const combatEngine: BattleEngine<CombatState> = {
 
     // 6. 结算敌人已经到点的刺击、横扫与箭。
     const pending: Intent[] = [];
+    const spent: string[] = [...state.spentIntents];
     for (const intent of intents) {
       if (intent.impactAt !== tick) {
         pending.push(intent);
         continue;
       }
       const source = enemies.find((enemy) => enemy.id === intent.actorId);
+      spent.push(intent.id);
       if (!source || source.hp <= 0) continue;
       const shape = threatShapes[intent.kind];
       const frontal =
         Math.cos(angleGap(yawTo(player.position, source.position), player.yaw)) >=
         tuning.parryFacing;
+      const reaches =
+        insideSector(source.position, player.position, intent.aimYaw, shape) &&
+        !(intent.kind === "shot" && blocksLine(source.position, player.position));
+      // 先判枪刺确实进了玩家，才允许拨；刺空时按 F 仍是空刺。
       const parried =
-        intent.kind === "thrust" &&
-        tick <= player.parryUntil &&
-        frontal &&
-        gap(player.position, source.position) <= shape.far;
+        reaches && intent.kind === "thrust" && tick <= player.parryUntil && frontal;
       if (parried) {
         emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
         continue;
       }
-      const reaches =
-        insideSector(source.position, player.position, intent.aimYaw, shape) &&
-        !(intent.kind === "shot" && blocksLine(source.position, player.position));
       if (!reaches) {
         const escaped =
           player.dodgeOrigin !== null &&
@@ -397,6 +414,7 @@ export const combatEngine: BattleEngine<CombatState> = {
         strike,
         bufferedAttackAt,
         intents: pending,
+        spentIntents: spent,
         seq: state.seq + events.length,
         attackSeq,
       },

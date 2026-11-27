@@ -90,3 +90,13 @@ export function blocksLine(a: VecXZ, b: VecXZ, pad = 0): boolean {
       box.height >= sightHeight && segmentHitsBox(a, b, box, pad),
   );
 }
+
+// 直线走廊是否可走。移动只做直线推进，所以有障碍横在中间的点不能当作可达。
+export function clearWalk(
+  a: VecXZ,
+  b: VecXZ,
+  radius = yard.bodyRadius,
+): boolean {
+  if (!freeAt(b, radius)) return false;
+  return obstacles.every((box) => !segmentHitsBox(a, b, box, radius));
+}
