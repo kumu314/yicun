@@ -47,12 +47,12 @@ export function slideWalk(
   return { x, z };
 }
 
-function segmentHitsBox(
+function segmentBoxEntry(
   a: VecXZ,
   b: VecXZ,
   box: Box,
   pad: number,
-): boolean {
+): number | null {
   const minX = box.x - box.width / 2 - pad;
   const maxX = box.x + box.width / 2 + pad;
   const minZ = box.z - box.depth / 2 - pad;
@@ -67,7 +67,7 @@ function segmentHitsBox(
   ];
   for (const [origin, delta, low, high] of slabs) {
     if (Math.abs(delta) < 1e-9) {
-      if (origin < low || origin > high) return false;
+      if (origin < low || origin > high) return null;
       continue;
     }
     let enter = (low - origin) / delta;
@@ -79,15 +79,15 @@ function segmentHitsBox(
     }
     near = Math.max(near, enter);
     far = Math.min(far, exit);
-    if (near > far) return false;
+    if (near > far) return null;
   }
-  return true;
+  return near;
 }
 
 export function blocksLine(a: VecXZ, b: VecXZ, pad = 0): boolean {
   return obstacles.some(
     (box) =>
-      box.height >= sightHeight && segmentHitsBox(a, b, box, pad),
+      box.height >= sightHeight && segmentBoxEntry(a, b, box, pad) !== null,
   );
 }
 
@@ -98,5 +98,16 @@ export function clearWalk(
   radius = yard.bodyRadius,
 ): boolean {
   if (!freeAt(b, radius)) return false;
-  return obstacles.every((box) => !segmentHitsBox(a, b, box, radius));
+  return obstacles.every((box) => segmentBoxEntry(a, b, box, radius) === null);
+}
+
+// 箭矢沿直线飞行，返回首个挡箭遮挡物的距离；无遮挡为 Infinity。
+export function arrowBlockAt(a: VecXZ, b: VecXZ): number {
+  let first = Infinity;
+  for (const box of obstacles) {
+    if (box.height >= sightHeight) {
+      first = Math.min(first, segmentBoxEntry(a, b, box, 0) ?? Infinity);
+    }
+  }
+  return first;
 }

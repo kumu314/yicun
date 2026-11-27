@@ -2,8 +2,11 @@ import "./style.css";
 import {
   TICKS_PER_SECOND,
   type ActorId,
+  type BattleEvent,
   type BattleView,
+  type EncounterId,
   type EncounterSetup,
+  type InputFrame,
   type VecXZ,
   type WeaponId,
 } from "../../contracts/v2/realtime.ts";
@@ -12,6 +15,8 @@ import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
 import { combatEngine as engine } from "../engine/index.ts";
 import { createOpponents } from "../ai/opponents.ts";
+import { recapBattle } from "../report/recap.ts";
+import encounterReplays from "../../fixtures/v2/encounters.json";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -28,13 +33,35 @@ const enemyNames = {
   "saber-bandit": "刀兵",
   archer: "弓手",
 };
-const setup: EncounterSetup = { encounterId: "duel", seed: 1501, weapons: ["sword", "spear"] };
-const cameraNames = { rear: "第三人称", first: "第一人称" };
+const encounters = {
+  duel: { seed: 1501, name: "驿站单挑", intro: "斜移让开直刺，再换枪回刺。遇到横扫时先拉开距离。" },
+  pair: { seed: 1502, name: "刀弓双敌", intro: "刀兵在近处逼位。用门柱挡箭，再绕到弓手一侧。" },
+  four: { seed: 1504, name: "四敌试炼", intro: "留意两侧来招。保持退路，逐个解决对手。" },
+};
+const cameraNames = { rear: "第三人称", first: "第一人称", high: "高位俯视" };
+const dangerLabels = { thrust: "直刺，离开枪路", sweep: "横扫，拉开距离", shot: "箭路，横移或借柱" };
+type Replay = Readonly<{ id: string; setup: EncounterSetup; inputs: readonly InputFrame[] }>;
 function setText(node: HTMLElement, value: string) {
   if (node.textContent !== value) node.textContent = value;
 }
 function boot() {
   const stage = makeStage(canvas);
+  const challenge = el<HTMLSelectElement>("challenge");
+  const loadout = el("loadout");
+  const gear = Array.from(loadout.querySelectorAll<HTMLInputElement>("input"));
+  const enemyCards = new Map<ActorId, HTMLLIElement>();
+  const slots = new Map<WeaponId, HTMLSpanElement>();
+  const history: BattleEvent[] = [];
+  const replayId = new URLSearchParams(location.hash.slice(1)).get("replay");
+  const replay = (encounterReplays as readonly Replay[]).find((route) => route.id === replayId);
+  let replayCursor = 0;
+  function readSetup(): EncounterSetup {
+    if (replay) return replay.setup;
+    const encounterId = challenge.value as EncounterId;
+    const weapons = gear.filter((box) => box.checked).map((box) => box.value as WeaponId);
+    return { encounterId, seed: encounters[encounterId].seed, weapons };
+  }
+  let setup = readSetup();
   let state = engine.start(setup);
   let decide = createOpponents();
   let mode: "ready" | "play" | "paused" | "ended" = "ready";
@@ -56,14 +83,19 @@ function boot() {
   }
   function panel(title: string, copy: string, action: string) {
     el("panel").hidden = false;
+    el("preparation").hidden = mode !== "ready" || !!replay;
+    el("recap").hidden = mode !== "ended";
     el("headline").textContent = title;
     el("copy").textContent = copy;
     el("enter").textContent = action;
   }
   function reset() {
     clear();
+    setup = readSetup();
     state = engine.start(setup);
     decide = createOpponents();
+    replayCursor = 0;
+    history.length = 0;
     mode = "ready";
     lockId = null;
     cameraMode = "rear";
@@ -71,17 +103,30 @@ function boot() {
     lastEvent = "—";
     message = "";
     until = 0;
-    panel(
-      "试兵",
-      "等枪手亮出枪路，斜移后回刺。遇到贴身横扫，先拉开距离。",
-      "入场试兵 →",
-    );
+    const encounter = encounters[setup.encounterId];
+    setText(el("encounter-name"), "山道驿站 · " + encounter.name);
+    for (const box of gear) box.disabled = box.checked && setup.weapons.length === 1;
+    el("enemies").replaceChildren();
+    enemyCards.clear();
+    slots.clear();
+    const equipment = el("equipment");
+    equipment.replaceChildren();
+    setup.weapons.forEach((weapon, index) => {
+      const slot = document.createElement("span");
+      const key = document.createElement("kbd");
+      key.textContent = String(index + 1);
+      slot.append(key, names[weapon]);
+      equipment.append(slot);
+      slots.set(weapon, slot);
+    });
+    if (replay) panel("实战回放", "观看固定输入的无伤路线，可按 V 切镜头。", "播放回放");
+    else panel("试兵", encounter.intro, "入场试兵");
   }
   function pause() {
     if (mode !== "play") return;
     clear();
     mode = "paused";
-    panel("歇手", "双方都已停步。继续后从同一刻交手。", "继续对练 →");
+    panel("歇手", "继续后从同一刻交手。", "继续对练");
   }
   function begin() {
     if (mode === "ended") reset();
@@ -92,6 +137,8 @@ function boot() {
   }
   el("enter").onclick = begin;
   el("restart").onclick = reset;
+  challenge.addEventListener("change", reset);
+  loadout.addEventListener("change", reset);
   el("debug").onclick = () => {
     const trace = el("trace");
     trace.hidden = !trace.hidden;
@@ -101,7 +148,7 @@ function boot() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pause();
   });
-  const input = bindControls(canvas, setup.weapons, {
+  const input = bindControls(canvas, () => setup.weapons, {
     playing: () => mode === "play",
     restart: reset,
     pause,
@@ -111,7 +158,9 @@ function boot() {
     },
     selectedWeapon: () => engine.view(state).selectedWeapon,
     switchCamera() {
-      cameraMode = cameraMode === "rear" ? "first" : "rear";
+      if (cameraMode === "rear") cameraMode = "first";
+      else if (cameraMode === "first" && setup.encounterId !== "duel") cameraMode = "high";
+      else cameraMode = "rear";
     },
     toggleLock() {
       const v = engine.view(state);
@@ -136,14 +185,20 @@ function boot() {
   }
   function viewYaw(v: BattleView) {
     const target = lockedTarget(v);
-    return target ? yawTo(v.player.position, target.position) : input.aimYaw;
+    return target ? yawTo(v.player.position, target.position) : replay ? v.player.yaw : input.aimYaw;
   }
   function step() {
     const v = engine.view(state);
-    const frame = input.consume(v.tick, viewYaw(v));
+    let frame = input.consume(v.tick, viewYaw(v));
+    if (replay) {
+      if (replay.inputs[replayCursor]?.tick === v.tick) replayCursor++;
+      const recorded = replay.inputs[replayCursor - 1];
+      frame = { ...recorded, tick: v.tick, edges: recorded.tick === v.tick ? recorded.edges : [] };
+    }
     lastMove = frame.move;
     const result = engine.step(state, frame, decide(engine.enemyView(state)));
     state = result.state;
+    history.push(...result.events);
     for (const e of result.events) {
       if (e.kind === "attackStart" && e.actorId === "player") {
         strikeYaw = frame.aimYaw;
@@ -154,6 +209,8 @@ function boot() {
         message =
           e.targetId === "player" ? "中招 · " + e.damage : "命中 · " + e.damage;
       else if (e.kind === "parry") message = "拨开枪尖";
+      else if (e.kind === "dodge") message = "闪开攻击";
+      else if (e.kind === "interrupt") message = "打断蓄招";
       else if (e.kind === "miss")
         message = e.actorId === "player" ? "未命中" : "避开了";
       else continue;
@@ -167,15 +224,25 @@ function boot() {
     if (view.outcome !== "running") {
       mode = "ended";
       clear();
+      const recap = recapBattle(view, history);
+      el<HTMLDetailsElement>("recap").open = false;
+      el("recap-events").replaceChildren(...recap.lines.map((event) => {
+        const line = document.createElement("li");
+        line.dataset.eventId = event.id;
+        line.textContent = event.text;
+        return line;
+      }));
       panel(
         view.outcome === "win" ? "过关" : "再会一招",
-        "用时 " + (view.tick / 60).toFixed(1) + " 秒。重试会回到同一开场。",
-        "再试一次 →",
+        `${recap.noHit ? "无伤　" : ""}${recap.seconds.toFixed(1)} 秒，伤害 ${recap.dealt}，受伤 ${recap.taken}。` +
+          `闪避 ${recap.dodges} 次，拨枪 ${recap.parries} 次，换兵器 ${recap.equips} 次。`,
+        replay ? "再播一次" : "再试一次",
       );
     }
   }
-  const hpbar = el<HTMLMeterElement>("hpbar"),
-    enemybar = el<HTMLMeterElement>("enemybar");
+  const hpbar = el<HTMLMeterElement>("hpbar");
+  const enemyList = el("enemies");
+  const enemyTemplate = el<HTMLTemplateElement>("enemy-health");
   const danger = el("danger"),
     feedback = el("feedback"),
     action = el("action"),
@@ -183,8 +250,7 @@ function boot() {
     lock = el("lock-state"),
     reticle = el("reticle");
   function render() {
-    const v = engine.view(state),
-      i = v.intents[0];
+    const v = engine.view(state);
     const yaw = viewYaw(v);
     const distance = stage.render(
       v,
@@ -194,19 +260,33 @@ function boot() {
       cameraMode,
     );
     reticle.hidden = cameraMode !== "first" || mode !== "play";
-    el("hp").textContent = String((hpbar.value = v.player.hp));
-    el("enemyHp").textContent = String((enemybar.value = v.enemies[0].hp));
-    el("sword").classList.toggle("selected", v.selectedWeapon === "sword");
-    el("spear").classList.toggle("selected", v.selectedWeapon === "spear");
+    setText(el("hp"), String((hpbar.value = v.player.hp)));
+    for (const [index, enemy] of v.enemies.entries()) {
+      let card = enemyCards.get(enemy.id);
+      if (!card) {
+        card = enemyTemplate.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
+        card.querySelector("span")!.textContent = enemyNames[enemy.archetype] + (v.enemies.length > 1 ? " " + (index + 1) : "");
+        enemyCards.set(enemy.id, card);
+        enemyList.append(card);
+      }
+      const meter = card.querySelector("meter")!;
+      meter.max = enemy.maxHp;
+      meter.value = enemy.hp;
+      setText(card.querySelector("b")!, String(enemy.hp));
+    }
+    for (const [weapon, slot] of slots) {
+      slot.classList.toggle("selected", v.selectedWeapon === weapon);
+    }
     const target = lockedTarget(v);
-    const source = i && v.enemies.find((enemy) => enemy.id === i.actorId);
-    const direction = source && facing(yawTo(v.player.position, source.position) - yaw);
-    setText(
-      danger,
-      mode === "play" && i && direction
-        ? direction + " · " + (i.kind === "thrust" ? "直刺，离开枪路" : "横扫，拉开距离")
-        : "",
-    );
+    const threats = mode === "play" ? [...v.intents]
+      .sort((a, b) => a.impactAt - b.impactAt)
+      .map((intent) => {
+        const source = v.enemies.find((enemy) => enemy.id === intent.actorId);
+        if (!source) return "";
+        const direction = facing(yawTo(v.player.position, source.position) - yaw);
+        return `${direction} · ${enemyNames[source.archetype]}${dangerLabels[intent.kind]}`;
+      }) : [];
+    setText(danger, threats.join("\n"));
     setText(feedback, mode === "play" && v.tick < until ? message : "");
     setText(
       action,

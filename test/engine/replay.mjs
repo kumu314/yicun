@@ -223,12 +223,13 @@ const thrustAt = (impactAt, id = "g1") => ({
         selectedWeapon: "bow",
       },
       inputs: [{ tick: 0, move: { x: 0, z: 0 }, aimYaw: Math.atan2(guardX - 2, 4.5), edges: [{ kind: "attack" }] }],
-      throughTick: 20,
+      throughTick: 42,
     });
   const blocked = shot(2);
   const open = shot(4.4);
   assert.ok(!blocked.events.some((event) => event.kind === "hit"), "柱子后面的目标不该中箭");
   assert.ok(open.events.some((event) => event.kind === "hit"), "移开柱子应命中");
+  assert(open.events.find((event) => event.kind === "hit").tick > 18, "箭要飞到目标后才命中");
   console.log(
     `bow PASS  柱子后 guard hp ${blocked.view.enemies[0].hp} / 空档 guard hp ${open.view.enemies[0].hp}`,
   );

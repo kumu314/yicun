@@ -17,6 +17,7 @@ import type { Archetype } from "./encounters.ts";
 import { angleGap, gap, insideSector, normalized, yawTo } from "./geometry.ts";
 import { anchorsAround, findAnchor } from "./navigation.ts";
 import { blocksLine, clearWalk, slideWalk } from "./yard.ts";
+import { advanceArrow, launchArrow, type Arrow } from "./projectiles.ts";
 import {
   activeWindow,
   bladeShape,
@@ -45,6 +46,7 @@ export type EnemyState = {
   maxHp: number;
   anchorId: string | null;
   nextAttackAt: number;
+  interruptResistUntil: number;
 };
 
 export type CombatState = Readonly<{
@@ -68,6 +70,7 @@ export type CombatState = Readonly<{
   bufferedAttackAt: number;
   intents: readonly Intent[];
   spentIntents: readonly string[];
+  projectiles: readonly Arrow[];
   seq: number;
   attackSeq: number;
 }>;
@@ -102,6 +105,7 @@ export const combatEngine: BattleEngine<CombatState> = {
         maxHp: tuning.enemyHp,
         anchorId: null,
         nextAttackAt: 0,
+        interruptResistUntil: 0,
       };
     });
     const pose = opening?.player ?? { position: { x: 0, z: 0 }, yaw: 0 };
@@ -126,6 +130,7 @@ export const combatEngine: BattleEngine<CombatState> = {
       bufferedAttackAt: -1,
       intents: [],
       spentIntents: [],
+      projectiles: [],
       seq: 0,
       attackSeq: 0,
     };
@@ -158,6 +163,7 @@ export const combatEngine: BattleEngine<CombatState> = {
       dodgeReady: state.tick >= state.player.dodgeReadyAt,
       attackPhase: phase,
       intents: state.intents,
+      projectiles: state.projectiles.map(({ id, actorId, position, yaw }) => ({ id, actorId, position, yaw })),
       outcome: state.outcome,
     };
   },
@@ -202,6 +208,8 @@ export const combatEngine: BattleEngine<CombatState> = {
     let strike = state.strike;
     let attackSeq = state.attackSeq;
     let intents: Intent[] = [...state.intents];
+    const projectiles = [...state.projectiles];
+    const interrupted = new Set<string>();
     const player = { ...state.player };
     const enemies: EnemyState[] = state.enemies.map((enemy) => ({ ...enemy }));
 
@@ -231,9 +239,11 @@ export const combatEngine: BattleEngine<CombatState> = {
         z: heading.z * tuning.dodgeSpeed,
       });
     } else if (direction) {
+      const drawing = strike?.weapon === "bow" && tick < strike.startTick + weapons.bow.windup;
+      const speed = tuning.playerSpeed * (drawing ? 0.6 : 1);
       player.position = slideWalk(player.position, {
-        x: direction.x * tuning.playerSpeed * reach,
-        z: direction.z * tuning.playerSpeed * reach,
+        x: direction.x * speed * reach,
+        z: direction.z * speed * reach,
       });
     }
     player.yaw = input.aimYaw;
@@ -297,12 +307,16 @@ export const combatEngine: BattleEngine<CombatState> = {
       const spec = weapons[strike.weapon];
       const window = activeWindow(strike.weapon);
       const age = tick - strike.startTick;
-      if (age >= window.first && age <= window.last)
+      if (spec.kind === "shot" && age === window.first) {
+        const target = enemies.find((enemy) => enemy.hp > 0);
+        if (target) projectiles.push(launchArrow(
+          strike.attackId, "player", target.id, player.position, strike.yaw, spec.damage,
+        ));
+      }
+      if (spec.kind !== "shot" && age >= window.first && age <= window.last)
         for (const enemy of enemies) {
           if (enemy.hp <= 0 || strike.hitIds.includes(enemy.id)) continue;
           if (!insideSector(player.position, enemy.position, strike.yaw, bladeShape(strike.weapon)))
-            continue;
-          if (spec.kind === "shot" && blocksLine(player.position, enemy.position))
             continue;
           const damage = Math.min(spec.damage, enemy.hp);
           enemy.hp -= damage;
@@ -313,8 +327,19 @@ export const combatEngine: BattleEngine<CombatState> = {
             targetId: enemy.id,
             damage,
           });
+          if (strike.weapon === "whip" && enemy.hp > 0 && tick >= enemy.interruptResistUntil) {
+            const windup = intents.find((intent) =>
+              intent.actorId === enemy.id && intent.interruptibleUntil !== null && tick <= intent.interruptibleUntil,
+            );
+            if (windup) {
+              interrupted.add(windup.id);
+              enemy.interruptResistUntil = tick + 90;
+              enemy.nextAttackAt = tick + tuning.enemyRecover;
+              emit("player", { kind: "interrupt", attackId: windup.id, targetId: enemy.id });
+            }
+          }
         }
-      if (age === window.last + 1 && strike.hitIds.length === 0)
+      if (spec.kind !== "shot" && age === window.last + 1 && strike.hitIds.length === 0)
         for (const enemy of enemies)
           if (enemy.hp > 0)
             emit("player", {
@@ -361,12 +386,19 @@ export const combatEngine: BattleEngine<CombatState> = {
     const spent: string[] = [...state.spentIntents];
     for (const proposed of intents) {
       const source = enemies.find((enemy) => enemy.id === proposed.actorId);
-      if (!source || source.hp <= 0) continue;
+      if (!source || source.hp <= 0 || interrupted.has(proposed.id)) continue;
       let intent = proposed;
       // 蓄招期间继续贴脸：锁定步之前重算瞄向，锁定后保持预警与结算一致。
       if (intent.startsAt < tick && tick <= intent.aimLocksAt) {
         intent = { ...intent, aimYaw: yawTo(source.position, player.position) };
         source.yaw = intent.aimYaw;
+      }
+      if (intent.kind === "shot") {
+        if (tick === intent.aimLocksAt) projectiles.push(launchArrow(
+          intent.id, source.id, intent.targetId, source.position, intent.aimYaw, threatDamage.shot,
+        ));
+        pending.push(intent);
+        continue;
       }
       if (intent.impactAt > tick) {
         pending.push(intent);
@@ -379,9 +411,8 @@ export const combatEngine: BattleEngine<CombatState> = {
       const frontal =
         Math.cos(angleGap(yawTo(player.position, source.position), player.yaw)) >=
         tuning.parryFacing;
-      const reaches =
-        insideSector(source.position, player.position, intent.aimYaw, shape) &&
-        !(intent.kind === "shot" && blocksLine(source.position, player.position));
+      // shot 已在上面转成实飞箭矢，这里只剩近战刺击与横扫。
+      const reaches = insideSector(source.position, player.position, intent.aimYaw, shape);
       // 先判枪刺确实进了玩家，才允许拨；刺空时按 F 仍是空刺。
       const parried =
         reaches && intent.kind === "thrust" && tick <= player.parryUntil && frontal;
@@ -413,6 +444,24 @@ export const combatEngine: BattleEngine<CombatState> = {
       });
     }
 
+    const flying: Arrow[] = [];
+    for (const arrow of projectiles) {
+      const targets = arrow.actorId === "player"
+        ? enemies.filter((enemy) => enemy.hp > 0)
+        : player.hp > 0 ? [{ id: "player", ...player }] : [];
+      const moved = advanceArrow(arrow, targets);
+      if (moved.kind === "fly") {
+        flying.push(moved.arrow);
+      } else if (moved.kind === "miss") {
+        emit(arrow.actorId, { kind: "miss", attackId: arrow.id, targetId: arrow.targetId });
+      } else {
+        const target = moved.targetId === "player" ? player : enemies.find((enemy) => enemy.id === moved.targetId)!;
+        const damage = Math.min(arrow.power, target.hp);
+        target.hp -= damage;
+        emit(arrow.actorId, { kind: "hit", attackId: arrow.id, targetId: moved.targetId, damage });
+      }
+    }
+
     const outcome: CombatState["outcome"] =
       player.hp <= 0
         ? "loss"
@@ -431,8 +480,15 @@ export const combatEngine: BattleEngine<CombatState> = {
         selectedWeapon,
         strike,
         bufferedAttackAt,
-        intents: pending,
+        // 箭矢离弦后由 projectiles 结算，对应的 shot 意图只留到箭还在飞。
+        intents: pending.filter(
+          (intent) =>
+            intent.kind !== "shot" ||
+            tick < intent.aimLocksAt ||
+            flying.some((arrow) => arrow.id === intent.id),
+        ),
         spentIntents: spent,
+        projectiles: flying,
         seq: state.seq + events.length,
         attackSeq,
       },

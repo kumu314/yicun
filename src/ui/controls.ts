@@ -10,7 +10,7 @@ const aimButton = 2;
 
 export function bindControls(
   canvas: HTMLCanvasElement,
-  weapons: readonly WeaponId[],
+  carriedWeapons: () => readonly WeaponId[],
   actions: {
     playing(): boolean;
     restart(): void;
@@ -66,7 +66,7 @@ export function bindControls(
       return;
     }
     const weapon = /^Digit([1-4])$/.exec(event.code);
-    const equip = weapon && weapons[Number(weapon[1]) - 1];
+    const equip = weapon && carriedWeapons()[Number(weapon[1]) - 1];
     const dodge = event.code === "ShiftLeft" || event.code === "ShiftRight";
     const parry = event.code === "KeyF";
     const lock = event.code === "KeyQ";
@@ -84,6 +84,7 @@ export function bindControls(
   canvas.addEventListener(
     "wheel",
     (event) => {
+      const weapons = carriedWeapons();
       if (!actions.playing() || event.ctrlKey || !event.deltaY || weapons.length < 2) return;
       event.preventDefault();
       let selected = actions.selectedWeapon();

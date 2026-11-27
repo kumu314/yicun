@@ -8,11 +8,12 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
+import { CreateTube } from "@babylonjs/core/Meshes/Builders/tubeBuilder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { sectorMesh } from "./threat";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
-import type { BattleView } from "../../contracts/v2/realtime.ts";
+import type { ActorId, BattleView, Intent, WeaponId } from "../../contracts/v2/realtime.ts";
 import { makeBattleCamera, type CameraMode } from "../ui/camera";
 import { obstacles, threatShapes, yard } from "../engine/index.ts";
 
@@ -47,6 +48,14 @@ export function makeStage(canvas: HTMLCanvasElement) {
     blue = material("teal-robe", "#384F53");
   const iron = material("steel", "#C1CDCA"),
     shadow = material("contact-shadow", "#928F7C");
+  const enemyRobes = {
+    "spear-guard": red,
+    "saber-bandit": material("bandit-ochre", "#805735"),
+    archer: material("archer-slate", "#4C5769"),
+  };
+  const enemyWeapons: Record<keyof typeof enemyRobes, WeaponId> = {
+    "spear-guard": "spear", "saber-bandit": "sword", archer: "bow",
+  };
   function box(
     name: string,
     x: number,
@@ -271,10 +280,37 @@ export function makeStage(canvas: HTMLCanvasElement) {
     blade.rotation.x = Math.PI / 2;
     const sword = box("sword", 0, 0, 0.52, 0.09, 0.048, 0.89, iron, hand);
     const hilt = box("guard", 0, 0, 0.1, 0.22, 0.07, 0.06, timber, hand);
-    return { root, body, legs, hand, shaft, blade, sword, hilt };
+    const bow = CreateTube("bow-stave", {
+      path: [
+        new Vector3(0, -0.49, 0.16), new Vector3(0, -0.32, 0.32),
+        new Vector3(0, 0, 0.41), new Vector3(0, 0.32, 0.32), new Vector3(0, 0.49, 0.16),
+      ], radius: 0.019, tessellation: 5,
+    }, scene);
+    bow.parent = hand;
+    bow.material = timber;
+    const string = box("bowstring", 0, 0, 0.16, 0.012, 0.98, 0.012, paper, hand);
+    const whip = CreateTube("whip", {
+      path: [new Vector3(0, 0, 0.05), new Vector3(0.02, 0, 0.52),
+        new Vector3(0.18, -0.04, 0.91), new Vector3(0.47, -0.09, 1.28),
+        new Vector3(0.81, -0.16, 1.46)], radius: 0.026, tessellation: 5,
+    }, scene);
+    whip.parent = hand;
+    whip.material = ink;
+    const equipment: Record<WeaponId, Mesh[]> = {
+      spear: [shaft, blade], sword: [sword, hilt], whip: [whip], bow: [bow, string],
+    };
+    return { root, body, legs, hand, equipment };
   }
-  const hero = fighter("traveller", blue, false),
-    guard = fighter("guard", red, true);
+  const hero = fighter("traveller", blue, false);
+  const fighters = new Map<ActorId, {
+    body: typeof hero;
+    warnings: Map<Intent["kind"], Mesh>;
+    intent?: Intent;
+    impactTick: number;
+    lastX: number;
+    lastZ: number;
+  }>();
+  const arrows = new Map<string, Mesh>();
   const warning = material("danger-ink", "#BA4B36");
   warning.alpha = 0.66;
   warning.backFaceCulling = false;
@@ -292,32 +328,27 @@ export function makeStage(canvas: HTMLCanvasElement) {
     mesh.material = warning;
     return mesh;
   }
-  const tell = warningMesh("thrust"),
-    arc = warningMesh("sweep");
   function pose(
     f: typeof hero,
     actor: BattleView["player"],
-    spear: boolean,
+    weapon: WeaponId,
     extension: number,
     gait: number,
     weaponYaw = actor.yaw,
   ) {
     f.root.position.set(actor.position.x, 0, actor.position.z);
     f.root.rotation.y = actor.yaw;
-    f.shaft.setEnabled(spear);
-    f.blade.setEnabled(spear);
-    f.sword.setEnabled(!spear);
-    f.hilt.setEnabled(!spear);
+    for (const [id, meshes] of Object.entries(f.equipment)) {
+      for (const mesh of meshes) mesh.setEnabled(id === weapon);
+    }
     f.hand.position.z = 0.14 + extension * 0.43;
     f.hand.rotation.x = -0.15 + extension * 0.3;
     f.hand.rotation.y =
-      weaponYaw - actor.yaw + (spear ? 0 : -0.75 + extension * 1.3);
+      weaponYaw - actor.yaw + (weapon === "sword" || weapon === "whip" ? -0.75 + extension * 1.3 : 0);
     f.legs[0].rotation.x = gait;
     f.legs[1].rotation.x = -gait;
   }
   const placeCamera = makeBattleCamera(scene, blockers);
-  let impactTick = -100;
-  let previousIntent: string | undefined;
   function render(
     v: BattleView,
     moving: boolean,
@@ -325,13 +356,11 @@ export function makeStage(canvas: HTMLCanvasElement) {
     viewYaw: number,
     cameraMode: CameraMode,
   ) {
-    const p = v.player,
-      g = v.enemies[0],
-      i = v.intents[0];
+    const p = v.player;
     pose(
       hero,
       p,
-      v.shownWeapon === "spear",
+      v.shownWeapon,
       v.attackPhase === "active" ? 1 : v.attackPhase === "windup" ? -0.45 : 0,
       moving ? Math.sin(v.tick * 0.32) * 0.38 : 0,
       v.attackPhase === "windup" || v.attackPhase === "active"
@@ -339,22 +368,60 @@ export function makeStage(canvas: HTMLCanvasElement) {
         : p.yaw,
     );
     for (const mesh of hero.body) mesh.setEnabled(cameraMode !== "first");
-    if (v.tick === 0) impactTick = -100;
-    else if (previousIntent && !i) impactTick = v.tick;
-    previousIntent = i?.id;
-    pose(
-      guard,
-      g,
-      true,
-      i ? -0.4 : Math.max(0, 1 - (v.tick - impactTick) / 10),
-      0,
-    );
-    tell.setEnabled(i?.kind === "thrust");
-    arc.setEnabled(i?.kind === "sweep");
-    if (i) {
-      const mesh = i.kind === "thrust" ? tell : arc;
-      mesh.position.set(g.position.x, 0.036, g.position.z);
-      mesh.rotation.y = i.aimYaw;
+    for (const [id, actor] of fighters) {
+      if (v.enemies.some((enemy) => enemy.id === id)) continue;
+      actor.body.root.dispose();
+      for (const mesh of actor.warnings.values()) mesh.dispose();
+      fighters.delete(id);
+    }
+    for (const enemy of v.enemies) {
+      const { x, z } = enemy.position;
+      let actor = fighters.get(enemy.id);
+      if (!actor) {
+        actor = { body: fighter(enemy.id, enemyRobes[enemy.archetype], true),
+          warnings: new Map(), impactTick: -100, lastX: x, lastZ: z };
+        fighters.set(enemy.id, actor);
+      }
+      const intent = v.intents.find((intent) => intent.actorId === enemy.id);
+      if (!v.tick) actor.impactTick = -100;
+      else if (!intent && actor.intent?.impactAt === v.tick - 1) actor.impactTick = v.tick;
+      actor.intent = intent;
+      actor.body.root.setEnabled(enemy.hp > 0);
+      const walking = x !== actor.lastX || z !== actor.lastZ;
+      actor.lastX = x;
+      actor.lastZ = z;
+      pose(
+        actor.body, enemy, enemyWeapons[enemy.archetype],
+        intent ? -0.4 : Math.max(0, 1 - (v.tick - actor.impactTick) / 10),
+        walking ? Math.sin(v.tick * 0.32) * 0.3 : 0,
+      );
+      for (const mesh of actor.warnings.values()) mesh.setEnabled(false);
+      if (intent && enemy.hp > 0 && (intent.kind !== "shot" || v.tick <= intent.aimLocksAt)) {
+        let mesh = actor.warnings.get(intent.kind);
+        if (!mesh) {
+          mesh = warningMesh(intent.kind);
+          actor.warnings.set(intent.kind, mesh);
+        }
+        mesh.setEnabled(true);
+        mesh.position.set(x, 0.036, z);
+        mesh.rotation.y = intent.aimYaw;
+      }
+    }
+    const flying = v.projectiles ?? [];
+    for (const [id, mesh] of arrows) {
+      if (!flying.some((arrow) => arrow.id === id)) {
+        mesh.dispose();
+        arrows.delete(id);
+      }
+    }
+    for (const arrow of flying) {
+      let mesh = arrows.get(arrow.id);
+      if (!mesh) {
+        mesh = box("arrow", 0, 1.2, 0, 0.035, 0.035, 0.65, arrow.actorId === "player" ? iron : red);
+        arrows.set(arrow.id, mesh);
+      }
+      mesh.position.set(arrow.position.x, 1.2, arrow.position.z);
+      mesh.rotation.y = arrow.yaw;
     }
     const distance = placeCamera(p.position, viewYaw, cameraMode);
     scene.render();

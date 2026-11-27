@@ -1,5 +1,6 @@
 import type { ActorId, DecideEnemies, EnemyDecision, Intent } from "../../contracts/v2/realtime.ts";
 import { gap, yawTo } from "../engine/geometry.ts";
+import { arrowSpeed } from "../engine/projectiles.ts";
 
 const attacks = {
   thrust: { near: 1.1, far: 2.95, preferred: 2.2, windup: 32, lockLead: 10 },
@@ -26,6 +27,7 @@ export function createOpponents(firstGuardAttack: "thrust" | "sweep" = "thrust")
       const attack = attacks[kind];
       const range = gap(enemy.position, player.position);
       if (lane.seesPlayer && range >= attack.near && range <= attack.far) {
+        const lockLead = kind === "shot" ? Math.ceil(range / arrowSpeed) : attack.lockLead;
         const impactAt = tick + attack.windup;
         // Keep enough space between expected impacts for a second evasion.
         if (claimedImpacts.some((other) => Math.abs(other - impactAt) < 15)) continue;
@@ -36,9 +38,9 @@ export function createOpponents(firstGuardAttack: "thrust" | "sweep" = "thrust")
           kind,
           startsAt: tick,
           aimYaw: yawTo(enemy.position, player.position),
-          aimLocksAt: impactAt - attack.lockLead,
+          aimLocksAt: impactAt - lockLead,
           impactAt,
-          interruptibleUntil: impactAt - attack.lockLead,
+          interruptibleUntil: impactAt - lockLead,
         };
         claimedImpacts.push(impactAt);
         decisions.push({ kind: "telegraph", intent });
