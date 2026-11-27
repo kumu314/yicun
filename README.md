@@ -6,7 +6,7 @@
 
 从 [五人开发索引](docs/v2/README.md) 找到各自的工单、交付步骤与验收。共同依据是 [v2 战斗设计](docs/v2/design.md)、[共享接口](contracts/v2/README.md) 和 [场景样例](fixtures/v2/scenarios.json)。
 
-仓库根目录用 Node.js 22.18 或更新版执行 `node scripts/check-v2.mjs`，可查文档链接和场景样例。浏览器灰盒、启动命令和真实输入回放由 [#9](https://github.com/kumu314/yicun/issues/9) 交付。提交约定见 [CONTRIBUTING](CONTRIBUTING.md)。
+仓库根目录用 Node.js 22.18 或更新版执行 `node scripts/check-v2.mjs`，可查文档链接和场景样例。浏览器首轮灰盒由 [#9](https://github.com/kumu314/yicun/issues/9) 维护。安装依赖用 `npm ci`，运行用 `npm run dev`。构建用 `npm run build`，双击生成的 `dist/index.html` 可离线试玩。运行 `npm test` 检查共享样例与固定回放。安装有 Chrome 的电脑可运行 `node scripts/browser-v2.mjs` 对构建执行键鼠测试，可用 `CHROME_PATH` 指定浏览器。提交约定见 [CONTRIBUTING](CONTRIBUTING.md)。
 
 ## 回合制原版
 

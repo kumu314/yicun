@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#25322e"><title>一寸 · 山道驿站</title></head>
+<body><main>
+<canvas id="stage" tabindex="0" aria-label="山道驿站三维练习场"></canvas>
+<header><div class="identity"><span class="seal">寸</span><div><h1>一寸</h1><small>山道驿站</small></div></div>
+<div class="tools"><button id="debug" aria-pressed="false">诊断</button><button id="restart">重开 <kbd>R</kbd></button></div></header>
+<section class="vitals" aria-label="双方气血"><div>行者 <b id="hp">100</b><meter id="hpbar" max="100" value="100"></meter></div>
+<div>守关枪手 <b id="enemyHp">100</b><meter id="enemybar" max="100" value="100"></meter></div></section>
+<section id="panel"><p class="overline">山道驿站 · 剑枪对练</p><h2 id="headline">试兵</h2><p id="copy">枪手扼住了山门。等他亮出枪路，向左后方让开半步，再换枪回刺。</p>
+<button class="primary" id="enter">入场试兵 <span>→</span></button><small>开发灰盒 · 固定招式陪练</small></section>
+<div id="feedback" role="status"></div><pre id="trace" hidden></pre>
+<footer><div class="equipment"><small>随身兵器</small><span id="sword">1　剑</span><span id="spear">2　枪</span></div>
+<p>WASD 移动　·　左键出招　·　右键拖动转向　·　Shift 闪步　·　F 拨枪　·　Esc 暂停</p></footer>
+</main><script type="module" src="/src/integration/main.ts"></script></body></html>
