@@ -207,6 +207,7 @@ export const combatEngine: BattleEngine<CombatState> = {
     // 1. 先更新选定兵器。换兵器立即出现在已选栏，出招时才冻结。
     for (const edge of input.edges)
       if (edge.kind === "equip" && state.weapons.includes(edge.weapon)) {
+        if (edge.weapon === selectedWeapon) continue;
         selectedWeapon = edge.weapon;
         emit("player", { kind: "equip", weapon: edge.weapon });
       }
@@ -350,7 +351,10 @@ export const combatEngine: BattleEngine<CombatState> = {
       emit("player", { kind: "attackStart", attackId, weapon: selectedWeapon });
     }
 
-    // 6. 结算敌人已经到点的刺击、横扫与箭。
+    // 6. 结算敌人已经到点的刺击、横扫与箭。死亡敌人的未发意图直接作废。
+    intents = intents.filter((intent) =>
+      enemies.some((enemy) => enemy.id === intent.actorId && enemy.hp > 0),
+    );
     const pending: Intent[] = [];
     const spent: string[] = [...state.spentIntents];
     for (const intent of intents) {

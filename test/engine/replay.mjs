@@ -405,4 +405,37 @@ const thrustAt = (impactAt, id = "g1") => ({
   );
 }
 
+// 重选当前兵器不算换兵器；攻击者死亡后它的未发意图清掉，不再出现在 view 里。
+{
+  const repeats = replay({
+    setup: base,
+    duelStart: { player: { position: { x: 0, z: 0 }, yaw: 0 }, guard: guardAt(0, 2.1), selectedWeapon: "sword" },
+    inputs: [
+      { tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [{ kind: "equip", weapon: "sword" }] },
+      { tick: 2, move: { x: 0, z: 0 }, aimYaw: 0, edges: [{ kind: "equip", weapon: "sword" }] },
+    ],
+    throughTick: 3,
+  });
+  assert.equal(repeats.events.filter((event) => event.kind === "equip").length, 0, "重选当前兵器不该记换兵器");
+
+  const inputs = [
+    { tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [{ kind: "attack" }] },
+    { tick: 27, move: { x: 0, z: 0 }, aimYaw: 0, edges: [{ kind: "attack" }] },
+    { tick: 54, move: { x: 0, z: 0 }, aimYaw: 0, edges: [{ kind: "attack" }] },
+    { tick: 81, move: { x: 0, z: 0 }, aimYaw: 0, edges: [{ kind: "attack" }] },
+  ];
+  const telegraphed = replay({
+    setup: base,
+    duelStart: { player: { position: { x: 0, z: 0 }, yaw: 0 }, guard: guardAt(0, 0.9), selectedWeapon: "sword" },
+    inputs,
+    decisions: [thrustAt(140, "late")],
+    throughTick: 150,
+  });
+  assert.equal(telegraphed.view.enemies[0].hp, 0, "四刀应打死枪手");
+  assert.deepEqual(telegraphed.view.intents, [], "死亡攻击者的预警应清掉");
+  assert.ok(!telegraphed.events.some((event) => event.attackId === "late"), "死亡后不该再结算");
+  assert.equal(telegraphed.view.player.hp, 100, "残留意图不该伤人");
+  console.log("cleanup PASS  重选当前兵器 0 次换兵器；枪手第 88 步倒下后预警清空");
+}
+
 console.log("engine replay: all routes PASS");
