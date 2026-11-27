@@ -19,6 +19,7 @@ export function bindControls(
     togglePause(): void;
     toggleLock(): void;
     switchCamera(): void;
+    pointAt?(x: number, y: number): boolean;
     selectedWeapon(): WeaponId;
   },
 ) {
@@ -111,6 +112,7 @@ export function bindControls(
     if (!actions.playing() || !event.isPrimary || pointerId !== null) return;
     if (!(event.buttons & (attackButton | switchButton))) return;
     canvas.focus({ preventScroll: true });
+    actions.pointAt?.(event.clientX, event.clientY);
     pointerId = event.pointerId;
     canvas.setPointerCapture(event.pointerId);
     updatePointer(event);
@@ -122,7 +124,8 @@ export function bindControls(
     if (!actions.playing() || !event.isPrimary || event.pointerType !== "mouse")
       return;
     if (event.target === canvas || event.pointerId === pointerId) {
-      if (lastX !== null) aimYaw += (event.clientX - lastX) * 0.007;
+      if (!actions.pointAt?.(event.clientX, event.clientY) && lastX !== null)
+        aimYaw += (event.clientX - lastX) * 0.007;
       lastX = event.clientX;
     }
     if (event.pointerId === pointerId) updatePointer(event);
@@ -147,13 +150,17 @@ export function bindControls(
     aimAt(yaw: number) {
       aimYaw = yaw;
     },
+    resetPointerMotion() {
+      lastX = null;
+    },
     get aimYaw() {
       return aimYaw;
     },
     advanceAim() {
-      aimYaw +=
-        (Number(held.has("ArrowRight")) - Number(held.has("ArrowLeft"))) *
-        0.045;
+      const turn =
+        Number(held.has("ArrowRight")) - Number(held.has("ArrowLeft"));
+      aimYaw += turn * 0.045;
+      return turn !== 0;
     },
     consume(
       tick: number,

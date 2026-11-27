@@ -64,6 +64,35 @@ try {
   };
   await click("debug");
   await next(60);
+  assert.match(await text("trace"), /镜头 固定全景/);
+  const cameraPosition = async () =>
+    (await text("trace")).match(/镜头位置 (.*)/)[1];
+  const fixedPosition = await cameraPosition();
+  if (process.env.GAME_SHOT)
+    await page.screenshot({ path: process.env.GAME_SHOT });
+  await reset();
+  await page.mouse.move(735, 330);
+  await page.keyboard.down("a");
+  await page.keyboard.down("s");
+  await page.mouse.click(735, 330, { button: "right" });
+  await at(6);
+  const aimedRight = (await text("trace")).match(/瞄向 ([-\d.]+)/)[1];
+  assert.ok(Number(aimedRight) > 0.3);
+  assert.deepEqual((await position()).map(Math.sign), [-1, -1]);
+  await page.mouse.click(365, 330);
+  await at(14);
+  assert.ok(Number((await text("trace")).match(/瞄向 ([-\d.]+)/)[1]) < -0.3);
+  assert.match(await text("trace"), /player attackStart/);
+  assert.equal(await cameraPosition(), fixedPosition);
+  await page.keyboard.up("s");
+  await page.keyboard.up("a");
+  await click("camera");
+  await next();
+  assert.match(await text("trace"), /镜头 第三人称跟随/);
+  assert.notEqual(await cameraPosition(), fixedPosition);
+  console.log(
+    "Fixed camera holds position while moving, pointing, switching weapons and attacking",
+  );
   for (const [horizontal, vertical, xSign, zSign] of [
     ["a", "s", -1, -1],
     ["a", "w", -1, 1],
@@ -120,7 +149,11 @@ try {
   assert.deepEqual(await position(), lockedPosition);
   await page.keyboard.press("v");
   await at(19);
-  assert.match(await text("trace"), /镜头 第三人称/);
+  assert.match(await text("trace"), /镜头 固定全景/);
+  assert.deepEqual(await position(), lockedPosition);
+  await page.keyboard.press("v");
+  await at(20);
+  assert.match(await text("trace"), /镜头 第三人称跟随/);
   await page.keyboard.down("s");
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   assert.equal(await text("headline"), "歇手");

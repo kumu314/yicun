@@ -1,6 +1,7 @@
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { Scene } from "@babylonjs/core/scene";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { CreatePickingRayToRef, Ray } from "@babylonjs/core/Culling/ray.core";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
@@ -327,7 +328,26 @@ export function makeStage(canvas: HTMLCanvasElement) {
     0.04,
     aimInk,
   );
-  const placeCamera = makeBattleCamera(scene, blockers);
+  const cameraRig = makeBattleCamera(scene, blockers);
+  const aimRay = Ray.Zero();
+
+  function groundPoint(clientX: number, clientY: number) {
+    const rect = canvas.getBoundingClientRect();
+    CreatePickingRayToRef(
+      scene,
+      clientX - rect.left,
+      clientY - rect.top,
+      null,
+      aimRay,
+      cameraRig.fixedCamera,
+    );
+    if (aimRay.direction.y >= -0.001) return null;
+    const t = -aimRay.origin.y / aimRay.direction.y;
+    return {
+      x: aimRay.origin.x + t * aimRay.direction.x,
+      z: aimRay.origin.z + t * aimRay.direction.z,
+    };
+  }
   let impactTick = -100;
   let previousIntent: string | undefined;
   function render(
@@ -389,12 +409,14 @@ export function makeStage(canvas: HTMLCanvasElement) {
       mesh.position.set(g.position.x, 0.036, g.position.z);
       mesh.rotation.y = i.aimYaw;
     }
-    const distance = placeCamera(p.position, viewYaw, cameraMode);
+    const distance = cameraRig.place(p.position, viewYaw, cameraMode);
     scene.render();
     return distance;
   }
   return {
     render,
+    groundPoint,
+    cameraPosition: () => scene.activeCamera!.position.asArray(),
     loop: (frame: () => void) => engine.runRenderLoop(frame),
     resize: () => engine.resize(),
   };

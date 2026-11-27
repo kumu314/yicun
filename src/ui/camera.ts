@@ -5,12 +5,23 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { VecXZ } from "../../contracts/v2/realtime.ts";
 
-export type CameraMode = "rear" | "first";
+export type CameraMode = "fixed" | "rear" | "first";
 
-export function makeBattleCamera(scene: Scene, blockers: readonly AbstractMesh[]) {
+export function makeBattleCamera(
+  scene: Scene,
+  blockers: readonly AbstractMesh[],
+) {
   const camera = new FreeCamera("rear", new Vector3(0, 4, -5.5), scene);
   camera.minZ = 0.08;
   camera.fov = 0.95;
+  const fixedCamera = new FreeCamera(
+    "courtyard",
+    new Vector3(0, 15, -11),
+    scene,
+  );
+  fixedCamera.setTarget(new Vector3(0, 0.35, 0));
+  fixedCamera.minZ = camera.minZ;
+  fixedCamera.fov = 0.85;
   const pivot = new Vector3();
   const focus = new Vector3();
   const direction = new Vector3();
@@ -19,11 +30,20 @@ export function makeBattleCamera(scene: Scene, blockers: readonly AbstractMesh[]
   const shownFocus = new Vector3();
   const priorPosition = new Vector3();
   const priorFocus = new Vector3();
-  const transition = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
+  const transition = matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? 0
+    : 180;
   let mode: CameraMode | undefined;
   let changedAt = -Infinity;
 
-  return (player: VecXZ, yaw: number, nextMode: CameraMode) => {
+  function place(player: VecXZ, yaw: number, nextMode: CameraMode) {
+    if (nextMode === "fixed") {
+      scene.activeCamera = fixedCamera;
+      mode = undefined;
+      changedAt = -Infinity;
+      return fixedCamera.position.length();
+    }
+    scene.activeCamera = camera;
     const x = Math.sin(yaw);
     const z = Math.cos(yaw);
     pivot.set(player.x, 1.28, player.z);
@@ -60,5 +80,6 @@ export function makeBattleCamera(scene: Scene, blockers: readonly AbstractMesh[]
     Vector3.LerpToRef(priorFocus, focus, eased, shownFocus);
     camera.setTarget(shownFocus);
     return distance;
-  };
+  }
+  return { place, fixedCamera };
 }
