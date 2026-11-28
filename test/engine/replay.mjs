@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { combatEngine as engine } from "../../src/engine/index.ts";
+import { combatEngine as engine, findAnchor } from "../../src/engine/index.ts";
+import { clearWalk } from "../../src/engine/yard.ts";
 import { threatDamage, tuning } from "../../src/engine/weapons.ts";
 
 // A 的回放台：与 scripts/replay-v2.mjs 相同的稀疏输入语义，跑真引擎而不是练习替身。
@@ -443,6 +444,203 @@ const thrustAt = (impactAt, id = "g1") => ({
   assert.ok(!telegraphed.events.some((event) => event.attackId === "late"), "死亡后不该再结算");
   assert.equal(telegraphed.view.player.hp, 100, "残留意图不该伤人");
   console.log("cleanup PASS  重选当前兵器 0 次换兵器；枪手第 88 步倒下后预警清空");
+}
+
+// 提案必须在自己的启动步被消费：第 1 步补交 startsAt=0 的迟到提案不预告、不占冷却。
+{
+  const staged = (id, startsAt, impactAt) => ({
+    tick: 1,
+    decision: {
+      kind: "telegraph",
+      intent: {
+        id,
+        actorId: "guard",
+        targetId: "player",
+        kind: "thrust",
+        aimYaw: Math.PI,
+        startsAt,
+        aimLocksAt: startsAt,
+        impactAt,
+        interruptibleUntil: impactAt - 6,
+      },
+    },
+  });
+  const run = (decisions) =>
+    replay({
+      setup: base,
+      duelStart: { player: { position: { x: 0, z: 0 }, yaw: 0 }, guard: guardAt(0, 2.1), selectedWeapon: "sword" },
+      inputs: [{ tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [] }],
+      decisions,
+      throughTick: 30,
+    });
+  const withLate = run([staged("late", 0, 24), staged("legal", 1, 25)]);
+  const clean = run([staged("legal", 1, 25)]);
+  assert.deepEqual(withLate, clean, "迟到提案不该改变预告、发势与冷却");
+  assert.deepEqual(
+    withLate.events.filter((event) => event.kind === "intent").map((event) => event.intent.id),
+    ["legal"],
+    "同一步只接受本步启动的提案",
+  );
+  assert.equal(withLate.view.player.hp, tuning.playerHp - threatDamage.thrust, "同一步的合法提案应正常出招");
+  console.log(
+    `late-intent PASS  第 1 步的迟到提案被丢弃，同一步 legal 照常预告并命中，hp ${withLate.view.player.hp}`,
+  );
+}
+
+// 同一条箭矢的 ID 只被接受、结算一次：第 0、50 步同 ID 的 shot 最多一条预告、一次伤害。
+{
+  const shotAt = (tick) => ({
+    tick,
+    decision: {
+      kind: "telegraph",
+      intent: {
+        id: "arrowdup",
+        actorId: "guard",
+        targetId: "player",
+        kind: "shot",
+        aimYaw: Math.PI,
+        startsAt: tick,
+        aimLocksAt: tick + 2,
+        impactAt: tick + 30,
+        interruptibleUntil: null,
+      },
+    },
+  });
+  const run = replay({
+    setup: base,
+    duelStart: { player: { position: { x: 0, z: 0 }, yaw: 0 }, guard: guardAt(0, 5), selectedWeapon: "sword" },
+    inputs: [{ tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [] }],
+    decisions: [shotAt(0), shotAt(50)],
+    throughTick: 70,
+  });
+  const announces = run.events.filter((event) => event.kind === "intent" && event.intent.id === "arrowdup");
+  const hits = run.events.filter((event) => event.kind === "hit" && event.attackId === "arrowdup");
+  assert.equal(announces.length, 1, "同 ID 只预告一次");
+  assert.equal(hits.length, 1, "同 ID 只结算一次");
+  assert.equal(run.view.player.hp, tuning.playerHp - threatDamage.shot, "只扣一次箭伤");
+  console.log(
+    `dup-shot PASS  第 0、50 步同箭 ID = ${announces.length} 次预告 / ${hits.length} 次命中 / hp ${run.view.player.hp}`,
+  );
+}
+
+// 东柱两侧：枪刺被柱子挡住落空；同侧、距离与朝向相当时命中。
+{
+  const thrust = (guardPosition, playerPosition) =>
+    replay({
+      setup: base,
+      duelStart: { player: { position: playerPosition, yaw: 0 }, guard: { position: guardPosition, yaw: Math.PI }, selectedWeapon: "sword" },
+      inputs: [{ tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [] }],
+      decisions: [
+        {
+          tick: 0,
+          decision: {
+            kind: "telegraph",
+            intent: {
+              id: "pillar",
+              actorId: "guard",
+              targetId: "player",
+              kind: "thrust",
+              aimYaw: Math.PI,
+              startsAt: 0,
+              aimLocksAt: 0,
+              impactAt: 24,
+              interruptibleUntil: 18,
+            },
+          },
+        },
+      ],
+      throughTick: 26,
+    });
+  const blocked = thrust({ x: 2, z: 5.2 }, { x: 2, z: 2.6 });
+  const open = thrust({ x: 3.2, z: 5.2 }, { x: 3.2, z: 2.6 });
+  assert.ok(!blocked.events.some((event) => event.kind === "hit"), "柱两侧的枪刺不该命中");
+  assert.equal(blocked.view.player.hp, tuning.playerHp, "柱后不该掉血");
+  assert.ok(open.events.some((event) => event.kind === "hit" && event.attackId === "pillar"), "同侧应命中");
+  assert.equal(open.view.player.hp, tuning.playerHp - threatDamage.thrust, "同侧只结算一次");
+  console.log(`pillar PASS  东柱两侧 hp ${blocked.view.player.hp} / 同侧 hp ${open.view.player.hp}`);
+}
+
+// 矮墙边界：向外走合法，穿墙仍拒绝；可达锚点只给墙外侧。
+{
+  const edge = { x: -4.46, z: 0.6 };
+  const outside = { x: -5, z: 0.6 };
+  const across = { x: -2.8, z: 0.6 };
+  assert.ok(clearWalk(edge, outside), "贴墙边界向外应可走");
+  assert.ok(clearWalk(outside, edge), "反向走到边界也应可走");
+  assert.ok(!clearWalk(edge, across), "穿墙仍应拒绝");
+  const state = engine.start({
+    ...base,
+    duelStart: { player: { position: edge, yaw: 0 }, guard: guardAt(-4.46, 2.4), selectedWeapon: "sword" },
+  });
+  const nav = engine.enemyView(state).navigation[0];
+  assert.ok(nav.reachableAnchors.some((anchor) => anchor.position.x < edge.x - 0.5), "矮墙边界向外应有可达锚点");
+  assert.equal(findAnchor("a2-1", edge)?.id, "a2-1", "墙另一侧的 a2-1 是合法落点");
+  assert.ok(nav.reachableAnchors.every((anchor) => anchor.id !== "a2-1"), "墙另一侧的点不该可达");
+  console.log(
+    `wall-edge PASS  向外可达锚点 ${nav.reachableAnchors.filter((anchor) => anchor.position.x < edge.x - 0.5).length} 个，墙后 a2-1 仍拒绝`,
+  );
+}
+
+// 四敌：玩家箭杀最后一人时，胜利视图不残留死敌的未发预告，已离弦的箭仍在飞。
+{
+  const aim = Math.atan2(3.1, 4.4);
+  const setup = { ...scenarios.setup, encounterId: "four", weapons: loadout };
+  let state = engine.start({
+    ...setup,
+    duelStart: {
+      player: { position: { x: 0, z: 0 }, yaw: aim },
+      guard: { position: { x: -1.8, z: 1.5 }, yaw: Math.PI },
+      selectedWeapon: "bow",
+    },
+  });
+  state = {
+    ...state,
+    enemies: state.enemies.map((enemy) => ({ ...enemy, hp: enemy.id === "archer" ? 20 : 0 })),
+  };
+  const events = [];
+  let view = engine.view(state);
+  let beforeKill = null;
+  for (let tick = 0; tick <= 40; tick++) {
+    const rows =
+      tick === 0
+        ? [
+            {
+              kind: "telegraph",
+              intent: {
+                id: "archer-tell",
+                actorId: "archer",
+                targetId: "player",
+                kind: "shot",
+                aimYaw: Math.atan2(-3.1, -4.4),
+                startsAt: 0,
+                aimLocksAt: 24,
+                impactAt: 400,
+                interruptibleUntil: null,
+              },
+            },
+          ]
+        : [];
+    const result = engine.step(
+      state,
+      { tick, move: { x: 0, z: 0 }, aimYaw: aim, edges: tick === 0 ? [{ kind: "attack" }] : [] },
+      rows,
+    );
+    state = result.state;
+    events.push(...result.events);
+    view = engine.view(state);
+    if (tick === 20) beforeKill = view;
+  }
+  const volley = events.filter(
+    (event) => event.kind === "hit" && event.actorId === "player" && event.targetId === "archer",
+  );
+  assert.equal(volley.length, 1, "玩家箭应击杀最后的弓手");
+  assert.ok(beforeKill.intents.some((intent) => intent.id === "archer-tell"), "击杀前弓手仍有未发预告");
+  assert.equal(view.outcome, "win", "最后一敌倒下即胜利");
+  assert.deepEqual(view.intents, [], "胜利视图不残留死敌的未发预告");
+  assert.deepEqual(view.projectiles.map((arrow) => arrow.actorId), ["archer"], "已离弦的箭保留在飞");
+  console.log(
+    `dead-tell PASS  箭杀最后一人：预告 ${beforeKill.intents.length} 条 → 胜利 ${view.intents.length} 条，在途箭 ${view.projectiles.length} 支`,
+  );
 }
 
 console.log("engine replay: all routes PASS");
