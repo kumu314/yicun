@@ -102,6 +102,11 @@ footer small,
   opacity: 0.65;
   text-decoration: line-through;
 }
+#fixed-view[aria-pressed="true"] {
+  background: #f0ecda;
+  color: #25342f;
+  border-color: #f0ecda;
+}
 kbd {
   font: 11px monospace;
   opacity: 0.72;
@@ -319,6 +324,10 @@ footer p {
   header,
   footer {
     padding: 12px;
+  }
+  .tools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   footer {
     align-items: flex-start;

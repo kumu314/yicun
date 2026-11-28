@@ -19,6 +19,7 @@ export function bindControls(
     togglePause(): void;
     toggleLock(): void;
     switchCamera(): void;
+    pointAt(x: number, y: number): boolean;
     selectedWeapon(): WeaponId;
   },
 ) {
@@ -49,7 +50,7 @@ export function bindControls(
     if ((event.buttons & attackButton) && !(buttons & attackButton)) {
       edges.push({ kind: "attack" });
     }
-    if (event.buttons & buttons & aimButton) {
+    if (!actions.pointAt(event.clientX, event.clientY) && (event.buttons & buttons & aimButton)) {
       aimYaw += (event.clientX - lastX) * 0.008;
     }
     buttons = event.buttons;
@@ -106,6 +107,11 @@ export function bindControls(
     { passive: false },
   );
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+  canvas.addEventListener("pointermove", (event) => {
+    if (actions.playing() && event.isPrimary && event.pointerId !== pointerId) {
+      actions.pointAt(event.clientX, event.clientY);
+    }
+  });
   canvas.addEventListener("pointerdown", (event) => {
     if (!actions.playing() || !event.isPrimary || pointerId !== null) return;
     if (!(event.buttons & gameButtons)) return;
