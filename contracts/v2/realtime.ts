@@ -19,6 +19,7 @@ export interface InputFrame {
 
 export interface EncounterSetup {
   readonly encounterId: EncounterId;
+  // 只拼进 runId，不驱动随机；换 seed 不改变模拟，见 contracts/v2/README.md 约定。
   readonly seed: number;
   readonly weapons: readonly WeaponId[];
   // 原型期的换招钩子：按兵器指定招式；缺省时回落到兵器表，既有客户端不受影响。
