@@ -21,7 +21,14 @@ export type Exchange = Readonly<{
   origin: "attackStart" | "intent";
   /** 出招方。敌人的拨开/闪避由玩家产生，仍归到敌人的这一次攻势下。 */
   actorId: ActorId;
+  /**
+   * 有证据的目标：敌人是 intent 里写的目标，玩家是实际命中的那个。
+   * 玩家打空时事件不写瞄向（`sim.ts` 会对每个存活敌人各发一条 miss），所以这里是 null，
+   * 下游要显示距离只能自己选"最近的活敌"，并标明依据。
+   */
   targetId: ActorId | null;
+  /** 本次交锋涉及的全部目标：扇面命中会有多个。 */
+  targetIds: readonly ActorId[];
   weapon: WeaponId | null;
   intentKind: IntentKind | null;
   startTick: number | null;
@@ -106,7 +113,7 @@ function buildExchange(
   let damage = 0;
   let result: ExchangeResult = "pending";
   let impactTick: number | null = null;
-  let outcomeTarget: ActorId | null = null;
+  const hitTargets: ActorId[] = [];
 
   for (const event of group) {
     eventIds.push(event.id);
@@ -125,8 +132,11 @@ function buildExchange(
       continue;
     }
     if (event.kind === "equip" || event.kind === "end") continue;
-    if (event.kind === "hit") damage += event.damage;
-    outcomeTarget ??= event.targetId;
+    if (event.kind === "hit") {
+      damage += event.damage;
+      // 只有命中才在事件里留下"打到了谁"；miss 会给每个存活敌人各发一条，不能拿来当目标。
+      if (!hitTargets.includes(event.targetId)) hitTargets.push(event.targetId);
+    }
     if (impactTick === null || event.tick < impactTick) impactTick = event.tick;
     // 结果按优先级取"最强"的那个：一次扇面命中可能有多条 hit，仍是同一次命中。
     if (result === "pending" || outcomeRank[event.kind] > outcomeRank[result]) {
@@ -138,7 +148,8 @@ function buildExchange(
     attackId,
     origin: intentActor !== null ? "intent" : "attackStart",
     actorId: intentActor ?? startActor ?? group[0]?.actorId ?? "unknown",
-    targetId: intentTarget ?? outcomeTarget,
+    targetId: intentTarget ?? hitTargets[0] ?? null,
+    targetIds: intentTarget !== null ? [intentTarget, ...hitTargets.filter((id) => id !== intentTarget)] : hitTargets,
     weapon:
       startWeapon ?? (intentActor ? weaponOfArchetype(view, intentActor) : null),
     intentKind,

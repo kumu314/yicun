@@ -56,8 +56,8 @@ export type ReachSample = Readonly<{
   targetId: ActorId | null;
   distance: number | null;
   withinRange: boolean | null;
-  /** 距离用的是结果目标还是最近的活敌；没有快照时为 missing。 */
-  basis: "outcome-target" | "nearest-enemy" | "missing";
+  /** 距离用的是命中目标还是最近的活敌；没有快照时为 missing。 */
+  basis: "hit-target" | "nearest-enemy" | "missing";
 }>;
 
 export type BattleMetrics = Readonly<{
@@ -234,13 +234,16 @@ export function computeMetrics(input: MetricsInput): BattleMetrics {
         basis: "missing",
       };
     }
-    // 有结果目标就用结果目标的坐标；打空时没有目标，用当步最近的活敌，并标明依据。
+    // 命中就用被命中的那个；打空时事件不写瞄向，只能取当步最近的活敌，并在 basis 里标明是推算的。
     const targetId =
       exchange.targetId ??
       [...sample.enemies]
         .filter((enemy) => enemy.hp > 0)
-        .sort((a, b) => gap(sample.player, a.position) - gap(sample.player, b.position))[0]
-        ?.id ??
+        .sort(
+          (a, b) =>
+            gap(sample.player, a.position) - gap(sample.player, b.position) ||
+            a.id.localeCompare(b.id),
+        )[0]?.id ??
       null;
     const target = sample.enemies.find((enemy) => enemy.id === targetId);
     const distance = target ? gap(sample.player, target.position) : null;
@@ -254,7 +257,7 @@ export function computeMetrics(input: MetricsInput): BattleMetrics {
         distance === null
           ? null
           : distance >= weapons[weapon].min && distance <= weapons[weapon].max,
-      basis: exchange.targetId === null ? "nearest-enemy" : "outcome-target",
+      basis: exchange.targetId === null ? "nearest-enemy" : "hit-target",
     };
   });
 
