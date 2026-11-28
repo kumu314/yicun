@@ -11,6 +11,7 @@ import {
   type WeaponId,
 } from "../../contracts/v2/realtime.ts";
 import { bindControls } from "../ui/controls";
+import { mountTouch } from "../ui/touch";
 import { battleSound } from "../ui/battle-sound";
 import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
@@ -188,6 +189,31 @@ async function boot() {
     toggleLock() {
       const v = engine.view(state);
       lockId = lockedTarget(v) ? null : nearestEnemy(v)?.id ?? null;
+    },
+  });
+  // 移动端触控层：仅粗指针设备挂载，桌面键鼠路径完全不变。
+  mountTouch(document.body, canvas, {
+    playing: () => mode === "play",
+    setVirtualMove: (x, z) => input.setVirtualMove(x, z),
+    pushEdge: (edge) => input.pushEdge(edge),
+    rotateAim: (delta) => input.rotateAim(delta),
+    carriedWeapons: () => setup.weapons,
+    selectedWeapon: () => engine.view(state).selectedWeapon,
+    restart: reset,
+    pause,
+    togglePause() {
+      if (mode === "paused") begin();
+      else pause();
+    },
+    toggleLock() {
+      const v = engine.view(state);
+      lockId = lockedTarget(v) ? null : nearestEnemy(v)?.id ?? null;
+    },
+    switchCamera() {
+      if (fixedView) selectFixedView(false);
+      else if (cameraMode === "rear") cameraMode = "first";
+      else if (cameraMode === "first" && setup.encounterId !== "duel") cameraMode = "high";
+      else cameraMode = "rear";
     },
   });
   function selectFixedView(selected: boolean) {
