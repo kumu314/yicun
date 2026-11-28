@@ -47,12 +47,16 @@ export function slideWalk(
   return { x, z };
 }
 
-function segmentBoxEntry(
+// 线段与膨胀盒的重叠区间。纯擦边（区间长度为 0）不算进入，贴墙向外走才不会被误拒。
+type Span = Readonly<{ near: number; far: number }>;
+const touchEpsilon = 1e-9;
+
+function segmentBoxSpan(
   a: VecXZ,
   b: VecXZ,
   box: Box,
   pad: number,
-): number | null {
+): Span | null {
   const minX = box.x - box.width / 2 - pad;
   const maxX = box.x + box.width / 2 + pad;
   const minZ = box.z - box.depth / 2 - pad;
@@ -81,14 +85,19 @@ function segmentBoxEntry(
     far = Math.min(far, exit);
     if (near > far) return null;
   }
-  return near;
+  return { near, far };
+}
+
+function overlaps(span: Span): boolean {
+  return span.far - span.near > touchEpsilon;
 }
 
 export function blocksLine(a: VecXZ, b: VecXZ, pad = 0): boolean {
-  return obstacles.some(
-    (box) =>
-      box.height >= sightHeight && segmentBoxEntry(a, b, box, pad) !== null,
-  );
+  return obstacles.some((box) => {
+    if (box.height < sightHeight) return false;
+    const span = segmentBoxSpan(a, b, box, pad);
+    return span !== null && overlaps(span);
+  });
 }
 
 // 直线走廊是否可走。移动只做直线推进，所以有障碍横在中间的点不能当作可达。
@@ -98,16 +107,20 @@ export function clearWalk(
   radius = yard.bodyRadius,
 ): boolean {
   if (!freeAt(b, radius)) return false;
-  return obstacles.every((box) => segmentBoxEntry(a, b, box, radius) === null);
+  return obstacles.every((box) => {
+    const span = segmentBoxSpan(a, b, box, radius);
+    return span === null || !overlaps(span);
+  });
 }
 
 // 箭矢沿直线飞行，返回首个挡箭遮挡物的距离；无遮挡为 Infinity。
+// 箭只要在本步触到柱面就算拦下（含纯擦边），与贴墙行走的判定刻意分开。
 export function arrowBlockAt(a: VecXZ, b: VecXZ): number {
   let first = Infinity;
   for (const box of obstacles) {
-    if (box.height >= sightHeight) {
-      first = Math.min(first, segmentBoxEntry(a, b, box, 0) ?? Infinity);
-    }
+    if (box.height < sightHeight) continue;
+    const span = segmentBoxSpan(a, b, box, 0);
+    if (span !== null) first = Math.min(first, Math.max(0, span.near));
   }
   return first;
 }

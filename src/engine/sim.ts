@@ -16,7 +16,7 @@ import { spawnsByEncounter } from "./encounters.ts";
 import type { Archetype } from "./encounters.ts";
 import { angleGap, gap, insideSector, normalized, yawTo } from "./geometry.ts";
 import { anchorsAround, findAnchor } from "./navigation.ts";
-import { blocksLine, clearWalk, slideWalk } from "./yard.ts";
+import { blocksLine, clearWalk, slideWalk, yard } from "./yard.ts";
 import { advanceArrow, launchArrow, type Arrow } from "./projectiles.ts";
 import {
   activeWindow,
@@ -83,6 +83,22 @@ function phaseOf(strike: Strike, tick: number): BattleView["attackPhase"] {
   if (age < spec.windup) return "windup";
   if (age < spec.windup + spec.active) return "active";
   return "recovery";
+}
+
+// 柱体遮挡近战：中心线与身体两侧都过不去才算真的够不着，
+// 柱角只擦到中心线时，目标身体仍有露出的一侧。
+function obscured(from: VecXZ, to: VecXZ): boolean {
+  if (!blocksLine(from, to)) return false;
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const length = Math.hypot(dx, dz);
+  if (length < 1e-9) return true;
+  const px = (-dz / length) * yard.bodyRadius;
+  const pz = (dx / length) * yard.bodyRadius;
+  return (
+    blocksLine(from, { x: to.x + px, z: to.z + pz }) &&
+    blocksLine(from, { x: to.x - px, z: to.z - pz })
+  );
 }
 
 export const combatEngine: BattleEngine<CombatState> = {
@@ -249,6 +265,7 @@ export const combatEngine: BattleEngine<CombatState> = {
     player.yaw = input.aimYaw;
 
     // 3. 消费 C 的提案。失效的落点与过期意图直接忽略。
+    const spent: string[] = [...state.spentIntents];
     for (const decision of decisions) {
       if (decision.kind === "move") {
         const enemy = enemies.find((item) => item.id === decision.actorId);
@@ -263,8 +280,8 @@ export const combatEngine: BattleEngine<CombatState> = {
       if (!enemy || enemy.hp <= 0) continue;
       if (tick < enemy.nextAttackAt) continue;
       if (intent.targetId !== "player") continue;
-      // 过期或次序倒置的提案直接丢弃：不预告，也不占冷却。
-      if (intent.startsAt > tick || intent.impactAt <= tick) continue;
+      // 只接受在本步启动的提案：迟到提案不预告、不占冷却。
+      if (intent.startsAt !== tick || intent.impactAt <= tick) continue;
       if (intent.aimLocksAt < intent.startsAt || intent.impactAt <= intent.aimLocksAt)
         continue;
       // 同一攻击 ID 只允许提交一次，重复提案不得再次命中。
@@ -274,6 +291,8 @@ export const combatEngine: BattleEngine<CombatState> = {
       )
         continue;
       intents.push(intent);
+      // 箭的 ID 在受理时就记账：离弦前被打断也不能换一步再提一次。
+      if (intent.kind === "shot") spent.push(intent.id);
       enemy.anchorId = null;
       enemy.yaw = intent.aimYaw;
       enemy.nextAttackAt = intent.impactAt + tuning.enemyRecover;
@@ -318,6 +337,8 @@ export const combatEngine: BattleEngine<CombatState> = {
           if (enemy.hp <= 0 || strike.hitIds.includes(enemy.id)) continue;
           if (!insideSector(player.position, enemy.position, strike.yaw, bladeShape(strike.weapon)))
             continue;
+          // 实体柱挡住的近战同样落空：命中与箭矢共用同一条视线判断。
+          if (obscured(player.position, enemy.position)) continue;
           const damage = Math.min(spec.damage, enemy.hp);
           enemy.hp -= damage;
           strike = { ...strike, hitIds: [...strike.hitIds, enemy.id] };
@@ -383,7 +404,6 @@ export const combatEngine: BattleEngine<CombatState> = {
       enemies.some((enemy) => enemy.id === intent.actorId && enemy.hp > 0),
     );
     const pending: Intent[] = [];
-    const spent: string[] = [...state.spentIntents];
     for (const proposed of intents) {
       const source = enemies.find((enemy) => enemy.id === proposed.actorId);
       if (!source || source.hp <= 0 || interrupted.has(proposed.id)) continue;
@@ -394,9 +414,11 @@ export const combatEngine: BattleEngine<CombatState> = {
         source.yaw = intent.aimYaw;
       }
       if (intent.kind === "shot") {
-        if (tick === intent.aimLocksAt) projectiles.push(launchArrow(
-          intent.id, source.id, intent.targetId, source.position, intent.aimYaw, threatDamage.shot,
-        ));
+        if (tick === intent.aimLocksAt) {
+          projectiles.push(launchArrow(
+            intent.id, source.id, intent.targetId, source.position, intent.aimYaw, threatDamage.shot,
+          ));
+        }
         pending.push(intent);
         continue;
       }
@@ -412,7 +434,9 @@ export const combatEngine: BattleEngine<CombatState> = {
         Math.cos(angleGap(yawTo(player.position, source.position), player.yaw)) >=
         tuning.parryFacing;
       // shot 已在上面转成实飞箭矢，这里只剩近战刺击与横扫。
-      const reaches = insideSector(source.position, player.position, intent.aimYaw, shape);
+      const reaches =
+        !obscured(source.position, player.position) &&
+        insideSector(source.position, player.position, intent.aimYaw, shape);
       // 先判枪刺确实进了玩家，才允许拨；刺空时按 F 仍是空刺。
       const parried =
         reaches && intent.kind === "thrust" && tick <= player.parryUntil && frontal;
@@ -481,11 +505,13 @@ export const combatEngine: BattleEngine<CombatState> = {
         strike,
         bufferedAttackAt,
         // 箭矢离弦后由 projectiles 结算，对应的 shot 意图只留到箭还在飞。
+        // 所有伤害（近战与箭矢）结算完再清一次死亡敌人的未发预告，已离弦的箭照常保留。
         intents: pending.filter(
           (intent) =>
-            intent.kind !== "shot" ||
-            tick < intent.aimLocksAt ||
-            flying.some((arrow) => arrow.id === intent.id),
+            enemies.some((enemy) => enemy.id === intent.actorId && enemy.hp > 0) &&
+            (intent.kind !== "shot" ||
+              tick < intent.aimLocksAt ||
+              flying.some((arrow) => arrow.id === intent.id)),
         ),
         spentIntents: spent,
         projectiles: flying,
