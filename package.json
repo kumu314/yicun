@@ -13,7 +13,7 @@
     "replay": "node scripts/replay-v2.mjs",
     "replay:engine": "node test/engine/replay.mjs",
     "replay:moves": "node test/engine/moves.mjs",
-    "test": "node scripts/check-v2.mjs && npm run replay && npm run replay:engine && npm run replay:moves && node test/ai/duel.mjs && node test/ai/encounters.mjs"
+    "test": "node scripts/check-v2.mjs && npm run replay && npm run replay:engine && npm run replay:moves && node test/ai/duel.mjs && node test/ai/encounters.mjs && node test/ui/touch.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "8.26.0",
