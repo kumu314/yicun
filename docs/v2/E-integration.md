@@ -66,3 +66,31 @@ GitHub 工单保持人和任务一致。C 的访问权限以 GitHub 回读为准
 - **真人试玩**：五位初次玩家的 [试玩记录](playtest.md) 表格仍为空。#23 的正式难度与 #26 的默认机位要据此定，脚本 PASS 不能代替。
 - **真机帧时间**：本机无 GPU（SwiftShader 软渲染），不重报帧时间；1080p P95 ≤ 20ms 仍以 2026-11-27 候选构建的 Edge 135 / Intel UHD 读数（16.9ms）为参考，待真机复核。
 - **#41 接线**：`createSpearOpeningOpponent` 目前只在测试里生效，未接进浏览器默认敌人实现。该实现只接管 `spear-guard`，全局替换会丢掉弓手/刀兵逻辑，需包装合并并复跑全部群战回放后再接，列入后续集成改动。
+
+## 2026-11-29 createCombatEngine 工厂重构（E · #52）
+
+以 `main@8db390a` 为基，把 `src/engine/sim.ts` 的 `combatEngine` 单例改为 `createCombatEngine(rules?)` 工厂的产物；解决 #24 / #27 两条草稿从旧线分叉、与 main 在 8 个文件 27 处冲突（`sim.ts` 整文件缩进级重写）的堆叠阻塞——不再靠自动合并那两套重构。
+
+### 做法与边界
+
+- `combatEngine = createCombatEngine()` 仍是默认导出，**既有 import、回放脚本与浏览器入口零改动**。`standardRules` 的每一项都直接派生自当前常量（`enemyRecover=16`、`dodgeDistance=0.2`、`idleDodgeSign=1`、`threatDamage.thrust=52`、`guardSweepDamage=48`），故默认档逐事件零差值。
+- 只开放 5 个引擎侧可注入项（敌人恢复步数、闪步距离、无方向闪步符号、威胁伤害、枪手横扫伤害），服务 #23 的「走位与反击收益」。`src/engine/training.ts` 给出入门档示例（更长恢复 + 更低威胁伤害）。
+- **不碰**核心物理（速度/冷却/窗口/血量）、判定语义、共享契约 `contracts/v2/`、AI 与冻结 fixture。首招观察时间属敌人决策，归 C 的显式难度参数工单（#50），本模块不重复实现，避免职责冲突。
+- #24 / #27 因由本工单重做而关闭；两条草稿里的右键换兵器、固定全景机位若仍需独立交付，另开工单从当前 main 重提。
+
+### 验证（本机 Node 24.21.0，`--experimental-strip-types`；CI 用 22.18+ 等价）
+
+| 门槛 | 命令 | 读数 |
+|---|---|---|
+| 文档与样例 | `node scripts/check-v2.mjs` | 14 Markdown / 44 链接 / 4 场景 / 3 示例事件 |
+| 场景回放 | `node scripts/replay-v2.mjs` | 四场景重开一致；两起手站桩第 109 步落败；7 采样 PASS |
+| 引擎回放 | `node test/engine/replay.mjs` | 全路由 PASS（迟到提案、同箭去重、柱体挡箭、墙后锚点、箭杀无胜利事件、离弦当步撞柱、鞭打断） |
+| 四式判定 | `node test/engine/moves.mjs` | reach/swap/handover/sidestep/diagonal/determinism 全 PASS |
+| **工厂等价性** | `node test/engine/engine-factory.mjs` | **13 checks**：三条遭遇工厂默认档与单例逐事件/逐状态字节一致；规则注入生效；默认值护栏 |
+| AI 单挑 | `node test/ai/duel.mjs` | 5 开场 × 2 起手站桩全败；走位反击 90 步无伤 |
+| 群战 | `node test/ai/encounters.mjs` | 348 / 360 / 625 步零受伤，读数不变 |
+| 触控 | `node test/ui/touch.mjs` | 全 PASS |
+| 复盘 | `node test/report/run.mjs` | 36 checks |
+| 构建 | `npm run build` | `tsc --noEmit` exit 0；vite 581 模块、单文件 2,553.81 kB |
+
+**边界如实说明**：沙箱无 WebGL，未做真机端到端点击；入门档的实际手感仍按 [试玩记录](playtest.md) 由真人确认，脚本 PASS 不代替。
