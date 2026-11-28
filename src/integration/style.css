@@ -237,6 +237,9 @@ footer {
 .combat-state [data-locked="true"] {
   color: #ffe2a2;
 }
+#combat-range {
+  font-variant-numeric: tabular-nums;
+}
 .equipment {
   display: flex;
   align-items: center;

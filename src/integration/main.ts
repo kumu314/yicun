@@ -7,7 +7,6 @@ import {
   type EncounterId,
   type EncounterSetup,
   type InputFrame,
-  type VecXZ,
   type WeaponId,
 } from "../../contracts/v2/realtime.ts";
 import { bindControls } from "../ui/controls";
@@ -15,6 +14,7 @@ import { battleSound } from "../ui/battle-sound";
 import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
 import { combatEngine as engine } from "../engine/index.ts";
+import { gap, yawTo } from "../engine/geometry.ts";
 import { createOpponents } from "../ai/opponents.ts";
 import { recapBattle } from "../report/recap.ts";
 import encounterReplays from "../../fixtures/v2/encounters.json";
@@ -171,33 +171,25 @@ async function boot() {
     },
     toggleLock() {
       const v = engine.view(state);
-      const target = lockedTarget(v);
-      if (target) {
-        input.aimAt(yawTo(v.player.position, target.position));
-        lockId = null;
-        return;
-      }
-      const position = v.player.position;
-      const nearest = v.enemies
-        .filter((enemy) => enemy.hp > 0)
-        .sort((a, b) =>
-          Math.hypot(a.position.x - position.x, a.position.z - position.z) -
-          Math.hypot(b.position.x - position.x, b.position.z - position.z),
-        )[0];
-      lockId = nearest?.id ?? null;
+      lockId = lockedTarget(v) ? null : nearestEnemy(v)?.id ?? null;
     },
   });
   function lockedTarget(v: BattleView) {
     return v.enemies.find((enemy) => enemy.id === lockId && enemy.hp > 0);
   }
-  function viewYaw(v: BattleView) {
+  function headings(v: BattleView) {
     const target = lockedTarget(v);
-    return target ? yawTo(v.player.position, target.position) : replay ? v.player.yaw : input.aimYaw;
+    const manualYaw = replay ? v.player.yaw : input.aimYaw;
+    return {
+      cameraYaw: cameraMode === "high" ? 0 : manualYaw,
+      aim: target ? yawTo(v.player.position, target.position) : manualYaw,
+      target,
+    };
   }
   function step() {
     const v = engine.view(state);
-    const aim = viewYaw(v);
-    let frame = input.consume(v.tick, cameraMode === "high" ? 0 : aim, aim);
+    const { cameraYaw, aim } = headings(v);
+    let frame = input.consume(v.tick, cameraYaw, aim);
     if (replay) {
       if (replay.inputs[replayCursor]?.tick === v.tick) replayCursor++;
       const recorded = replay.inputs[replayCursor - 1];
@@ -211,7 +203,7 @@ async function boot() {
     for (const e of result.events) {
       if (e.kind === "intent") {
         const source = v.enemies.find((enemy) => enemy.id === e.actorId);
-        const angle = source ? yawTo(v.player.position, source.position) - (cameraMode === "high" ? 0 : aim) : 0;
+        const angle = source ? yawTo(v.player.position, source.position) - cameraYaw : 0;
         sound.play(e.intent.kind, Math.sin(angle));
       } else if (e.kind === "hit") sound.play("hit");
       else if (e.kind === "parry" || e.kind === "interrupt") sound.play("parry");
@@ -232,10 +224,7 @@ async function boot() {
       until = v.tick + 35;
     }
     const view = engine.view(state);
-    if (lockId && !lockedTarget(view)) {
-      input.aimAt(frame.aimYaw);
-      lockId = null;
-    }
+    if (lockId && !lockedTarget(view)) lockId = null;
     if (view.outcome !== "running") {
       mode = "ended";
       clear();
@@ -263,11 +252,11 @@ async function boot() {
     action = el("action"),
     dodge = el("dodge"),
     lock = el("lock-state"),
+    combatRange = el("combat-range"),
     reticle = el("reticle");
   function render() {
     const v = engine.view(state);
-    const yaw = viewYaw(v);
-    const cameraYaw = cameraMode === "high" ? 0 : yaw;
+    const { cameraYaw, aim, target } = headings(v);
     const distance = stage.render(
       v,
       mode === "play" && !!(lastMove.x || lastMove.z),
@@ -293,7 +282,12 @@ async function boot() {
     for (const [weapon, slot] of slots) {
       slot.classList.toggle("selected", v.selectedWeapon === weapon);
     }
-    const target = lockedTarget(v);
+    const rangeTarget = target ?? nearestEnemy(v);
+    combatRange.hidden = !rangeTarget;
+    if (rangeTarget) {
+      const metres = gap(v.player.position, rangeTarget.position).toFixed(2);
+      setText(combatRange, "交手距离 " + metres + " 米");
+    }
     const threats = mode === "play" ? [...v.intents]
       .sort((a, b) => a.impactAt - b.impactAt)
       .map((intent) => {
@@ -325,8 +319,9 @@ async function boot() {
           names[v.shownWeapon] +
           " · " +
           phaseNames[v.attackPhase],
-        "瞄向 " + yaw.toFixed(3),
+        "瞄向 " + aim.toFixed(3),
         "镜头 " + cameraNames[cameraMode],
+        "镜头朝向 " + cameraYaw.toFixed(3),
         "镜头距 " + distance.toFixed(2),
         "锁定 " + (target?.id ?? "—"),
         "最近事件 " + lastEvent,
@@ -350,8 +345,18 @@ async function boot() {
   });
 }
 
-function yawTo(from: VecXZ, to: VecXZ) {
-  return Math.atan2(to.x - from.x, to.z - from.z);
+function nearestEnemy(view: BattleView) {
+  let nearest: BattleView["enemies"][number] | undefined;
+  let distance = Infinity;
+  for (const enemy of view.enemies) {
+    if (enemy.hp <= 0) continue;
+    const candidate = gap(view.player.position, enemy.position);
+    if (candidate < distance) {
+      distance = candidate;
+      nearest = enemy;
+    }
+  }
+  return nearest;
 }
 
 function facing(angle: number) {

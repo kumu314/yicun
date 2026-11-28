@@ -16,7 +16,9 @@ if (!executablePath)
 const browser = await chromium.launch({
   executablePath,
   headless: true,
-  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+  args: process.env.GAME_HARDWARE === "1"
+    ? []
+    : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
 });
 try {
   const errors = [];
@@ -267,16 +269,31 @@ try {
   assert(await page.locator("#loadout input[value=bow]").isDisabled());
   await next();
   assert.equal(await page.locator("#enemies li").count(), 2);
+  assert.equal(await page.locator("#combat-range").innerText(), "交手距离 2.33 米");
   await click("enter");
-  await page.keyboard.press("q");
+  await page.keyboard.down("w");
   await atTick(3);
+  const unlocked = await trace();
+  assert.match(unlocked, /移动 0\.00 \/ 1\.00/);
+  assert.match(unlocked, /瞄向 0\.000/);
+  assert.match(unlocked, /镜头朝向 0\.000/);
+  await page.keyboard.press("q");
+  await atTick(6);
+  const locked = await trace();
+  await page.keyboard.up("w");
+  assert.match(locked, /移动 0\.00 \/ 1\.00/);
+  assert.match(locked, /瞄向 -0\.976/);
+  assert.match(locked, /镜头朝向 0\.000/);
+  assert.match(locked, /锁定 bandit/);
+  assert.equal(await page.locator("#combat-range").innerText(), "交手距离 2.05 米");
+  console.log("Soft lock PASS W=(0,1), camera yaw 0, aim -0.976, nearest range 2.33 m, locked range 2.05 m");
   assert.match(await page.locator("#danger").innerText(), /刀兵横扫/);
   assert.match(await page.locator("#danger").innerText(), /弓手箭路/);
   const beforeHigh = await position();
   await page.keyboard.press("v");
-  await atTick(4);
+  await atTick(7);
   await page.keyboard.press("v");
-  await atTick(5);
+  await atTick(8);
   assert.match(await trace(), /镜头 高位俯视/);
   assert.match(await trace(), /锁定 bandit/);
   assert.match(await trace(), /已选 弓/);
