@@ -9,6 +9,7 @@ import type {
   EnemyThinkView,
   InputFrame,
   Intent,
+  MoveId,
   VecXZ,
   WeaponId,
 } from "../../contracts/v2/realtime.ts";
@@ -19,19 +20,18 @@ import { anchorsAround, findAnchor } from "./navigation.ts";
 import { blocksLine, clearWalk, slideWalk } from "./yard.ts";
 import { advanceArrow, launchArrow, type Arrow } from "./projectiles.ts";
 import {
-  activeWindow,
-  bladeShape,
   guardSweepDamage,
   threatDamage,
   threatShapes,
-  totalTicks,
   tuning,
   weapons,
 } from "./weapons.ts";
+import { moveOf, moveShape, profileOf } from "./moves.ts";
 
 export type Strike = Readonly<{
   attackId: string;
   weapon: WeaponId;
+  moveId: MoveId | null;
   startTick: number;
   yaw: number;
   hitIds: readonly ActorId[];
@@ -54,6 +54,7 @@ export type CombatState = Readonly<{
   tick: number;
   outcome: "running" | "win" | "loss";
   weapons: readonly WeaponId[];
+  moves: Readonly<Partial<Record<WeaponId, MoveId>>>;
   selectedWeapon: WeaponId;
   player: {
     position: VecXZ;
@@ -78,7 +79,7 @@ export type CombatState = Readonly<{
 type Body<T> = T extends unknown ? Omit<T, "id" | "tick" | "actorId"> : never;
 
 function phaseOf(strike: Strike, tick: number): BattleView["attackPhase"] {
-  const spec = weapons[strike.weapon];
+  const spec = profileOf(strike.weapon, strike.moveId);
   const age = tick - strike.startTick;
   if (age < spec.windup) return "windup";
   if (age < spec.windup + spec.active) return "active";
@@ -94,6 +95,12 @@ export const combatEngine: BattleEngine<CombatState> = {
       throw Error("选定兵器不在携带列表：" + selectedWeapon);
     const spawns = spawnsByEncounter[setup.encounterId];
     if (!spawns) throw Error("未知遭遇：" + setup.encounterId);
+    const moves: Partial<Record<WeaponId, MoveId>> = { ...setup.moves };
+    for (const [weapon, moveId] of Object.entries(moves) as [WeaponId, MoveId][]) {
+      if (!setup.weapons.includes(weapon))
+        throw Error("招式所属兵器不在携带列表：" + weapon);
+      moveOf(weapon, moveId);
+    }
     const enemies: EnemyState[] = spawns.map((spawn, index) => {
       const pose = index === 0 && opening ? opening.guard : spawn;
       return {
@@ -114,6 +121,7 @@ export const combatEngine: BattleEngine<CombatState> = {
       tick: 0,
       outcome: "running",
       weapons: [...setup.weapons],
+      moves,
       selectedWeapon,
       player: {
         position: { x: pose.position.x, z: pose.position.z },
@@ -301,22 +309,27 @@ export const combatEngine: BattleEngine<CombatState> = {
     }
 
     // 4. 玩家出招：收招结束清招，有效窗口做扫掠，同招同目标只结算一次。
-    if (strike && tick >= strike.startTick + totalTicks(strike.weapon))
-      strike = null;
+    //    招式的计时与空间在起手步冻结，之后换兵器不改变这一招。
     if (strike) {
-      const spec = weapons[strike.weapon];
-      const window = activeWindow(strike.weapon);
+      const spec = profileOf(strike.weapon, strike.moveId);
+      if (tick >= strike.startTick + spec.windup + spec.active + spec.recovery)
+        strike = null;
+    }
+    if (strike) {
+      const spec = profileOf(strike.weapon, strike.moveId);
+      const first = spec.windup;
+      const last = spec.windup + spec.active - 1;
       const age = tick - strike.startTick;
-      if (spec.kind === "shot" && age === window.first) {
+      if (spec.kind === "shot" && age === first) {
         const target = enemies.find((enemy) => enemy.hp > 0);
         if (target) projectiles.push(launchArrow(
           strike.attackId, "player", target.id, player.position, strike.yaw, spec.damage,
         ));
       }
-      if (spec.kind !== "shot" && age >= window.first && age <= window.last)
+      if (spec.kind !== "shot" && age >= first && age <= last)
         for (const enemy of enemies) {
           if (enemy.hp <= 0 || strike.hitIds.includes(enemy.id)) continue;
-          if (!insideSector(player.position, enemy.position, strike.yaw, bladeShape(strike.weapon)))
+          if (!insideSector(player.position, enemy.position, strike.yaw, moveShape(spec)))
             continue;
           const damage = Math.min(spec.damage, enemy.hp);
           enemy.hp -= damage;
@@ -339,7 +352,7 @@ export const combatEngine: BattleEngine<CombatState> = {
             }
           }
         }
-      if (spec.kind !== "shot" && age === window.last + 1 && strike.hitIds.length === 0)
+      if (spec.kind !== "shot" && age === last + 1 && strike.hitIds.length === 0)
         for (const enemy of enemies)
           if (enemy.hp > 0)
             emit("player", {
@@ -351,10 +364,13 @@ export const combatEngine: BattleEngine<CombatState> = {
 
     // 5. 闪步 > 拨枪 > 出招，同一步最多提交一个新动作。
     const wantsAttack = pressed("attack");
+    const inHandSpec = strike ? profileOf(strike.weapon, strike.moveId) : null;
     if (
       wantsAttack &&
       strike &&
-      tick + tuning.bufferTicks >= strike.startTick + totalTicks(strike.weapon) &&
+      inHandSpec &&
+      tick + tuning.bufferTicks >=
+        strike.startTick + inHandSpec.windup + inHandSpec.active + inHandSpec.recovery &&
       tick + tuning.bufferTicks > bufferedAttackAt
     )
       bufferedAttackAt = tick + tuning.bufferTicks;
@@ -367,15 +383,19 @@ export const combatEngine: BattleEngine<CombatState> = {
     if (!wantsDodge && !parry && !strike && (wantsAttack || tick <= bufferedAttackAt)) {
       attackSeq += 1;
       const attackId = "p" + attackSeq;
+      const moveId = state.moves[selectedWeapon] ?? null;
       strike = {
         attackId,
         weapon: selectedWeapon,
+        moveId,
         startTick: tick,
         yaw: input.aimYaw,
         hitIds: [],
       };
       bufferedAttackAt = -1;
-      emit("player", { kind: "attackStart", attackId, weapon: selectedWeapon });
+      if (moveId)
+        emit("player", { kind: "attackStart", attackId, weapon: selectedWeapon, moveId });
+      else emit("player", { kind: "attackStart", attackId, weapon: selectedWeapon });
     }
 
     // 6. 结算敌人已经到点的刺击、横扫与箭。死亡敌人的未发意图直接作废。
