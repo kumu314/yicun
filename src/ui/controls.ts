@@ -3,6 +3,7 @@ import type {
   InputFrame,
   WeaponId,
 } from "../../contracts/v2/realtime.ts";
+import { composeMove } from "./touch-math.ts";
 
 const movement = new Set(["KeyW", "KeyA", "KeyS", "KeyD"]);
 const attackButton = 1;
@@ -30,6 +31,9 @@ export function bindControls(
   let buttons = 0;
   let chordRelease = 0;
   let lastX = 0;
+  // 虚拟摇杆/按钮的输入注入。桌面键鼠不写这些字段，保持恒为 0 / 空。
+  let virtualX = 0;
+  let virtualZ = 0;
 
   function clearPointer() {
     const captured = pointerId;
@@ -108,11 +112,14 @@ export function bindControls(
   );
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("pointermove", (event) => {
+    // 触摸交给 touch.ts 处理；否则单指拖动会被当成鼠标左键并误触发出招/固定视角瞄准。
+    if (event.pointerType === "touch") return;
     if (actions.playing() && event.isPrimary && event.pointerId !== pointerId) {
       actions.pointAt(event.clientX, event.clientY);
     }
   });
   canvas.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "touch") return;
     if (!actions.playing() || !event.isPrimary || pointerId !== null) return;
     if (!(event.buttons & gameButtons)) return;
     canvas.focus({ preventScroll: true });
@@ -122,9 +129,11 @@ export function bindControls(
   });
   // Chords change the mask on pointermove and can end capture before all buttons are up.
   window.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "touch") return;
     if (event.pointerId === pointerId) updatePointer(event);
   });
   window.addEventListener("pointerup", (event) => {
+    if (event.pointerType === "touch") return;
     if (event.pointerId === pointerId) updatePointer(event);
   });
   window.addEventListener("pointercancel", (event) => {
@@ -143,6 +152,8 @@ export function bindControls(
     clear() {
       held.clear();
       edges.length = 0;
+      virtualX = 0;
+      virtualZ = 0;
       clearPointer();
     },
     aimAt(yaw: number) {
@@ -151,18 +162,24 @@ export function bindControls(
     get aimYaw() {
       return aimYaw;
     },
+    // 触屏输入注入点：仅由移动端触控层调用，桌面路径不触碰。
+    setVirtualMove(x: number, z: number) {
+      virtualX = x;
+      virtualZ = z;
+    },
+    pushEdge(edge: InputEdge) {
+      if (!actions.playing()) return;
+      edges.push(edge);
+    },
+    rotateAim(delta: number) {
+      aimYaw += delta;
+    },
     consume(tick: number, referenceYaw: number, aimYaw: number): InputFrame {
       const x = Number(held.has("KeyD")) - Number(held.has("KeyA"));
       const z = Number(held.has("KeyW")) - Number(held.has("KeyS"));
-      const length = Math.max(1, Math.hypot(x, z));
-      const sin = Math.sin(referenceYaw);
-      const cos = Math.cos(referenceYaw);
       return {
         tick,
-        move: {
-          x: (x * cos + z * sin) / length,
-          z: (z * cos - x * sin) / length,
-        },
+        move: composeMove(x, z, virtualX, virtualZ, referenceYaw),
         aimYaw,
         edges: edges.splice(0),
       };
