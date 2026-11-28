@@ -19,7 +19,7 @@ export type {
   WeaponMetrics,
 } from "./metrics.ts";
 export { playerTravelDuring, reviewArrows } from "./arrow.ts";
-export type { ArrowCategory, ArrowInput, ArrowReport, ArrowReview } from "./arrow.ts";
+export type { ArrowInput, ArrowReport, ArrowReview, ArrowStatus } from "./arrow.ts";
 export { diagnoseBattle } from "./diagnose.ts";
 export type { Diagnosis, DiagnosisCode, DiagnosisInput, DiagnosisReport } from "./diagnose.ts";
 

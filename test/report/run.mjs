@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { createOpponents } from "../../src/ai/opponents.ts";
@@ -233,73 +233,108 @@ for (const route of ROUTES) {
   });
 }
 
-// ---------------------------------------------------------------- 箭矢分类
+// ---------------------------------------------------------------- 箭矢
 
+// 落空只分「有证据撞柱」与「没有证据」；玩家动过是事实，不归因（#28 补充验收）。
 const ARROW_BASELINES = {
-  "pair-spear": { total: 10, hit: 4, blocked: 0, dodged: 5, other: 0, unclassified: 1, dangling: ["archer-290"] },
-  "four-sword-spear": { total: 5, hit: 0, blocked: 1, dodged: 4, other: 0, unclassified: 0, dangling: [] },
-  "four-bow-whip": { total: 19, hit: 9, blocked: 0, dodged: 9, other: 0, unclassified: 1, dangling: ["archer-618"] },
+  "pair-spear": {
+    counts: { total: 10, hit: 4, blocked: 0, unresolved: 5, pending: 0, interrupted: 0, notLaunched: 1 },
+    notLaunchedIds: ["archer-290"],
+  },
+  "four-sword-spear": {
+    counts: { total: 5, hit: 0, blocked: 1, unresolved: 4, pending: 0, interrupted: 0, notLaunched: 0 },
+    notLaunchedIds: [],
+  },
+  "four-bow-whip": {
+    counts: { total: 19, hit: 9, blocked: 0, unresolved: 9, pending: 0, interrupted: 0, notLaunched: 1 },
+    notLaunchedIds: ["archer-618"],
+  },
 };
 
 for (const route of ROUTES) {
   const expected = ARROW_BASELINES[route.id];
   const run = analyse(route);
 
-  test(`${route.id} 每支箭都有结局与分类`, () => {
+  test(`${route.id} 每支箭都有状态，落空不编原因`, () => {
     assert.deepEqual(
       {
         total: run.arrows.counts.total,
         hit: run.arrows.counts.hit,
         blocked: run.arrows.counts.blocked,
-        dodged: run.arrows.counts.dodged,
-        other: run.arrows.counts.other,
-        unclassified: run.arrows.counts.unclassified,
+        unresolved: run.arrows.counts.unresolved,
+        pending: run.arrows.counts.pending,
+        interrupted: run.arrows.counts.interrupted,
+        notLaunched: run.arrows.counts.notLaunched,
       },
-      {
-        total: expected.total,
-        hit: expected.hit,
-        blocked: expected.blocked,
-        dodged: expected.dodged,
-        other: expected.other,
-        unclassified: expected.unclassified,
-      },
+      expected.counts,
     );
     for (const arrow of run.arrows.arrows) {
       assert(arrow.attackId);
-      assert(["hit", "miss", "unknown"].includes(arrow.result));
-      assert.notEqual(arrow.categoryNote, null, arrow.attackId + " 没有说明");
-      if (arrow.result === "hit") assert.equal(arrow.category, null);
-      if (arrow.result === "miss") assert.notEqual(arrow.category, null);
+      assert(
+        ["hit", "blocked", "unresolved", "pending", "interrupted", "not-launched"].includes(arrow.status),
+        arrow.attackId + " 状态不明：" + arrow.status,
+      );
+      assert(arrow.note.length > 0, arrow.attackId + " 没有说明");
+      if (arrow.status === "hit") assert.equal(arrow.attribution, null);
+      if (arrow.status === "blocked") assert.equal(arrow.attribution, "blocked");
+      if (arrow.status === "unresolved") assert.equal(arrow.attribution, "unknown");
+      if (["pending", "interrupted", "not-launched"].includes(arrow.status))
+        assert.equal(arrow.attribution, null);
     }
-    // 回放在箭落地前结束的那两支，必须能被点名，不能默默算成"未命中其他"。
+    // 射手在离弦前倒下的那两支，必须能被点名，不能算成「未结算的箭」。
     assert.deepEqual(
       run.arrows.arrows
-        .filter((arrow) => arrow.result === "unknown")
+        .filter((arrow) => arrow.status === "not-launched")
         .map((arrow) => arrow.attackId),
-      expected.dangling,
+      expected.notLaunchedIds,
     );
     assert.equal(
-      run.arrows.counts.hit + run.arrows.counts.blocked + run.arrows.counts.dodged +
-        run.arrows.counts.other + run.arrows.counts.unclassified,
+      run.arrows.counts.hit + run.arrows.counts.blocked + run.arrows.counts.unresolved +
+        run.arrows.counts.pending + run.arrows.counts.interrupted + run.arrows.counts.notLaunched,
       run.arrows.counts.total,
     );
   });
 }
 
+test("飞行期间玩家动过只记事实，不归成「走位躲开」", () => {
+  const run = analyse(ROUTES.find((route) => route.id === "pair-spear"));
+  assert.equal(run.arrows.counts.unresolvedWithMovement, 5);
+  for (const arrow of run.arrows.arrows.filter((row) => row.status === "unresolved")) {
+    assert.equal(arrow.attribution, "unknown");
+    assert.equal(arrow.playerMovedDuringFlight, true);
+    assert(arrow.playerTravel > 0);
+  }
+  assert(run.arrows.notes.some((note) => note.includes("没有证据")));
+});
+
 test("four-sword-spear 有一支箭确实被门廊挡住", () => {
   const run = analyse(ROUTES.find((route) => route.id === "four-sword-spear"));
-  const blocked = run.arrows.arrows.find((arrow) => arrow.category === "blocked");
+  const blocked = run.arrows.arrows.find((arrow) => arrow.status === "blocked");
   assert(blocked, "应当有一支被遮挡的箭");
   assert(blocked.blockedAt !== null && blocked.blockedAt < 1, "遮挡距离应当很近");
   assert.equal(blocked.playerMovedDuringFlight, false);
 });
 
+test("群战一次打空发多条 miss 时，不把第一个敌人当真实目标", () => {
+  const run = analyse(ROUTES.find((route) => route.id === "pair-spear"));
+  const misses = run.timeline.exchanges.filter(
+    (exchange) => exchange.origin === "attackStart" && exchange.result === "miss",
+  );
+  assert.equal(misses.length, 1);
+  assert.equal(misses[0].targetId, null);
+  assert.deepEqual(misses[0].targetIds, []);
+  const row = run.metrics.reach.find((reach) => reach.attackId === misses[0].attackId);
+  assert.equal(row.basis, "nearest-enemy");
+});
+
 // ---------------------------------------------------------------- 诊断
 
-test("三条真实回放里只触发一次换兵器落空，其余诊断保持沉默", () => {
+test("三条真实回放里只触发一次换武器后落空，其余诊断保持沉默", () => {
   const pair = analyse(ROUTES.find((route) => route.id === "pair-spear"));
-  assert.deepEqual(pair.diagnosis.items.map((item) => item.code), ["equip-wasted"]);
+  assert.deepEqual(pair.diagnosis.items.map((item) => item.code), ["equip-miss"]);
   assert.deepEqual(pair.diagnosis.items[0].ticks, [168, 168]);
+  // 措辞只描述事实：不断言是换兵器或收招造成的。
+  assert(!/造成|导致|因为/.test(pair.diagnosis.items[0].detail));
   for (const id of ["four-sword-spear", "four-bow-whip"]) {
     const run = analyse(ROUTES.find((route) => route.id === id));
     assert.deepEqual(run.diagnosis.items, [], id + " 不应该有诊断条目");
@@ -507,7 +542,7 @@ test("距离不足正样本：剑在 3 米外连续三次落空", () => {
   );
 });
 
-test("换兵器失效正样本：换兵器当步出手落空", () => {
+test("换武器后落空正样本：换武器当步出手落空", () => {
   const run = customRuns["equip-then-miss"];
   const analysis = analyzeBattle({
     view: run.view,
@@ -517,9 +552,166 @@ test("换兵器失效正样本：换兵器当步出手落空", () => {
   });
   assert.deepEqual(
     analysis.diagnosis.items.map((item) => [item.code, item.ticks]),
-    [["equip-wasted", [0, 0]]],
+    [["equip-miss", [0, 0]]],
   );
   assert.equal(analysis.diagnosis.items[0].eventIds.length, 3);
+});
+
+// ---------------------------------------------------------------- 复验补的边界样例
+
+test("边界：离弦当步就撞柱，仍然算被遮挡", () => {
+  // 弓手在 (2.6, 3.4)，玩家站在门廊东柱后面：锁向后的箭路正好穿过柱子，离弦第一步就撞上。
+  // 这一步不会留下飞行快照（flightTicks=0），不能因为「没有快照」就判成没证据。
+  const run = replayed({
+    setup: {
+      encounterId: "pair",
+      seed: 404,
+      weapons: ["bow"],
+      duelStart: {
+        player: { position: { x: 1.4, z: 4.4 }, yaw: 0 },
+        guard: { position: { x: -1.7, z: 1.6 }, yaw: Math.PI },
+        selectedWeapon: "bow",
+      },
+    },
+    inputs: [],
+    decisions: [
+      {
+        tick: 0,
+        decision: {
+          kind: "telegraph",
+          intent: {
+            id: "archer-0",
+            actorId: "archer",
+            targetId: "player",
+            kind: "shot",
+            aimYaw: -0.8763,
+            startsAt: 0,
+            aimLocksAt: 30,
+            impactAt: 72,
+            interruptibleUntil: 30,
+          },
+        },
+      },
+    ],
+    throughTick: 40,
+  });
+  const analysis = analyzeBattle({ view: run.view, events: run.events, trace: run.trace });
+  assert.equal(analysis.arrows.counts.total, 1);
+  const arrow = analysis.arrows.arrows[0];
+  assert.equal(arrow.status, "blocked");
+  assert.equal(arrow.attribution, "blocked");
+  assert.equal(arrow.flightTicks, 0, "这支箭不该有飞行快照");
+  assert.equal(arrow.launchTick, 30);
+  assert.equal(arrow.impactTick, 30);
+  assert(arrow.blockedAt !== null && arrow.blockedAt > 0.3 && arrow.blockedAt < 0.6);
+  assert.equal(analysis.arrows.counts.unresolved, 0);
+});
+
+test("边界：回放结束时箭还在飞，算未结算而不是落空", () => {
+  const run = replayed({
+    setup: { encounterId: "pair", seed: 406, weapons: ["bow"] },
+    inputs: [],
+    decisions: [
+      {
+        tick: 0,
+        decision: {
+          kind: "telegraph",
+          intent: {
+            id: "archer-0",
+            actorId: "archer",
+            targetId: "player",
+            kind: "shot",
+            aimYaw: 0,
+            startsAt: 0,
+            aimLocksAt: 30,
+            impactAt: 72,
+            interruptibleUntil: 30,
+          },
+        },
+      },
+    ],
+    // 箭在 30 步离弦，5 步后还在飞，回放就结束了。
+    throughTick: 35,
+  });
+  const analysis = analyzeBattle({ view: run.view, events: run.events, trace: run.trace });
+  assert.equal(analysis.arrows.counts.pending, 1);
+  assert.equal(analysis.arrows.counts.unresolved, 0);
+  assert.equal(analysis.arrows.arrows[0].status, "pending");
+  assert.equal(analysis.arrows.arrows[0].attribution, null);
+  assert(analysis.arrows.arrows[0].flightTicks > 0);
+});
+
+test("边界：蓄招在离弦前被打断，不算未结算的箭", () => {
+  // 鞭子在 1.8 米处抽中弓手，打断它的蓄招：这支箭根本没射出去。
+  const run = replayed({
+    setup: {
+      encounterId: "pair",
+      seed: 405,
+      weapons: ["whip"],
+      duelStart: {
+        player: { position: { x: 2.6, z: 1.6 }, yaw: 0 },
+        guard: { position: { x: -1.7, z: 1.6 }, yaw: Math.PI },
+        selectedWeapon: "whip",
+      },
+    },
+    inputs: [{ tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [{ kind: "attack" }] }],
+    decisions: [
+      {
+        tick: 0,
+        decision: {
+          kind: "telegraph",
+          intent: {
+            id: "archer-0",
+            actorId: "archer",
+            targetId: "player",
+            kind: "shot",
+            aimYaw: Math.PI,
+            startsAt: 0,
+            aimLocksAt: 30,
+            impactAt: 72,
+            interruptibleUntil: 30,
+          },
+        },
+      },
+    ],
+    throughTick: 40,
+  });
+  assert.equal(run.events.filter((event) => event.kind === "interrupt").length, 1);
+  const analysis = analyzeBattle({ view: run.view, events: run.events, trace: run.trace });
+  assert.equal(analysis.arrows.counts.interrupted, 1);
+  assert.equal(analysis.arrows.counts.pending, 0);
+  assert.equal(analysis.arrows.counts.unresolved, 0);
+  assert.equal(analysis.arrows.arrows[0].status, "interrupted");
+  assert.equal(analysis.arrows.arrows[0].attribution, null);
+});
+
+test("边界：调换群战敌人列表顺序，读数不变", () => {
+  const route = ROUTES.find((row) => row.id === "four-bow-whip");
+  const run = replayed(route);
+  const base = analyzeBattle({
+    view: run.view,
+    events: run.events,
+    trace: run.trace,
+    weapons: route.setup.weapons,
+  });
+  const flippedView = { ...run.view, enemies: [...run.view.enemies].reverse() };
+  const flippedTrace = run.trace.map((sample) => ({
+    ...sample,
+    enemies: [...sample.enemies].reverse(),
+  }));
+  const flipped = analyzeBattle({
+    view: flippedView,
+    events: run.events,
+    trace: flippedTrace,
+    weapons: route.setup.weapons,
+  });
+  assert.deepEqual(flipped.metrics.byWeapon, base.metrics.byWeapon);
+  assert.deepEqual(flipped.metrics.reach, base.metrics.reach);
+  assert.deepEqual(flipped.metrics.hurtLog, base.metrics.hurtLog);
+  assert.deepEqual(flipped.metrics.dangerSources, base.metrics.dangerSources);
+  assert.deepEqual(flipped.arrows.counts, base.arrows.counts);
+  assert.deepEqual(flipped.arrows.arrows, base.arrows.arrows);
+  assert.deepEqual(flipped.diagnosis.items, base.diagnosis.items);
 });
 
 // ---------------------------------------------------------------- 口径陷阱

@@ -6,13 +6,21 @@ import { weapons } from "../engine/weapons.ts";
 import { buildTimeline, type TickSample, type Timeline } from "./timeline.ts";
 
 // 远程与箭矢复盘。
-// 落空事件本身不带原因，只能拿飞行窗口内的位置变化去反推：
-// - 被遮挡：箭路上有高过 1.2 米的柱子/门廊（yard.arrowBlockAt 只读调用，不改地图）
-// - 被走位躲开：箭落空，但玩家在飞行期间确实动了
-// - 未命中其他：以上都不是（射程耗尽、出界、目标先死等）
-// "玩家动了"不等于"因为动才落空"，所以这个分类只是提示，不是因果证明。
+//
+// 归因只写有证据的部分（#28 补充验收）：
+// - 被遮挡：箭路上有高过 1.2 米的柱子/门廊（yard.arrowBlockAt 只读调用，不改地图），
+//   且遮挡距离不超过这支箭实际能飞到的距离。离弦当步就撞柱也算——那一步不会留下飞行快照。
+// - 其余落空一律 unresolved：`miss` 事件不写原因，玩家动过也只是"事实"，不是"因为动才落空"。
+//   `playerMovedDuringFlight` / `playerTravel` 是可展示的事实，界面想给提示请自行措辞。
+// - 被打断的蓄招（interrupt）与回放结束时还在飞的箭（pending）分开统计，不混进落空。
 
-export type ArrowCategory = "blocked" | "dodged" | "other";
+export type ArrowStatus =
+  | "hit"
+  | "blocked"
+  | "unresolved"
+  | "pending"
+  | "interrupted"
+  | "not-launched";
 
 export type ArrowReview = Readonly<{
   attackId: string;
@@ -21,15 +29,18 @@ export type ArrowReview = Readonly<{
   origin: "player" | "enemy";
   launchTick: number | null;
   impactTick: number | null;
-  result: "hit" | "miss" | "unknown";
-  /** 命中时没有"落空原因"，为 null。 */
-  category: ArrowCategory | null;
-  categoryNote: string | null;
-  /** 只有射向玩家的箭才有意义；打敌人时玩家动没动与本箭无关。 */
+  status: ArrowStatus;
+  /** 只有"撞柱"和"落空但无证据"两种归因；命中与未结算没有归因。 */
+  attribution: "blocked" | "unknown" | null;
+  /** 事实：飞行窗口内玩家坐标变过。不是因果。 */
   playerMovedDuringFlight: boolean | null;
-  /** 首个遮挡物沿箭路的距离（米）；没有遮挡或无快照时为 null。 */
+  /** 事实：飞行窗口内玩家的位移距离（米）。 */
+  playerTravel: number | null;
+  /** 首个遮挡物沿箭路的距离（米）；无遮挡或无发射点时为 null。 */
   blockedAt: number | null;
+  /** 飞行快照的步数；0 表示这支箭一步都没被记录（例如离弦当步就撞柱）。 */
   flightTicks: number | null;
+  note: string;
 }>;
 
 export type ArrowReport = Readonly<{
@@ -38,9 +49,12 @@ export type ArrowReport = Readonly<{
     total: number;
     hit: number;
     blocked: number;
-    dodged: number;
-    other: number;
-    unclassified: number;
+    unresolved: number;
+    pending: number;
+    interrupted: number;
+    notLaunched: number;
+    /** 落空里"玩家动过"的支数，只是事实计数，不表示是走位躲开的。 */
+    unresolvedWithMovement: number;
   }>;
   notes: readonly string[];
 }>;
@@ -91,14 +105,23 @@ function candidatesOf(events: readonly BattleEvent[]): Candidate[] {
   return [...rows.values()];
 }
 
-function movedBetween(
+function windowOf(
+  trace: readonly TickSample[] | undefined,
+  from: number | null,
+  to: number | null,
+): readonly TickSample[] {
+  if (!trace || from === null || to === null || to <= from) return [];
+  return trace.filter((sample) => sample.tick >= from && sample.tick <= to);
+}
+
+function movedDuring(
   trace: readonly TickSample[] | undefined,
   from: number | null,
   to: number | null,
 ): boolean | null {
-  if (!trace || from === null || to === null) return null;
-  const window = trace.filter((sample) => sample.tick >= from && sample.tick <= to);
-  if (window.length < 2) return false;
+  if (from === null || to === null || to <= from) return null;
+  const window = windowOf(trace, from, to);
+  if (window.length < 2) return null;
   for (let index = 1; index < window.length; index += 1) {
     const previous = window[index - 1]!;
     const current = window[index]!;
@@ -111,11 +134,23 @@ function movedBetween(
   return false;
 }
 
+function travelDuring(
+  trace: readonly TickSample[] | undefined,
+  from: number | null,
+  to: number | null,
+): number | null {
+  const window = windowOf(trace, from, to);
+  if (window.length < 2) return null;
+  return gap(window[0]!.player, window.at(-1)!.player);
+}
+
 export function reviewArrows(input: ArrowInput): ArrowReport {
   const { view } = input;
   const timeline = input.timeline ?? buildTimeline(input.events, { view });
   const trace = input.trace;
+  const lastTick = trace && trace.length > 0 ? trace.at(-1)!.tick : null;
   const notes: string[] = [];
+
   const samplesById = new Map<string, TickSample[]>();
   for (const sample of trace ?? []) {
     for (const projectile of sample.projectiles) {
@@ -145,8 +180,9 @@ export function reviewArrows(input: ArrowInput): ArrowReport {
         (event.kind === "hit" || event.kind === "miss") &&
         event.attackId === candidate.attackId,
     );
-    const result: ArrowReview["result"] =
-      outcome === undefined ? "unknown" : outcome.kind === "hit" ? "hit" : "miss";
+    const interrupted = timeline.events.find(
+      (event) => event.kind === "interrupt" && event.attackId === candidate.attackId,
+    );
     const impactTick = outcome?.tick ?? null;
 
     let blockedAt: number | null = null;
@@ -160,43 +196,71 @@ export function reviewArrows(input: ArrowInput): ArrowReport {
       blockedAt = Number.isFinite(fraction) ? fraction * far : null;
     }
 
-    const flightTicks = samples.length === 0 ? null : samples.length;
-    // 箭每步固定飞 arrowSpeed；被挡住的那一步不会再出现在快照里，所以要再加一步。
-    const travelledLimit =
-      flightTicks === null ? null : (flightTicks + 1) * arrowSpeed + 1e-6;
-    const playerMoved =
-      candidate.targetId !== "player"
-        ? null
-        : movedBetween(trace, candidate.launchTick, impactTick);
+    // 箭每步飞 arrowSpeed。被挡住的那一步不会出现在快照里，所以能飞到的距离要再加一步；
+    // 一步都没记录（flightTicks=0）时，这一步距离同样成立——离弦当步撞柱就是这种。
+    const flightTicks = samples.length;
+    const reachable = (flightTicks + 1) * arrowSpeed + 1e-6;
 
-    let category: ArrowCategory | null = null;
-    let note: string | null = null;
-    if (result === "miss") {
-      if (blockedAt !== null && travelledLimit !== null && blockedAt <= travelledLimit) {
-        category = "blocked";
-        note = `箭路 ${blockedAt.toFixed(2)} 米处被门廊挡住`;
-      } else if (playerMoved === true) {
-        category = "dodged";
-        note = "飞行期间玩家有位移；位移是否就是落空原因，事件本身不写";
-      } else if (blockedAt === null || travelledLimit === null) {
-        category = "other";
-        note = "没有箭矢快照，无法判断是否被遮挡";
-      } else {
-        category = "other";
+    const launched =
+      outcome !== undefined ||
+      samples.length > 0 ||
+      (interrupted === undefined && lastTick !== null && lastTick >= candidate.launchTick);
+
+    let status: ArrowStatus;
+    if (interrupted !== undefined) status = "interrupted";
+    else if (outcome !== undefined) {
+      status =
+        outcome.kind === "hit"
+          ? "hit"
+          : blockedAt !== null && blockedAt <= reachable
+            ? "blocked"
+            : "unresolved";
+    } else if (samples.length > 0) status = "pending";
+    else status = "not-launched";
+
+    const attribution: ArrowReview["attribution"] =
+      status === "blocked" ? "blocked" : status === "unresolved" ? "unknown" : null;
+    const playerMoved =
+      candidate.targetId === "player" ? movedDuring(trace, candidate.launchTick, impactTick) : null;
+    const playerTravel =
+      candidate.targetId === "player" ? travelDuring(trace, candidate.launchTick, impactTick) : null;
+
+    // 箭没射出去时，区分"射手先倒下"和"回放先结束"。
+    let shooterDown = false;
+    if (status === "not-launched" && candidate.origin === "enemy" && trace && trace.length > 0) {
+      const sample =
+        trace.find((row) => row.tick >= candidate.launchTick) ?? trace.at(-1)!;
+      const shooter = sample.enemies.find((enemy) => enemy.id === candidate.shooterId);
+      shooterDown = shooter !== undefined && shooter.hp <= 0;
+    }
+
+    let note: string;
+    switch (status) {
+      case "hit":
+        note = "命中，不判落空原因";
+        break;
+      case "blocked":
+        note = `箭路 ${blockedAt!.toFixed(2)} 米处被门廊挡住`;
+        break;
+      case "unresolved":
         note =
-          blockedAt !== null
-            ? `箭路 ${blockedAt.toFixed(2)} 米外才有遮挡，落空原因是射程耗尽或出界`
-            : "箭路上没有遮挡，落空原因是射程耗尽、出界或目标已失效";
-      }
-    } else if (result === "hit") {
-      category = null;
-      note = "命中，不判落空原因";
-    } else {
-      category = null;
-      note =
-        samples.length > 0
-          ? "回放结束时这支箭还在飞，事件流里没有它的结算"
-          : "既没有飞行快照也没有结算事件：出手时可能没有存活目标，或回放在离弦前就结束了";
+          blockedAt === null
+            ? "落空，箭路上没有遮挡；事件不写落空原因"
+            : `落空，最近的遮挡在 ${blockedAt.toFixed(2)} 米外，超出这支箭飞到的距离；事件不写落空原因`;
+        break;
+      case "pending":
+        note = "回放结束时这支箭还在飞，没有结算事件";
+        break;
+      case "interrupted":
+        note = "蓄招在离弦前被打断，这支箭没有射出去";
+        break;
+      default:
+        note = shooterDown
+          ? "蓄招的射手在离弦前倒下了，这支箭没有射出去"
+          : launched
+            ? "没有结算事件，也没有飞行快照：出手时可能没有存活目标"
+            : "回放在这支箭离弦前就结束了";
+        break;
     }
 
     return {
@@ -206,51 +270,53 @@ export function reviewArrows(input: ArrowInput): ArrowReport {
       origin: candidate.origin,
       launchTick: candidate.launchTick,
       impactTick,
-      result,
-      category,
-      categoryNote: note,
+      status,
+      attribution,
       playerMovedDuringFlight: playerMoved,
+      playerTravel,
       blockedAt,
       flightTicks,
+      note,
     };
   });
 
+  const count = (predicate: (arrow: ArrowReview) => boolean): number =>
+    arrows.filter(predicate).length;
+
   const counts = {
     total: arrows.length,
-    hit: arrows.filter((arrow) => arrow.result === "hit").length,
-    blocked: arrows.filter((arrow) => arrow.category === "blocked").length,
-    dodged: arrows.filter((arrow) => arrow.category === "dodged").length,
-    other: arrows.filter((arrow) => arrow.category === "other").length,
-    unclassified: arrows.filter((arrow) => arrow.result === "unknown").length,
+    hit: count((arrow) => arrow.status === "hit"),
+    blocked: count((arrow) => arrow.status === "blocked"),
+    unresolved: count((arrow) => arrow.status === "unresolved"),
+    pending: count((arrow) => arrow.status === "pending"),
+    interrupted: count((arrow) => arrow.status === "interrupted"),
+    notLaunched: count((arrow) => arrow.status === "not-launched"),
+    unresolvedWithMovement: count(
+      (arrow) => arrow.status === "unresolved" && arrow.playerMovedDuringFlight === true,
+    ),
   };
 
   if (trace === undefined) {
-    notes.push("没有逐步快照：遮挡距离与飞行期间的位移都返回 null，箭矢分类不完整。");
+    notes.push("没有逐步快照：遮挡距离与飞行期间的位移都返回 null，箭矢状态只剩命中/未结算能判。");
   }
   if (arrows.length === 0) {
     notes.push("本局没有箭矢事件：既没有弓的出手，也没有弓手的蓄招。");
   }
-  const dodged = arrows.filter((arrow) => arrow.category === "dodged");
-  if (dodged.length > 0) {
+  if (counts.unresolvedWithMovement > 0) {
     notes.push(
-      `${dodged.length} 支箭被归到「走位躲开」，依据只是玩家在飞行期间有位移；` +
-        "本层不区分「正在走位」与「恰好路过」，界面上可以作为提示，不能当作因果结论。",
+      `${counts.unresolvedWithMovement} 支落空的箭在飞行期间玩家有位移；` +
+        "这只是记录下来的事实，没有证据说明落空是这次位移造成的，所以不归因。",
     );
   }
 
   return { arrows, counts, notes };
 }
 
-/** 某支箭从离弦到结算之间的玩家位移（米），用于界面上解释"走位躲开"。 */
+/** 某支箭从离弦到结算之间的玩家位移（米）。只是距离，不解释原因。 */
 export function playerTravelDuring(
   trace: readonly TickSample[] | undefined,
   launchTick: number | null,
   impactTick: number | null,
 ): number | null {
-  if (!trace || launchTick === null || impactTick === null) return null;
-  const window = trace.filter(
-    (sample) => sample.tick >= launchTick && sample.tick <= impactTick,
-  );
-  if (window.length < 2) return 0;
-  return gap(window[0]!.player, window.at(-1)!.player);
+  return travelDuring(trace, launchTick, impactTick);
 }

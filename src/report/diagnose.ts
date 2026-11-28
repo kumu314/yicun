@@ -6,7 +6,7 @@ import { buildTimeline, type Exchange, type TickSample, type Timeline } from "./
 // 失手诊断。只产出给玩家看的提示，不参与判定、不改战斗。
 // 每条都带 eventIds，界面上点开能回到原始事件；措辞只描述事实，不评价操作。
 
-export type DiagnosisCode = "distance" | "unanswered" | "equip-wasted" | "repeat-intent";
+export type DiagnosisCode = "distance" | "unanswered" | "equip-miss" | "repeat-intent";
 
 export type Diagnosis = Readonly<{
   code: DiagnosisCode;
@@ -42,7 +42,11 @@ function distanceAt(
     ? sample.enemies.find((enemy) => enemy.id === targetId)
     : [...sample.enemies]
         .filter((enemy) => enemy.hp > 0)
-        .sort((a, b) => gap(sample.player, a.position) - gap(sample.player, b.position))[0];
+        .sort(
+          (a, b) =>
+            gap(sample.player, a.position) - gap(sample.player, b.position) ||
+            a.id.localeCompare(b.id),
+        )[0];
   return target ? gap(sample.player, target.position) : null;
 }
 
@@ -150,7 +154,7 @@ export function diagnoseBattle(input: DiagnosisInput): DiagnosisReport {
     });
   }
 
-  // C-04-3 换兵器无效：换兵器后 6 步内出手，且这一下落空。
+  // C-04-3 换武器后落空：换兵器后 6 步内出手，且这一下落空。只报事实，不推断原因。
   const seen = new Set<string>();
   for (const equip of timeline.events) {
     if (equip.kind !== "equip" || equip.actorId !== PLAYER) continue;
@@ -162,11 +166,12 @@ export function diagnoseBattle(input: DiagnosisInput): DiagnosisReport {
       if (seen.has(exchange.attackId)) continue;
       seen.add(exchange.attackId);
       items.push({
-        code: "equip-wasted",
-        title: "换兵器无效",
+        code: "equip-miss",
+        title: "换武器后落空",
+        // 只说两件事挨得近、这一下落空；不断言是换兵器或收招造成的。
         detail:
-          `第 ${equip.tick} 步换了兵器，第 ${exchange.startTick} 步就出手，` +
-          `两件事只隔 ${exchange.startTick - equip.tick} 步，这一下落空了。`,
+          `第 ${equip.tick} 步换了兵器，第 ${exchange.startTick} 步出手，` +
+          `中间隔 ${exchange.startTick - equip.tick} 步，这一下落空了。`,
         eventIds: [equip.id, ...exchange.eventIds],
         ticks: [equip.tick, exchange.startTick],
       });
