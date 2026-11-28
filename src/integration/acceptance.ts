@@ -15,6 +15,15 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { loadArtwork, mountFigure, mountArms } from "./artwork";
 import type { Bone } from "@babylonjs/core/Bones/bone";
 
+// 验收台把读数挂在 window 上供外部（E 的复核脚本 / 手动验收）读取，
+// 需要给 tsc 声明这两个全局字段的类型。
+declare global {
+  interface Window {
+    scene: Scene;
+    __VERDICT: unknown;
+  }
+}
+
 const canvas = document.getElementById("stage") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
 const scene = new Scene(engine);
