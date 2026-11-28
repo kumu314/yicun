@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>一寸 · #12 资产逐帧验收台</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #20272a; font: 12px/1.4 system-ui, sans-serif; }
+      #stage { width: 100%; height: 74%; display: block; }
+      .panel { position: fixed; left: 10px; top: 10px; padding: 8px 12px; border-radius: 8px;
+               background: rgba(16,21,23,.85); color: #dfe7e5; white-space: pre; font-family: Consolas, monospace; }
+      #done { position: fixed; right: 10px; top: 10px; color: #7fe08b; font-weight: 700; max-width: 40%; }
+      #note { position: fixed; left: 10px; bottom: 10px; color: #b7c7c3; background: rgba(16,21,23,.7);
+              padding: 6px 10px; border-radius: 8px; max-width: 70%; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div class="panel" id="readout">验收运行中…</div>
+    <div id="done"></div>
+    <div id="note">《一寸》#12 资产逐帧验收台：8 组动画逐段采样，检查分段帧对应、挂点跟随（武器脱手）与滑步。结果写入 window.__VERDICT。仅用于资产验收，非游戏入口。</div>
+    <script type="module" src="/src/integration/acceptance.ts"></script>
+  </body>
+</html>
