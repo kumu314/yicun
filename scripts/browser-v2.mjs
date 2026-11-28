@@ -163,6 +163,49 @@ try {
   console.log("Left-first chord and blur input cleanup PASS");
 
   await click("enter");
+  const stage = page.locator("#stage");
+  await stage.evaluate((canvas) => {
+    canvas.addEventListener("pointerdown", (event) => {
+      canvas.dataset.testPointerId = String(event.pointerId);
+    }, { once: true });
+    canvas.addEventListener("lostpointercapture", () => {
+      canvas.dataset.testCaptureLost = "true";
+    }, { once: true });
+  });
+  await page.mouse.move(600, 370);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(632, 370);
+  await atTick(3);
+  const beforeCaptureLoss = await position();
+  assert.match(await trace(), /瞄向 0\.256/);
+  await page.keyboard.down("w");
+  await page.mouse.down({ button: "left" });
+  await stage.evaluate((canvas) => {
+    const pointer = Number(canvas.dataset.testPointerId);
+    if (!canvas.hasPointerCapture(pointer)) throw Error("Expected a captured mouse");
+    canvas.releasePointerCapture(pointer);
+  });
+  await page.mouse.move(664, 370);
+  await next();
+  assert.equal(await stage.getAttribute("data-test-capture-lost"), "true");
+  assert.equal(await page.locator("#headline").innerText(), "歇手");
+  assert.equal(await tick(), 3);
+  assert.match(await trace(), /瞄向 0\.256/);
+  await page.mouse.up({ button: "left" });
+  await page.mouse.up({ button: "right" });
+  await click("enter");
+  await atTick(7);
+  assert.deepEqual(await position(), beforeCaptureLoss);
+  assert.doesNotMatch(await trace(), /player attackStart/);
+  await page.keyboard.up("w");
+  await page.mouse.click(640, 370);
+  await atTick(10);
+  assert.match(await trace(), /player attackStart/);
+  await page.keyboard.press("r");
+  await next();
+  console.log("Native capture loss PASS aim 0.256, queued attack and W cleared, fresh click attacks");
+
+  await click("enter");
   await page.mouse.move(640, 370);
   await page.mouse.down({ button: "right" });
   await page.mouse.move(836, 370);
@@ -299,9 +342,27 @@ try {
   assert.match(await trace(), /已选 弓/);
   assert.deepEqual(await position(), beforeHigh);
   console.log("Two enemies, one-weapon loadout, distinct danger sources and high camera PASS");
+  await page.keyboard.press("v");
+  await page.mouse.move(840, 370);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(615, 370);
+  await page.mouse.up({ button: "right" });
+  await atTick(12);
+  assert.match(await page.locator("#danger").innerText(), /右侧 · 刀兵横扫/);
+  assert.match(await page.locator("#danger").innerText(), /后方 · 弓手箭路/);
+  await atTick(26);
+  assert.doesNotMatch(await page.locator("#danger").textContent(), /刀兵横扫/);
+  console.log("Side and rear warnings PASS right saber, rear archer, expired sweep cleared");
 
   const routes = JSON.parse(readFileSync(new URL("../fixtures/v2/encounters.json", import.meta.url), "utf8"));
-  for (const route of routes) {
+  const advanceReplay = async (target) => {
+    for (let n = 0; (await tick()) + 12 < target && n < Math.ceil(target / 8) + 2; n++) {
+      // Fixed inputs still consume each simulation tick under the render loop's 200 ms cap.
+      await page.clock.fastForward(175);
+    }
+    await atTick(target);
+  };
+  const playReplay = async (route, switching = false) => {
     const url = new URL(gameUrl);
     url.hash = `replay=${route.id}`;
     await page.close();
@@ -312,11 +373,37 @@ try {
     assert.equal(await page.locator("#headline").innerText(), "实战回放");
     assert.equal(await page.locator("#enemies li").count(), route.setup.encounterId === "pair" ? 2 : 4);
     await click("enter");
-    await atTick(route.throughTick + 1);
+    const snapshots = [];
+    if (route.setup.encounterId === "pair") {
+      await page.keyboard.press("q");
+      const cameras = new Set();
+      for (const checkpoint of [18, 72, 127, 190, 250, 345]) {
+        if (switching) await page.keyboard.press("v");
+        await advanceReplay(checkpoint);
+        const lines = (await trace()).split("\n");
+        cameras.add(lines.find((line) => line.startsWith("镜头 ")));
+        snapshots.push({
+          state: lines.filter((line) => !line.startsWith("镜头")),
+          health: await page.locator("#hp, #enemies b").allTextContents(),
+        });
+      }
+      assert.equal(cameras.size, switching ? 3 : 1);
+    }
+    await advanceReplay(route.throughTick + 1);
     assert.equal(await page.locator("#headline").innerText(), "过关");
     assert.equal(await page.locator("#hp").innerText(), "100");
     assert.match(await page.locator("#copy").innerText(), /无伤/);
     assert((await page.locator("#recap-events li[data-event-id]").count()) > 0);
+    const events = JSON.parse(await page.locator("#trace").getAttribute("data-events"));
+    assert(events.some((event) => event.kind === "end" && event.outcome === "win"));
+    return { snapshots, events };
+  };
+  for (const route of routes) {
+    const baseline = await playReplay(route);
+    if (route.setup.encounterId === "pair") {
+      assert.deepEqual(await playReplay(route, true), baseline);
+      console.log(`Camera invariance PASS 6 snapshots, ${baseline.events.length} identical events across 3 cameras`);
+    }
     console.log(`${route.id} rendered to a no-damage victory in ${route.throughTick + 1} ticks`);
   }
   assert.deepEqual(errors, []);

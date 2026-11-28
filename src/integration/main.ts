@@ -50,6 +50,7 @@ async function boot() {
   const sound = battleSound();
   const challenge = el<HTMLSelectElement>("challenge");
   const loadout = el("loadout");
+  const trace = el("trace");
   const gear = Array.from(loadout.querySelectorAll<HTMLInputElement>("input"));
   const enemyCards = new Map<ActorId, HTMLLIElement>();
   const slots = new Map<WeaponId, HTMLSpanElement>();
@@ -98,6 +99,7 @@ async function boot() {
     decide = createOpponents();
     replayCursor = 0;
     history.length = 0;
+    delete trace.dataset.events;
     mode = "ready";
     lockId = null;
     cameraMode = "rear";
@@ -147,7 +149,6 @@ async function boot() {
   challenge.addEventListener("change", reset);
   loadout.addEventListener("change", reset);
   el("debug").onclick = () => {
-    const trace = el("trace");
     trace.hidden = !trace.hidden;
     el("debug").setAttribute("aria-pressed", String(!trace.hidden));
   };
@@ -228,6 +229,7 @@ async function boot() {
     if (view.outcome !== "running") {
       mode = "ended";
       clear();
+      trace.dataset.events = JSON.stringify(history);
       const recap = recapBattle(view, history);
       el<HTMLDetailsElement>("recap").open = false;
       el("recap-events").replaceChildren(...recap.lines.map((event) => {
@@ -290,9 +292,9 @@ async function boot() {
     }
     const threats = mode === "play" ? [...v.intents]
       .sort((a, b) => a.impactAt - b.impactAt)
-      .map((intent) => {
+      .flatMap((intent) => {
         const source = v.enemies.find((enemy) => enemy.id === intent.actorId);
-        if (!source) return "";
+        if (!source || source.hp <= 0) return [];
         const direction = facing(yawTo(v.player.position, source.position) - cameraYaw);
         return `${direction} · ${enemyNames[source.archetype]}${dangerLabels[intent.kind]}`;
       }) : [];
@@ -305,8 +307,8 @@ async function boot() {
     setText(dodge, v.dodgeReady ? "闪步可用" : "闪步恢复中");
     setText(lock, target ? "锁定" + enemyNames[target.archetype] : "未锁定");
     lock.dataset.locked = String(!!target);
-    if (!el("trace").hidden)
-      el("trace").textContent = [
+    if (!trace.hidden)
+      trace.textContent = [
         "固定步 " + v.tick,
         "位置 " +
           v.player.position.x.toFixed(3) +

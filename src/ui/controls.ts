@@ -7,6 +7,7 @@ import type {
 const movement = new Set(["KeyW", "KeyA", "KeyS", "KeyD"]);
 const attackButton = 1;
 const aimButton = 2;
+const gameButtons = attackButton | aimButton;
 
 export function bindControls(
   canvas: HTMLCanvasElement,
@@ -26,18 +27,25 @@ export function bindControls(
   let aimYaw = 0;
   let pointerId: number | null = null;
   let buttons = 0;
+  let chordRelease = 0;
   let lastX = 0;
 
   function clearPointer() {
     const captured = pointerId;
     pointerId = null;
     buttons = 0;
+    chordRelease = 0;
     if (captured !== null && canvas.hasPointerCapture(captured)) {
       canvas.releasePointerCapture(captured);
     }
   }
 
   function updatePointer(event: PointerEvent) {
+    // Chromium can release capture when one button in a chord comes up.
+    const remaining = event.buttons & gameButtons;
+    chordRelease = (buttons & gameButtons) === gameButtons && remaining && remaining !== gameButtons
+      ? event.buttons
+      : 0;
     if ((event.buttons & attackButton) && !(buttons & attackButton)) {
       edges.push({ kind: "attack" });
     }
@@ -100,7 +108,7 @@ export function bindControls(
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (event) => {
     if (!actions.playing() || !event.isPrimary || pointerId !== null) return;
-    if (!(event.buttons & (attackButton | aimButton))) return;
+    if (!(event.buttons & gameButtons)) return;
     canvas.focus({ preventScroll: true });
     pointerId = event.pointerId;
     canvas.setPointerCapture(event.pointerId);
@@ -115,6 +123,14 @@ export function bindControls(
   });
   window.addEventListener("pointercancel", (event) => {
     if (event.pointerId === pointerId) actions.pause();
+  });
+  canvas.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId !== pointerId) return;
+    const remaining = event.buttons & gameButtons;
+    const releasedOne = (buttons & gameButtons) === gameButtons && remaining !== 0 && remaining !== gameButtons;
+    const chord = releasedOne || (chordRelease !== 0 && event.buttons === chordRelease);
+    chordRelease = 0;
+    if (!chord) actions.pause();
   });
 
   return {
