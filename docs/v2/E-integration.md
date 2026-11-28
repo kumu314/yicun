@@ -36,3 +36,33 @@
 - 五位初次试玩者的观察记录待填。 [试玩记录](playtest.md)
 
 GitHub 工单保持人和任务一致。C 的访问权限以 GitHub 回读为准，未开时用同一工单登记作者与可交接的文件；取得权限后补正式指派。首轮状态仍以各模块 PR 的实际结果为准。
+
+
+## 2026-11-28 正式首轮验收记录（E · #9）
+
+对应构建：`main@161ac3311a5d`（本轮 PR #36/#37/#38/#39/#41 合入后的主线）。验收人 E（`kumu314`）。本节补齐 #9 要求的「正式首轮验收记录」；自动化部分在本机 Node 24.21.0 实跑，真人样本仍按 [试玩记录](playtest.md) 采集。
+
+### 自动化门槛复核（本机实测，全部通过）
+
+| 门槛 | 命令 | 实测读数 |
+|---|---|---|
+| 文档与样例一致性 | `node scripts/check-v2.mjs` | 13 Markdown、41 本地链接、4 场景、3 示例事件 checked |
+| 浏览器基线回放 | `node scripts/replay-v2.mjs` | 四场景重开一致；两种起手站桩连打均于第 109 步落败；7 个预警网格/伤害采样 PASS |
+| 引擎回放 | `node test/engine/replay.mjs` | 迟到提案丢弃、同箭 ID 去重、柱体挡箭、墙后锚点拒绝、箭杀无胜利事件、离弦当步撞柱、鞭打断——all routes PASS |
+| 四式判定 | `node test/engine/moves.mjs` | reach/swap-angle/swap-reach/sidestep/diagonal/handover/determinism 全 PASS |
+| AI 单挑 | `node test/ai/duel.mjs` | 5 开场 × 2 敌人起手 × 剑枪站桩全败；走位反击 90 步无伤；预告锁定后瞄向固定 |
+| 群战 | `node test/ai/encounters.mjs` | pair-spear 348 步、four-sword-spear 360 步、four-bow-whip 625 步，均零受伤 |
+| 复盘指标 | `node test/report/run.mjs` | 36/36 checks，含四个复验边界样例 |
+| 枪手第二开局 | `node test/ai/spear-openings.mjs` | 10/10 checks、75 plan rows |
+
+### 本轮合入对门槛的影响
+
+- PR #37（#11 收尾）：Q 软锁只改攻击瞄向，WASD/镜头走手动朝向；HUD 改为交手距离。原 #11 的两条阻塞意见已消。
+- PR #38/#39（#21/#26）：指针捕获异常清理、双敌三机位同模拟步状态一致；固定全景低动态模式与跟随避障连续放远。两者改的是镜头与输入接线，不改引擎结算——上述回放读数在合入后复跑无变化。
+- PR #36/#41：复盘归因口径收紧、枪手第二开局以独立 `DecideEnemies` 交付，均未改引擎与共享契约。
+
+### 尚未闭合（不属本记录可替代）
+
+- **真人试玩**：五位初次玩家的 [试玩记录](playtest.md) 表格仍为空。#23 的正式难度与 #26 的默认机位要据此定，脚本 PASS 不能代替。
+- **真机帧时间**：本机无 GPU（SwiftShader 软渲染），不重报帧时间；1080p P95 ≤ 20ms 仍以 2026-11-27 候选构建的 Edge 135 / Intel UHD 读数（16.9ms）为参考，待真机复核。
+- **#41 接线**：`createSpearOpeningOpponent` 目前只在测试里生效，未接进浏览器默认敌人实现。该实现只接管 `spear-guard`，全局替换会丢掉弓手/刀兵逻辑，需包装合并并复跑全部群战回放后再接，列入后续集成改动。
