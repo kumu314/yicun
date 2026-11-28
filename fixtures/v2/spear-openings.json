@@ -1,0 +1,24 @@
+[
+  {
+    "id": "duel-spear-lunge",
+    "note": "枪手突进-回拉开局：玩家先横移、再在锁向后闪开；敌人在收势后退 1.2 米以上。",
+    "opponents": "lunge-pull",
+    "setup": {
+      "encounterId": "duel",
+      "seed": 34,
+      "weapons": ["sword"],
+      "duelStart": {
+        "player": { "position": { "x": 0, "z": 0 }, "yaw": 0 },
+        "guard": { "position": { "x": 0, "z": 2.1 }, "yaw": 3.141592653589793 },
+        "selectedWeapon": "sword"
+      }
+    },
+    "throughTick": 74,
+    "inputs": [
+      { "tick": 0, "move": { "x": 0, "z": 0 }, "aimYaw": 0, "edges": [] },
+      { "tick": 5, "move": { "x": 1, "z": 0 }, "aimYaw": 0, "edges": [] },
+      { "tick": 25, "move": { "x": 1, "z": 0 }, "aimYaw": 0, "edges": [{ "kind": "dodge" }] },
+      { "tick": 32, "move": { "x": 0, "z": 0 }, "aimYaw": 0, "edges": [] }
+    ]
+  }
+]

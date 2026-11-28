@@ -24,3 +24,44 @@
 - 双敌把两个危险冲击故意排到同一时段，回放能看见一名敌人等待。打断后下一名可以获得出手机会。
 
 交付确定性回放、对应事件 JSON 与复盘示例。仓库访问开通前也可基于样例准备变更包，交接由你和 E 使用既定工单。
+
+## 枪手的第二种开局：突进-回拉（#34）
+
+`src/ai/spear-opening.ts` 是枪手在单挑里的第二种可读开局。它只产出 `EnemyDecision`（一次蓄招 + 每步一个可达落点），命中与位移仍由 A 的引擎结算。
+
+一次完整开局：
+
+1. **蓄势**：起手当步提交 `thrust` 意图，`startsAt` 就是可读的起点，预警长度 26 步（验收下限 6 步）。
+2. **突进**：蓄势期间每步都朝贴身落点（离玩家 1.35 米）走；实测从 2.10 米收到 1.69 米。
+3. **收势**：结算当步进 `recover`，`recoverUntil = impactAt + 16`，与引擎的 `enemyRecover` 对齐，这 16 步是明确的可惩罚窗口。
+4. **回拉**：收势结束后走向位移 1.2–2.0 米之间、且仍然看得见玩家的落点；实测退了 1.50 米，视线一路保持。
+5. **回到接近**：回拉结束再进 2.2 米左右重新找机会。被打断时跳过收势直接回拉。
+
+### 计划记录（为什么不塞进 Intent）
+
+`contracts/v2` 是冻结的，`Intent` 里没有 `windupAt` / `recoverUntil` / `moveTarget` 这些字段。这三个量放在 C 自己的 `SpearPlan` 里，通过 `createSpearOpeningOpponent({ onPlan })` 交给测试和界面：
+
+| 字段 | 含义 |
+|---|---|
+| `phase` | `approach` / `lunge` / `recover` / `pull` |
+| `windupAt` | 提交蓄招的那一步，等于 `intent.startsAt` |
+| `recoverUntil` | 收势结束步；选招当步就已经能读到 |
+| `moveTarget` / `moveTargetSeesPlayer` | 本步提交的落点，以及该落点是否有视线 |
+| `hold` | 没有落点时的证据与原因（例如「这一步没有任何可达落点」） |
+
+### 与 #24 的分工
+
+PR #24 正在改 `src/ai/opponents.ts`、`package.json` 和 `src/engine/sim.ts`。本项不碰这些文件，先以独立 `DecideEnemies` 落地；接线时把默认敌人实现换成 `createSpearOpeningOpponent()` 即可，一行。在那之前它不会自动进入游戏，只在回放与测试里生效。
+
+### 回放与测试
+
+- `fixtures/v2/spear-openings.json` 的 `duel-spear-lunge`：玩家横移后在锁向后闪开，覆盖一次完整突进-回拉。
+- `node test/ai/spear-openings.mjs`：10 条断言——二次回放一致、蓄势 ≥ 6 步、蓄势期间逼近 ≥ 0.3 米、`recoverUntil` 可读、回拉 1.2–2.0 米、出手后每步落点可达且有视线、被打断时跳过收势直接走位、无落点时写 `hold`、突进未命中不产生命中摘要、事件 ID 可追。
+
+没有把它接进 `npm test`：`package.json` 归 #24，等它合入后由 E 统一接。
+
+### 明确没做
+
+- 不改玩家判定、伤害、镜头、UI，也不改四敌群战调度。
+- 引擎的位移速度是固定的 `tuning.enemySpeed`，AI 只能决定"往哪走、什么时候走"，所以「突进加速」落到实现上是"蓄势期间持续逼近"，不是真的提速。
+
