@@ -291,6 +291,8 @@ export const combatEngine: BattleEngine<CombatState> = {
       )
         continue;
       intents.push(intent);
+      // 箭的 ID 在受理时就记账：离弦前被打断也不能换一步再提一次。
+      if (intent.kind === "shot") spent.push(intent.id);
       enemy.anchorId = null;
       enemy.yaw = intent.aimYaw;
       enemy.nextAttackAt = intent.impactAt + tuning.enemyRecover;
@@ -413,8 +415,6 @@ export const combatEngine: BattleEngine<CombatState> = {
       }
       if (intent.kind === "shot") {
         if (tick === intent.aimLocksAt) {
-          // 离弦即记账：同一箭 ID 之后不能再被接受或再发一箭。
-          spent.push(intent.id);
           projectiles.push(launchArrow(
             intent.id, source.id, intent.targetId, source.position, intent.aimYaw, threatDamage.shot,
           ));

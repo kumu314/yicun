@@ -643,4 +643,57 @@ const thrustAt = (impactAt, id = "g1") => ({
   );
 }
 
+// 箭在本步触到柱面就落空：离弦当步即 miss，不能滑到下一步再判。
+{
+  const shot = replay({
+    setup: base,
+    duelStart: {
+      player: { position: { x: 2, z: 3.13 }, yaw: 0 },
+      guard: guardAt(2, 5.2),
+      selectedWeapon: "bow",
+    },
+    inputs: [{ tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [{ kind: "attack" }] }],
+    throughTick: 40,
+  });
+  const start = shot.events.find((event) => event.kind === "attackStart");
+  const miss = shot.events.find((event) => event.kind === "miss" && event.attackId === start.attackId);
+  assert.equal(miss?.tick, 18, "箭应在离弦当步就撞柱落空");
+  assert.equal(shot.view.enemies[0].hp, 100, "柱后目标不该中箭");
+  console.log(`arrow-touch PASS  第 ${miss.tick} 步离弦当步撞柱落空，guard hp ${shot.view.enemies[0].hp}`);
+}
+
+// 同号箭在离弦前被鞭打断后不能再提：第 0 步预告、第 10 步打断、第 40 步同 ID 再提应被拒。
+{
+  const shotTell = (tick, aimLocksAt, impactAt, interruptibleUntil) => ({
+    tick,
+    decision: {
+      kind: "telegraph",
+      intent: {
+        id: "pw",
+        actorId: "guard",
+        targetId: "player",
+        kind: "shot",
+        aimYaw: Math.PI,
+        startsAt: tick,
+        aimLocksAt,
+        impactAt,
+        interruptibleUntil,
+      },
+    },
+  });
+  const run = replay({
+    setup: base,
+    duelStart: { player: { position: { x: 0, z: 0 }, yaw: 0 }, guard: guardAt(0, 2.1), selectedWeapon: "whip" },
+    inputs: [{ tick: 0, move: { x: 0, z: 0 }, aimYaw: 0, edges: [{ kind: "attack" }] }],
+    decisions: [shotTell(0, 20, 40, 15), shotTell(40, 42, 60, null)],
+    throughTick: 70,
+  });
+  assert.ok(run.events.some((event) => event.kind === "interrupt" && event.attackId === "pw"), "鞭应打断蓄力");
+  const announces = run.events.filter((event) => event.kind === "intent" && event.intent.id === "pw");
+  assert.equal(announces.length, 1, "被打断的箭 ID 不能再被受理");
+  assert.ok(!run.events.some((event) => event.kind === "hit" && event.attackId === "pw"), "同号箭不得再命中");
+  assert.equal(run.view.player.hp, 100, "玩家不该掉血");
+  console.log(`shot-interrupt PASS  第 10 步鞭打断后同号箭不再受理，hp ${run.view.player.hp}`);
+}
+
 console.log("engine replay: all routes PASS");

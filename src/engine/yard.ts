@@ -114,12 +114,13 @@ export function clearWalk(
 }
 
 // 箭矢沿直线飞行，返回首个挡箭遮挡物的距离；无遮挡为 Infinity。
+// 箭只要在本步触到柱面就算拦下（含纯擦边），与贴墙行走的判定刻意分开。
 export function arrowBlockAt(a: VecXZ, b: VecXZ): number {
   let first = Infinity;
   for (const box of obstacles) {
     if (box.height < sightHeight) continue;
     const span = segmentBoxSpan(a, b, box, 0);
-    if (span !== null && overlaps(span)) first = Math.min(first, Math.max(0, span.near));
+    if (span !== null) first = Math.min(first, Math.max(0, span.near));
   }
   return first;
 }
