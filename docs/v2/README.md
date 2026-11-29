@@ -16,32 +16,37 @@
 | D · `lishuyi6899528-stack` | [角色、骨骼动画与水墨资产](D-art.md) | [#12](https://github.com/kumu314/yicun/issues/12) |
 | E · `kumu314` | [接口、集成、试玩与发布](E-integration.md) | [#9](https://github.com/kumu314/yicun/issues/9) |
 
-## 首轮状态（2026-11-27）
+## 当前状态（2026-11-29）
 
-首轮的代码交付已全部合入 `main`：#10 A 的引擎（PR #17）、#11 B 的输入与镜头（PR #19）、#13 C 的敌人与复盘、#12 D 的骨架动作、#15 D 的驿站场景（后三者随 PR #20 → #22 → #25 落地）。合入顺序 #17 → #19 → #20 → #22 → #25，其中 #20 与 #22 因建于 A 首版引擎之上，在 `sim.ts` 解过冲突，解决方式见各自 PR 评论。
+首轮五单（#10 / #12 / #13 / #15 与 #11 的键鼠部分）的交付都已合入并验收关闭，只剩 #11 的操作记录待补。二轮把"能跑"推到"能玩"：
 
-**这五条工单仍全部 open**。合入主干只说明代码能跑通 CI，不等于负责人验收通过；每条工单的关闭权在各自的负责人手上，见各 Issue 里的「更正」评论。
+| 批次 | 内容 | 主要提交 |
+| --- | --- | --- |
+| 引擎与 AI | 显式难度层、枪手开局工厂、难度护栏 | `9fca0c2a`、`b46221f0`、`9f56889a` |
+| 数值 | 玩家直刺 34 → 52，与敌人枪刺同档 | `557799f3` |
+| 资产 | 人物 138 KB → 550 KB（14 关节、8 动作）；兵器 9 KB → 30.7 KB（剑枪鞭弓四件） | `c275e7f8`、`9834aeab` |
+| 集成 | 灰盒时序断言改为等结果、difficulty / spear-openings 接入 `npm test` | `8f953894`、`a6aa03ac` |
 
 当前 `main` 的能力边界：
 
-- `npm test` 覆盖引擎回放 16 条（A）与群战回放 3 条（双敌 348 步、四敌剑枪 360 步、四敌弓鞭 625 步，均零受伤）。
-- `npm run build` 产出单文件 `dist/index.html`，GLB 内联，可离线双击。
-- `node scripts/browser-v2.mjs` 是键鼠回归入口，CI 的 `graybox` job 跑同一套。注意：该回归在无 GPU 机器上走 SwiftShader 软渲染，通过不代表真实显卡下的帧表现。
+- `npm test` 覆盖引擎回放、群战回放、工厂零差值、难度档、枪手开局、触控逻辑；三条无伤路线在直刺 52 后分别结束于 272 / 319 / 624 步，仍零受伤。
+- `npm run build` 产出单文件 `dist/index.html`（3.13 MB，gzip 768 KB），GLB 内联，`scripts/browser-v2.mjs` 默认就按 `file://` + offline 跑它。
+- **已知偏差**：直刺 52 之后，5 开场 × 2 起手的枪战站桩全部获胜（原先 10/10 落败 @72）。"必须走位"这条设计基线暂时不成立，由 #68 处理。
 
-## 下一轮
+## 下一轮（按负责人）
 
-| 工单 | 负责人 | 待办 |
-|---|---|---|
-| [#10](https://github.com/kumu314/yicun/issues/10) A 的引擎 | `mj-jia` | 确认四条回放路线、事件形状，以及直刺伤害 34 → 52 的调整 |
-| [#11](https://github.com/kumu314/yicun/issues/11) B 的输入与镜头 | `2296033235` | 补操作记录或视频；确认 HUD 与镜头在后续改动后未退化 |
-| [#12](https://github.com/kumu314/yicun/issues/12) D 的骨架动作 | `lishuyi6899528-stack` | 目视核验八个动作、剑枪挂点、有效帧可辨、无脚滑；核对许可 |
-| [#13](https://github.com/kumu314/yicun/issues/13) C 的敌人与复盘 | `54188864` | 确认群战规则与复盘字段；在仓库留下归属 |
-| [#15](https://github.com/kumu314/yicun/issues/15) D 的驿站场景 | `lishuyi6899528-stack` | 补近场走位录像、远景构图对照；真机报帧时间 |
-| [#9](https://github.com/kumu314/yicun/issues/9) E 的接口与验收 | `kumu314` | 补一份正式的首轮验收记录 |
-| [#21](https://github.com/kumu314/yicun/issues/21) 双敌高位视角 | `2296033235` | 补绕柱切视角的实录 |
-| [#23](https://github.com/kumu314/yicun/issues/23) 剑枪上手 | `kumu314` | 依赖 #24 |
-| [#26](https://github.com/kumu314/yicun/issues/26) 镜头舒适性 | `2296033235` | 依赖 #27，堆叠在 #24 上 |
+| 工单 | 负责人 | 待办 | 依赖 |
+|---|---|---|---|
+| [#68](https://github.com/kumu314/yicun/issues/68) 站桩可赢的节奏补救 | `mj-jia` | 三套方案（敌人提前出手 / 静止减伤 / 命中硬直）对照，选一套落地 | 无 |
+| [#69](https://github.com/kumu314/yicun/issues/69) 镜头收口 | `2296033235` | 跟随↔避障过渡、双敌侧后方提示、竖横屏 HUD；收 #21/#26 | 无 |
+| [#70](https://github.com/kumu314/yicun/issues/70) 难度曲线校准 | `54188864` | intro/standard 的胜负、时长、出手次数表，脚本一键重出 | 无 |
+| [#71](https://github.com/kumu314/yicun/issues/71) 资产构建自检 | `lishuyi6899528-stack` | Blender 复验重建字节一致；人物入口参数化 + 换模型 checklist | 无 |
+| [#72](https://github.com/kumu314/yicun/issues/72) 发布包自包含 | `kumu314` | `dist/index.html` 离线双击回归 | 无 |
+| [#49](https://github.com/kumu314/yicun/issues/49) 触控收编 | `2296033235` | 竖横屏 HUD/镜头适配 + 触控自动化回归进 `npm test` | #69 的 HUD 结论 |
+| [#23](https://github.com/kumu314/yicun/issues/23) 剑枪上手验收 | `kumu314` | 四兵器上手与战斗反馈的正式验收 | #71 |
+| [#55](https://github.com/kumu314/yicun/issues/55) 试玩采集工具链 | `kumu314` | 自动填充 playtest 记录模板 | 试玩开始后 |
+| [#9](https://github.com/kumu314/yicun/issues/9) 首轮验收记录 | `kumu314` | 汇总本轮读数与遗留 | 本轮收口 |
 
-**#24 / #27 的阻塞**：两者把 `combatEngine` 重构成 `createCombatEngine` 工厂（可注入规则，服务入门与训练模式），且都从 #20 的原线分叉，未含 A 的 `4305c9b`/`bba9b90` 修正与 #22 的实飞箭矢。当前与 `main` 合并在 8 个文件上有 27 处冲突，其中 `src/engine/sim.ts` 是整文件缩进级重写。需要以 `main` 为基重做这次重构，而不是靠自动合并。
+#54（敌人换兵器）结论是暂缓，不进本轮。
 
 检查本套文档和场景样例，在仓库根目录运行 `node scripts/check-v2.mjs`。v2 浏览器入口由 E 的集成工单交付。 [v1 与 v2 的移交记录](review-and-reuse.md)
