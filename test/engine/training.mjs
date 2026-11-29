@@ -97,15 +97,21 @@ ok(standardRules.enemyRecover === 16 && standardRules.threatDamage.thrust === 52
   "默认档规则不应被训练档污染");
 console.log("training: rules are strictly more forgiving, defaults untouched");
 
-// 3. 站桩同场景对比：默认档落败，训练档同一窗口血量更高（规则注入生效）。
-const dStand = standstill(combatEngine, 100);
-const tStand = standstill(trainingEngine, 100);
+// 3. 站桩对比：默认档落败；同 60 步窗口训练档血量更高（规则注入生效）。
+//    用固定 60 步做同 tick 对比，避免以「已落败的 0 血」作弱基准；
+//    命中数组加 length>0 前置，防止空数组让 every() 假绿。
+const dStand = standstill(combatEngine, 600);
+const tStand = standstill(trainingEngine, 600);
 ok(dStand.outcome === "loss", "默认档站桩应落败");
-ok(tStand.hp > dStand.hp,
-  `训练档站桩同一窗口应更耐打：默认 ${dStand.hp} vs 训练 ${tStand.hp}`);
-ok(tStand.hits.every((h) => h <= 22), "训练档站桩单击伤害应被压到 22 及以下");
-console.log(`training: standstill default loss@${dStand.tick} (hits ${dStand.hits.join("+")}), ` +
-  `training hp=${tStand.hp}@100 (hits ${tStand.hits.join("+")})`);
+const dAt60 = standstill(combatEngine, 60);
+const tAt60 = standstill(trainingEngine, 60);
+ok(dAt60.hp < 100 && tAt60.hp < 100, "两档 60 步内都应已吃到伤害，同窗口对比才有意义");
+ok(tAt60.hp > dAt60.hp,
+  `同 60 步训练档应更耐打：默认 ${dAt60.hp} vs 训练 ${tAt60.hp}`);
+ok(tAt60.hits.length > 0 && tAt60.hits.every((h) => h <= 22),
+  "训练档站桩应有命中，且单击伤害压到 22 及以下");
+console.log(`training: standstill default loss@${dStand.tick} (hits ${dStand.hits.join("+")}); ` +
+  `tick60 hp default ${dAt60.hp} vs training ${tAt60.hp}; training@600 hp=${tStand.hp}`);
 
 // 4. 已知副作用（如实读数，不作失败断言）：enemyRecover=90 改变了敌人攻击节奏，
 //    固定时间轴的无伤路线与反击走法在训练档下错位——这是训练档迭代 / C 的 #50 的输入。
