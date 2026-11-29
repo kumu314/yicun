@@ -4,22 +4,40 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 
-const executablePath =
-  process.env.CHROME_PATH ||
-  [
+// 默认用 playwright-core 自带的 Chromium：版本与 lock 的 1.56.1 精确匹配，
+// 且随包分发 SwiftShader，不依赖 runner 上会自动升级的系统 google-chrome。
+// 之前固定取系统 Chrome，runner 升到 144 后 headless 下拿不到 WebGL，
+// 页面 boot 中断，整条灰盒测试变红，失败信息只剩一句 waitFor 超时。
+// 本地开发可用 CHROME_PATH 指定，或在本机没装 bundled 时自动回落到系统 Chrome。
+const args = process.env.GAME_HARDWARE === "1"
+  ? []
+  : [
+      "--no-sandbox",
+      "--disable-dev-shm-usage",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+    ];
+const launch = (path) =>
+  chromium.launch({
+    ...(path ? { executablePath: path } : {}),
+    headless: true,
+    args,
+  });
+let browser;
+try {
+  browser = await launch(process.env.CHROME_PATH || undefined);
+} catch (error) {
+  // bundled 未下载时回落到系统浏览器：CI 会先装 bundled，本地则常见于未装。
+  const fallback = [
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "/usr/bin/google-chrome",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   ].find(existsSync);
-if (!executablePath)
-  throw Error("Set CHROME_PATH to a desktop Chromium executable");
-const browser = await chromium.launch({
-  executablePath,
-  headless: true,
-  args: process.env.GAME_HARDWARE === "1"
-    ? []
-    : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-});
+  if (!fallback) throw error;
+  console.log("bundled chromium unavailable, falling back to " + fallback);
+  browser = await launch(fallback);
+}
+console.log(`browser ${browser.version()}`);
 try {
   const errors = [];
   const freshPage = async (viewport = { width: 1100, height: 680 }) => {
@@ -40,8 +58,22 @@ try {
   const gameUrl = process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href;
   const openGame = async (url) => {
     await page.goto(url);
-    await page.locator("#stage[data-ready=true]").waitFor({ timeout: 15000 }).catch((error) => {
-      throw Error(error.message + "\n" + errors.join("\n"), { cause: error });
+    await page.locator("#stage[data-ready=true]").waitFor({ timeout: 15000 }).catch(async (error) => {
+      // 启动失败时把「WebGL 是否可用」一并打出来：灰盒测试九成红在这一条上，
+      // 只报一个 waitFor 超时没法判断是缺 GL、缺依赖还是断言真的坏了。
+      const webgl = await page
+        .evaluate(() => {
+          const canvas = document.createElement("canvas");
+          const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+          return gl ? gl.getParameter(gl.RENDERER) : null;
+        })
+        .catch(() => null);
+      throw Error(
+        error.message +
+          "\nWebGL: " + (webgl ?? "unavailable") +
+          "\nPage errors:\n" + (errors.join("\n") || "(none)"),
+        { cause: error },
+      );
     });
   };
   await openGame(gameUrl);
@@ -260,10 +292,19 @@ try {
     await page.keyboard.up("a");
     assert((await distance()) <= pulledIn + 0.05);
   }
+  // hold 由 camera.ts 的 `holdUntil = now + 120` 决定，窗口是 120ms 虚拟毫秒。
+  // 这里必须让采样落在窗口内：5 tick 在虚拟时钟上合计约 90ms，稳在窗口内；
+  // 原来的 8 tick 约 140ms，已经越过 120ms——玩家若在前几个 tick 就清出遮挡，
+  // 剩下的时间足够摄像机开始伸展，于是同一提交 push / pull_request 两次运行
+  // 一次绿一次红（run 111 红 / run 112 绿，同 sha cae36b2d）。这里额外断言采样
+  // 窗口本身，避免以后有人把 tick 数调大又悄悄踩回边界。
+  const holdStart = await page.evaluate(() => Date.now());
   await page.keyboard.down("d");
-  await atTick((await tick()) + 8);
+  await atTick((await tick()) + 5);
   await page.keyboard.up("d");
   const afterClear = await distance();
+  const holdMs = (await page.evaluate(() => Date.now())) - holdStart;
+  assert(holdMs < 115, `hold sample must stay inside the 120ms window (was ${holdMs}ms)`);
   assert(afterClear <= pulledIn + 0.05, "camera holds at the obstruction edge");
   await next(180);
   const easing = await distance();
@@ -273,7 +314,7 @@ try {
   assert(settled > 6.05 && settled <= 6.15, "camera returns to the normal follow length");
   await page.keyboard.press("r");
   await next();
-  console.log(`Third-person pillar PASS hold ${pulledIn} → ${afterClear}, ease ${easing} → ${settled} m`);
+  console.log(`Third-person pillar PASS hold ${pulledIn} → ${afterClear} @${holdMs}ms, ease ${easing} → ${settled} m`);
 
   await click("fixed-view");
   await next();

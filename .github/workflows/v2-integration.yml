@@ -1,8 +1,18 @@
 name: v2 integration
-on: [push, pull_request]
+# push 只在 main 上跑；分支的每次提交交给 pull_request 触发。
+# 之前 on: [push, pull_request] 会让同一个提交跑两遍（push + pull_request），
+# 失败时一次发两封邮件，看起来像「连续失败」（见 run 111 红 / run 112 绿，同 sha）。
+on:
+  push:
+    branches: [main]
+  pull_request:
 jobs:
   graybox:
-    runs-on: ubuntu-latest
+    # 固定到 24.04：ubuntu-latest 已漂移到 26.04，而 playwright-core 1.56.1 的
+    # 浏览器下载器不认识 26.04，直接报
+    # `Playwright does not support chromium on ubuntu26.04-x64`。
+    # 固定发行版既解开这个结，也让渲染环境可复现。
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -12,4 +22,15 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: CHROME_PATH="$(command -v google-chrome)" node scripts/browser-v2.mjs
+      # 浏览器版本锁定：用 playwright-core 自带的 Chromium（与 lock 的 1.56.1 精确匹配，
+      # 随包分发 SwiftShader），不再依赖 runner 上会自动升级的系统 google-chrome
+      # （已漂到 158）。这样渲染行为可复现，不受镜像更新影响。
+      # install 用 best-effort：装不上就警告并回落系统 Chrome（脚本里有回落分支，
+      # run 113 已实测系统 Chrome + 修好的断言可以稳定通过），CI 不会因装机失败而红。
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.56.1-chromium
+      - name: Install bundled Chromium (best effort)
+        run: node node_modules/playwright-core/cli.js install --with-deps chromium || echo "::warning::bundled Chromium unavailable, falling back to system Chrome"
+      - run: node --version && node scripts/browser-v2.mjs
