@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+import { createOpponents } from "../../src/ai/opponents.ts";
+import { createOpeningAwareOpponents } from "../../src/ai/openings.ts";
 import { createSpearOpeningOpponent, spearOpeningDefaults } from "../../src/ai/spear-opening.ts";
 import { anchorsAround } from "../../src/engine/navigation.ts";
 import { recapBattle } from "../../src/report/recap.ts";
@@ -235,6 +237,88 @@ test("事件 ID 唯一且全部可追", () => {
   const ids = first.events.map((event) => event.id);
   assert.equal(new Set(ids).size, ids.length);
   for (const id of ids) assert.equal(typeof id, "string");
+});
+
+// ---------------------------------------------------------------- #42 安全接线工厂
+
+const encounters = JSON.parse(
+  readFileSync(new URL("../../fixtures/v2/encounters.json", import.meta.url), "utf8"),
+);
+
+function actorOf(decision) {
+  return decision.kind === "move" ? decision.actorId : decision.intent.actorId;
+}
+
+function replayRoute(route, decide, captureWorlds = false) {
+  let state = engine.start(route.setup);
+  const frames = new Map(route.inputs.map((frame) => [frame.tick, frame]));
+  let frame = frames.get(0);
+  const events = [];
+  const decisions = [];
+  const worlds = [];
+  for (let tick = 0; tick <= route.throughTick; tick++) {
+    const fresh = frames.get(tick);
+    frame = { ...(fresh ?? frame), tick, edges: fresh?.edges ?? [] };
+    const world = engine.enemyView(state);
+    if (captureWorlds) worlds.push(world);
+    const proposals = decide(world);
+    decisions.push({ tick, rows: proposals });
+    const next = engine.step(state, frame, proposals);
+    state = next.state;
+    events.push(...next.events);
+  }
+  return { view: engine.view(state), events, decisions, worlds };
+}
+
+test("默认工厂与 createOpponents 逐事件一致（三条群战 + 单挑）", () => {
+  for (const row of [...encounters, route]) {
+    const legacy = replayRoute(row, createOpponents());
+    const factory = replayRoute(row, createOpeningAwareOpponents());
+    assert.deepEqual(factory.events, legacy.events, row.id + " 事件流不一致");
+    assert.deepEqual(factory.decisions, legacy.decisions, row.id + " 决策不一致");
+    if (row.setup.encounterId !== "duel") {
+      assert.equal(factory.view.outcome, "win", row.id + " 不再是无伤胜利");
+      assert.equal(factory.view.player.hp, factory.view.player.maxHp, row.id + " 掉血了");
+    }
+  }
+});
+
+test("开启工厂：枪手的意图序列与开局模块逐字段一致", () => {
+  const solo = replayRoute(route, createSpearOpeningOpponent());
+  const merged = replayRoute(route, createOpeningAwareOpponents({ spearOpening: true }));
+  const guardIntents = (run) =>
+    run.events.filter((event) => event.kind === "intent" && event.actorId === "guard");
+  assert.deepEqual(guardIntents(merged), guardIntents(solo));
+});
+
+test("开启工厂：非枪手原型的决策逐条不变", () => {
+  for (const row of encounters) {
+    const legacy = replayRoute(row, createOpponents(), true);
+    const guards = new Set(
+      engine
+        .start(row.setup)
+        .enemies.filter((enemy) => enemy.archetype === "spear-guard")
+        .map((enemy) => enemy.id),
+    );
+    const legacyDecide = createOpponents();
+    const factoryDecide = createOpeningAwareOpponents({ spearOpening: true });
+    for (let index = 0; index < legacy.worlds.length; index += 1) {
+      const world = legacy.worlds[index];
+      const expected = legacyDecide(world).filter((decision) => !guards.has(actorOf(decision)));
+      const actual = factoryDecide(world).filter((decision) => !guards.has(actorOf(decision)));
+      assert.deepEqual(actual, expected, `${row.id} 第 ${index} 步非枪手决策变了`);
+    }
+  }
+});
+
+test("合并后同一 actor 同一步只有一条决策", () => {
+  for (const row of [...encounters, route]) {
+    const run = replayRoute(row, createOpeningAwareOpponents({ spearOpening: true }));
+    for (const row of run.decisions) {
+      const actors = row.rows.map(actorOf);
+      assert.equal(new Set(actors).size, actors.length, `第 ${row.tick} 步同一 actor 出现多次`);
+    }
+  }
 });
 
 console.log("");
