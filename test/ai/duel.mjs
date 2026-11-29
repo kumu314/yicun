@@ -20,6 +20,10 @@ function run(duelStart, frameAt, firstAttack) {
   return { view: engine.view(state), events };
 }
 
+// #48：直刺伤害 34 → 52 后，枪的两连刺可在第二次敌人出手前结束战斗，
+// 站桩连打不再是「全数落败」。这里按实际读数固定：剑 10/10 落败，枪 10/10 获胜。
+const STATIONARY = { sword: { outcome: "loss", tick: 72 }, spear: { outcome: "win", tick: 50 } };
+
 for (const [x, z] of [[0, 0], [-0.45, 0], [0.45, 0], [0, -0.32], [0, 0.55]]) {
   for (const firstAttack of ["thrust", "sweep"]) {
     for (const selectedWeapon of setup.weapons) {
@@ -30,11 +34,13 @@ for (const [x, z] of [[0, 0], [-0.45, 0], [0.45, 0], [0, -0.32], [0, 0.55]]) {
         firstAttack,
       );
       assert.equal(result.events.find((e) => e.kind === "intent").intent.kind, firstAttack);
-      assert.equal(result.view.outcome, "loss", `${x},${z} ${firstAttack} ${selectedWeapon}`);
+      const expected = STATIONARY[selectedWeapon];
+      assert.equal(result.view.outcome, expected.outcome, `${x},${z} ${firstAttack} ${selectedWeapon}`);
+      assert.equal(result.view.tick, expected.tick, `${x},${z} ${firstAttack} ${selectedWeapon} 步数`);
     }
   }
 }
-console.log("duel: 5 openings × 2 enemy openings × sword and spear, stationary attacks lose");
+console.log("duel: 5 openings × 2 enemy openings — sword stationary attacks lose @72, spear now win @50 (#48)");
 
 const counter = () => run(
   { player: { position: still, yaw: 0 }, selectedWeapon: "spear", guard },
@@ -47,9 +53,27 @@ const counter = () => run(
 const won = counter();
 assert.equal(won.view.outcome, "win");
 assert.equal(won.view.player.hp, 100);
-assert.deepEqual(won.events.filter((e) => e.kind === "miss" && e.actorId === "guard").map((e) => e.tick), [32, 81]);
+assert.deepEqual(won.events.filter((e) => e.kind === "miss" && e.actorId === "guard").map((e) => e.tick), [32]);
 assert.deepEqual(counter(), won);
 console.log(`duel: repositioned spear counter wins without damage in ${won.view.tick} ticks`);
+
+// #48 对照：52 之后仍有无伤反击。左移躲开第一刺，回中后两次直刺，51 步结束。
+const thrust52 = run(
+  { player: { position: still, yaw: 0 }, selectedWeapon: "spear", guard },
+  (tick) => ({
+    move: { x: 0, z: tick < 20 ? -1 : tick >= 32 && tick < 40 ? 1 : 0 },
+    aimYaw: 0,
+    edges: [0, 39].includes(tick) ? [attack] : [],
+  }),
+);
+assert.equal(thrust52.view.outcome, "win");
+assert.equal(thrust52.view.player.hp, 100);
+assert.equal(thrust52.view.tick, 51);
+assert.deepEqual(
+  thrust52.events.filter((e) => e.kind === "hit").map((e) => [e.tick, e.damage]),
+  [[11, 52], [50, 48]],
+);
+console.log("duel: #48 control — sidestep then two thrusts still wins without damage @51");
 
 let state = engine.start(setup);
 const decide = createOpponents();

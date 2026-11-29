@@ -55,7 +55,7 @@ function standstill(engine, untilTick) {
   return { outcome: v.outcome, tick: v.tick, hp: v.player.hp, hits };
 }
 
-// 走位反击：复刻 duel.mjs 的 counter 走法（默认档 90 步无伤 win）。
+// 走位反击：复刻 duel.mjs 的 counter 走法（#48 后默认档 51 步无伤 win）。
 const guard = { position: { x: 0, z: 2.1 }, yaw: Math.PI };
 const counterSetup = {
   encounterId: "duel", seed: 1501, weapons: ["sword", "spear"],
@@ -118,8 +118,8 @@ console.log(`training: standstill default loss@${dStand.tick} (hits ${dStand.hit
 const dCounter = counter(combatEngine);
 const tCounter = counter(trainingEngine);
 const tRoutes = routes.map((route) => ({ id: route.id, ...replay(trainingEngine, route) }));
-ok(dCounter.outcome === "win" && dCounter.hp === 100 && dCounter.tick === 90,
-  "默认档走位反击应保持 90 步无伤 win 的冻结读数");
+ok(dCounter.outcome === "win" && dCounter.hp === 100 && dCounter.tick === 51,
+  "默认档走位反击应保持 51 步无伤 win 的冻结读数（#48 直刺 52 后缩短）");
 console.log("training: KNOWN — enemyRecover=90 shifts enemy cadence; fixed-timeline routes desync:");
 console.log("  counter default", JSON.stringify(dCounter), "training", JSON.stringify(tCounter));
 for (const r of tRoutes) console.log("  " + r.id + " training", JSON.stringify(r));
