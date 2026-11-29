@@ -97,6 +97,8 @@ GitHub 工单保持人和任务一致。C 的访问权限以 GitHub 回读为准
 
 ## 2026-11-29 训练档专项验收（E · #56）
 
+> **状态：实验档，暂不对外。** 下方「已知副作用」显示它在四敌场景反而落败、会走位者更差，当前仅用于引擎侧规则演示与真人试玩前的内部对照，不作为入门模式发布；是否重做规则由 #50 难度层统一决定。
+
 承接 #52 的 `createCombatEngine` 工厂与 `src/engine/training.ts` 入门档，新增 `test/engine/training.mjs`，把「训练档真的可玩、规则注入按预期生效」变成可复现读数。这是 #54 评估结论里「先用可读变化过渡」的验收落点；首招观察时间仍归 C 的 #50，本工单不碰 AI。
 
 ### 读数
@@ -107,7 +109,7 @@ GitHub 工单保持人和任务一致。C 的访问权限以 GitHub 回读为准
 | 站桩（同窗口） | 第 72 步落败，命中 52+48 | 第 100 步仍 hp 82，单击 18（伤害被压到 ≤22） |
 | 走位反击 | 90 步无伤 win | 见下方「已知副作用」 |
 
-规则值护栏：`trainingRules.enemyRecover=90 > 默认 16`、`threatDamage.thrust=18 < 默认 52`、`guardSweepDamage=22 < 默认 48`，且默认档三值不被污染。测试 **11 checks** 全绿，默认档冻结读数逐项不变。
+规则值护栏：`trainingRules.enemyRecover=90 > 默认 16`、`threatDamage.thrust=18 < 默认 52`、`guardSweepDamage=22 < 默认 48`，且默认档三值不被污染。测试 **12 checks** 全绿，默认档冻结读数逐项不变。
 
 ### 已知副作用（如实记录，不掩盖）
 
@@ -123,6 +125,6 @@ GitHub 工单保持人和任务一致。C 的访问权限以 GitHub 回读为准
 
 | 门槛 | 命令 | 读数 |
 |---|---|---|
-| 训练档专项 | `node test/engine/training.mjs` | 11 checks |
+| 训练档专项 | `node test/engine/training.mjs` | 12 checks |
 | 全套链 | `npm test` | 全绿（含新增 training） |
 | 构建 | `npm run build` | `tsc --noEmit` exit 0；vite 单文件构建通过 |
