@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { createOpponents } from "../../src/ai/opponents.ts";
-import { createOpeningAwareOpponents } from "../../src/ai/openings.ts";
+import { createOpeningAwareOpponents, dedupeByActor } from "../../src/ai/openings.ts";
 import { createSpearOpeningOpponent, spearOpeningDefaults } from "../../src/ai/spear-opening.ts";
 import { anchorsAround } from "../../src/engine/navigation.ts";
 import { recapBattle } from "../../src/report/recap.ts";
@@ -319,6 +319,35 @@ test("合并后同一 actor 同一步只有一条决策", () => {
       assert.equal(new Set(actors).size, actors.length, `第 ${row.tick} 步同一 actor 出现多次`);
     }
   }
+});
+
+test("合并去重对重复 actor 真的生效", () => {
+  // 生产路径上两边的 actor 集合不相交，所以这一步是防御性的；
+  // 直接喂重复 actor 进去，验证它确实按"同一步只留一条"处理。
+  const move = (actorId, anchorId) => ({ kind: "move", actorId, anchorId });
+  const telegraph = (actorId) => ({
+    kind: "telegraph",
+    intent: {
+      id: actorId + "-0",
+      actorId,
+      targetId: "player",
+      kind: "thrust",
+      aimYaw: 0,
+      startsAt: 0,
+      aimLocksAt: 0,
+      impactAt: 10,
+      interruptibleUntil: 0,
+    },
+  });
+  const merged = dedupeByActor([
+    move("guard", "a0-0"),
+    telegraph("guard"),
+    move("bandit", "a1-1"),
+  ]);
+  assert.equal(merged.length, 2, "重复 actor 没有被去掉");
+  assert.equal(merged[0].kind, "move", "应保留先出现的那一条");
+  assert.equal(merged[0].actorId, "guard");
+  assert.equal(merged[1].actorId, "bandit");
 });
 
 console.log("");

@@ -33,8 +33,14 @@ function actorOf(decision: EnemyDecision): ActorId {
   return decision.kind === "move" ? decision.actorId : decision.intent.actorId;
 }
 
-/** 同一 actor 同一步只留第一条，保持原有顺序。 */
-function dedupeByActor(decisions: readonly EnemyDecision[]): EnemyDecision[] {
+/**
+ * 同一 actor 同一步只留第一条，保持原有顺序。
+ *
+ * 现在两边的 actor 集合本来不相交（legacy 剔掉枪手、opening 只产枪手），所以这一步是防御性的：
+ * 将来 opening 若开始替非枪手原型出主意，或者有人把过滤条件放宽，合并处也不会出现"同一步两条命令"。
+ * 单独导出是为了让测试能直接喂重复 actor 进去，验证它真的会去重。
+ */
+export function dedupeByActor(decisions: readonly EnemyDecision[]): EnemyDecision[] {
   const seen = new Set<ActorId>();
   const kept: EnemyDecision[] = [];
   for (const decision of decisions) {
