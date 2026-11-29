@@ -91,6 +91,16 @@ try {
     }
     assert.equal(current, target);
   };
+  // 等「过关 / 再会一招」出现，而不是用固定 tick 追战斗结束：
+  // 平衡性改动会改变战斗长度，写死 tick 的断言一改就红（#48 的 CI 就是这么红的）。
+  const waitEnded = async (label) => {
+    for (let attempts = 0; attempts < 240; attempts++) {
+      if (/^(过关|再会一招)$/.test(await page.locator("#headline").innerText()))
+        return tick();
+      await page.clock.fastForward(250);
+    }
+    assert.fail(label + " 在 60 秒模拟时间内没有分出胜负");
+  };
   const position = async () => {
     const m = (await trace()).match(/位置 ([-\d.]+) \/ ([-\d.]+)/);
     return m.slice(1).map(Number);
@@ -399,10 +409,12 @@ try {
   await atTick(40);
   await page.keyboard.up("w");
   // #48：直刺 34 → 52 后两连刺在敌人第二次出手前结束，本局第 51 步过关（原 90）。
-  await atTick(51);
+  // 这里只等结果出现，不再写死结束步，后续平衡改动改时长也不会让这条变红。
+  const duelTicks = await waitEnded("决斗");
   assert.equal(await page.locator("#headline").innerText(), "过关");
   assert.equal(await page.locator("#hp").innerText(), "100");
   assert.match(await page.locator("#copy").innerText(), /无伤/);
+  assert(duelTicks > 40 && duelTicks < 90, `#48 后决斗应更早结束（实际 ${duelTicks} 步）`);
   await page.keyboard.press("r");
   await next();
   await page.locator("#challenge").selectOption("pair");
@@ -455,9 +467,6 @@ try {
   console.log("Side and rear warnings PASS right saber, rear archer, expired sweep cleared");
 
   const routes = JSON.parse(readFileSync(new URL("../fixtures/v2/encounters.json", import.meta.url), "utf8"));
-  // #48 直刺 34 → 52 之后，枪的两连刺更早打满敌人血量，前两条回放在到达 throughTick 前就结束，
-  // 渲染循环在结束后停步。这里按实际结束步 +1 冻结（读数见 docs/v2/A-combat.md）。
-  const REPLAY_END = { "pair-spear": 273, "four-sword-spear": 320, "four-bow-whip": 625 };
   const advanceReplay = async (target) => {
     for (let n = 0; (await tick()) + 12 < target && n < Math.ceil(target / 8) + 2; n++) {
       // Fixed inputs still consume each simulation tick under the render loop's 200 ms cap.
@@ -480,6 +489,7 @@ try {
     if (route.setup.encounterId === "pair") {
       await page.keyboard.press("q");
       const cameras = new Set();
+      // 检查点落在战斗结束前：#48 后 pair-spear 第 272 步就打完，原 345 的检查点已不可达。
       for (const checkpoint of [18, 72, 127, 190, 250, 270]) {
         if (switching) await page.keyboard.press("v");
         await advanceReplay(checkpoint);
@@ -492,14 +502,14 @@ try {
       }
       assert.equal(cameras.size, switching ? 3 : 1);
     }
-    await advanceReplay(REPLAY_END[route.id]);
+    const endTick = await waitEnded(route.id);
     assert.equal(await page.locator("#headline").innerText(), "过关");
     assert.equal(await page.locator("#hp").innerText(), "100");
     assert.match(await page.locator("#copy").innerText(), /无伤/);
     assert((await page.locator("#recap-events li[data-event-id]").count()) > 0);
     const events = JSON.parse(await page.locator("#trace").getAttribute("data-events"));
     assert(events.some((event) => event.kind === "end" && event.outcome === "win"));
-    return { snapshots, events };
+    return { snapshots, events, endTick };
   };
   for (const route of routes) {
     const baseline = await playReplay(route);
@@ -507,7 +517,7 @@ try {
       assert.deepEqual(await playReplay(route, true), baseline);
       console.log(`Camera invariance PASS 6 snapshots, ${baseline.events.length} identical events across 3 cameras`);
     }
-    console.log(`${route.id} rendered to a no-damage victory in ${REPLAY_END[route.id]} ticks`);
+    console.log(`${route.id} rendered to a no-damage victory in ${baseline.endTick} ticks`);
   }
   assert.deepEqual(errors, []);
   console.log(
