@@ -93,10 +93,12 @@ try {
   const tick = async () => Number((await trace()).match(/固定步 (\d+)/)[1]);
   const atTick = async (target) => {
     let current = await tick();
-    for (let attempts = 0; current < target && attempts < 40; attempts++) {
-      // 一步 33ms：比 remaining 少算半步，宁可多跑一轮也不要冲过头。
+    for (let attempts = 0; current < target && attempts < 240; attempts++) {
       const remaining = target - current;
-      await page.clock.runFor(Math.max(34, Math.floor((remaining - 0.5) * 1000 / 30)));
+      // 渲染循环的累加器里常驻不到一步的余量，所以最后两步必须半步半步挪：
+      // 按整步跑一旦余量凑够，会一步穿过目标（#76 的 CI 就在 11 !== 10 上红过）。
+      const step = remaining > 2 ? Math.floor((remaining - 1.2) * 1000 / 30) : 17;
+      await page.clock.runFor(Math.max(17, step));
       current = await tick();
     }
     assert.equal(current, target);

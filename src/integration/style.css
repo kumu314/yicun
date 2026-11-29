@@ -348,8 +348,11 @@ footer p {
 .touch-pad {
   display: none;
 }
+/* 只在真打的时候挂触控层：#76 真机试玩里「入场试兵点不动」，就是这层 inset:0 的
+   摇杆/按钮盖住了准备面板的按钮。准备、结算这些非战斗界面一律不挂。 */
 @media (pointer: coarse) {
-  .touch-pad {
+  body[data-mode="play"] .touch-pad,
+  body[data-mode="paused"] .touch-pad {
     display: block;
     position: fixed;
     inset: 0;
@@ -457,4 +460,11 @@ footer p {
   footer p {
     display: none;
   }
+}
+
+/* 顶部难度条只在准备与结算时出现：开打后它贴着状态栏，既占纵向空间，
+   也容易被当成页面的一部分去点。 */
+body[data-mode="play"] #tier-bar,
+body[data-mode="paused"] #tier-bar {
+  display: none !important;
 }

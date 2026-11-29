@@ -76,6 +76,7 @@ const engine = createCombatEngine({
 
 (function mountPlaytestBar() {
   const bar = document.createElement("div");
+  bar.id = "tier-bar";
   bar.style.cssText =
     "position:fixed;left:0;right:0;top:0;z-index:9999;display:flex;gap:6px;align-items:center;" +
     "justify-content:center;flex-wrap:wrap;padding:4px 8px;font:12px/1.4 system-ui,sans-serif;" +
