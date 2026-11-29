@@ -113,28 +113,30 @@ function analyse(route, options = {}) {
 // ---------------------------------------------------------------- 三条样例基线
 
 // #28 给的三组数字，逐项对齐；对不上就是统计口径错了，不是数据错了。
+// #48 直刺伤害 34 → 52 后按实际读数更新 pair-spear / four-sword-spear 的事件与分兵器数字，
+// 口径与输入均未改动；four-bow-whip 不受影响。
 const BASELINES = {
   "pair-spear": {
     outcome: "win",
     hp: 100,
-    events: 49,
-    kinds: { intent: 12, attackStart: 9, hit: 8, miss: 13, equip: 6, end: 1 },
-    attacks: 9,
-    hitIds: 8,
+    events: 34,
+    kinds: { intent: 8, attackStart: 7, hit: 6, miss: 7, equip: 5, end: 1 },
+    attacks: 7,
+    hitIds: 6,
     missIds: 1,
     dealt: 200,
-    byWeapon: { spear: [5, 4, 1, 110, 4], bow: [4, 4, 0, 90, 4] },
+    byWeapon: { spear: [4, 3, 1, 128, 3], bow: [3, 3, 0, 72, 3] },
   },
   "four-sword-spear": {
     outcome: "win",
     hp: 100,
-    events: 49,
-    kinds: { equip: 3, intent: 11, attackStart: 10, hit: 13, miss: 11, end: 1 },
-    attacks: 10,
-    hitIds: 10,
-    missIds: 0,
+    events: 41,
+    kinds: { equip: 3, intent: 10, attackStart: 9, hit: 8, miss: 10, end: 1 },
+    attacks: 9,
+    hitIds: 7,
+    missIds: 2,
     dealt: 400,
-    byWeapon: { sword: [1, 1, 0, 26, 1], spear: [9, 9, 0, 374, 12] },
+    byWeapon: { sword: [1, 0, 1, 0, 0], spear: [8, 7, 1, 400, 8] },
   },
   "four-bow-whip": {
     outcome: "win",
@@ -238,8 +240,8 @@ for (const route of ROUTES) {
 // 落空只分「有证据撞柱」与「没有证据」；玩家动过是事实，不归因（#28 补充验收）。
 const ARROW_BASELINES = {
   "pair-spear": {
-    counts: { total: 10, hit: 4, blocked: 0, unresolved: 5, pending: 0, interrupted: 0, notLaunched: 1 },
-    notLaunchedIds: ["archer-290"],
+    counts: { total: 8, hit: 3, blocked: 0, unresolved: 4, pending: 1, interrupted: 0, notLaunched: 0 },
+    notLaunchedIds: [],
   },
   "four-sword-spear": {
     counts: { total: 5, hit: 0, blocked: 1, unresolved: 4, pending: 0, interrupted: 0, notLaunched: 0 },
@@ -298,7 +300,7 @@ for (const route of ROUTES) {
 
 test("飞行期间玩家动过只记事实，不归成「走位躲开」", () => {
   const run = analyse(ROUTES.find((route) => route.id === "pair-spear"));
-  assert.equal(run.arrows.counts.unresolvedWithMovement, 5);
+  assert.equal(run.arrows.counts.unresolvedWithMovement, 4);
   for (const arrow of run.arrows.arrows.filter((row) => row.status === "unresolved")) {
     assert.equal(arrow.attribution, "unknown");
     assert.equal(arrow.playerMovedDuringFlight, true);
@@ -329,16 +331,18 @@ test("群战一次打空发多条 miss 时，不把第一个敌人当真实目�
 
 // ---------------------------------------------------------------- 诊断
 
-test("三条真实回放里只触发一次换武器后落空，其余诊断保持沉默", () => {
+test("换武器后落空按实际读数记录，不编原因", () => {
   const pair = analyse(ROUTES.find((route) => route.id === "pair-spear"));
   assert.deepEqual(pair.diagnosis.items.map((item) => item.code), ["equip-miss"]);
   assert.deepEqual(pair.diagnosis.items[0].ticks, [168, 168]);
   // 措辞只描述事实：不断言是换兵器或收招造成的。
   assert(!/造成|导致|因为/.test(pair.diagnosis.items[0].detail));
-  for (const id of ["four-sword-spear", "four-bow-whip"]) {
-    const run = analyse(ROUTES.find((route) => route.id === id));
-    assert.deepEqual(run.diagnosis.items, [], id + " 不应该有诊断条目");
-  }
+  // #48 后四枪一战的两条换武器后落空也进入诊断，均按事件回指。
+  const four = analyse(ROUTES.find((route) => route.id === "four-sword-spear"));
+  assert.deepEqual(four.diagnosis.items.map((item) => item.code), ["equip-miss", "equip-miss"]);
+  assert.deepEqual(four.diagnosis.items.map((item) => item.ticks), [[200, 200], [228, 228]]);
+  const bow = analyse(ROUTES.find((route) => route.id === "four-bow-whip"));
+  assert.deepEqual(bow.diagnosis.items, [], "four-bow-whip 不应该有诊断条目");
 });
 
 test("每条诊断都能用 eventIds 回到原始事件", () => {
@@ -743,8 +747,8 @@ test("没有逐步快照时距离与阶段返回 null，不拿终点坐标冒充
   assert(metrics.reach.every((row) => row.distance === null && row.basis === "missing"));
   assert(metrics.notes.some((note) => note.includes("逐步快照")));
   // 核心计数不依赖快照，仍然是上面的基线。
-  assert.equal(metrics.attacks, 9);
-  assert.equal(metrics.hits, 8);
+  assert.equal(metrics.attacks, 7);
+  assert.equal(metrics.hits, 6);
 });
 
 test("事件被重复喂进来不会重复计数", () => {
@@ -755,7 +759,7 @@ test("事件被重复喂进来不会重复计数", () => {
   assert.equal(timeline.events.length, run.events.length);
   const metrics = computeMetrics({ view: run.view, events: twice, trace: run.trace });
   assert.equal(metrics.dealt, 200);
-  assert.equal(metrics.attacks, 9);
+  assert.equal(metrics.attacks, 7);
   const recap = recapBattle(run.view, twice);
   assert.equal(recap.dealt, 200);
 });

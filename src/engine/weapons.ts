@@ -32,7 +32,8 @@ export const weapons: Record<WeaponId, WeaponSpec> = {
     min: 1.15,
     max: 3.15,
     halfAngle: 0.35,
-    damage: 34,
+    // #48：直刺基础伤害 34 → 52，与敌人枪刺威胁同档；无第一击加成。
+    damage: 52,
     kind: "thrust",
   },
   whip: {
