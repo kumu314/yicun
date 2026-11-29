@@ -292,10 +292,19 @@ try {
     await page.keyboard.up("a");
     assert((await distance()) <= pulledIn + 0.05);
   }
+  // hold 由 camera.ts 的 `holdUntil = now + 120` 决定，窗口是 120ms 虚拟毫秒。
+  // 这里必须让采样落在窗口内：5 tick 在虚拟时钟上合计约 90ms，稳在窗口内；
+  // 原来的 8 tick 约 140ms，已经越过 120ms——玩家若在前几个 tick 就清出遮挡，
+  // 剩下的时间足够摄像机开始伸展，于是同一提交 push / pull_request 两次运行
+  // 一次绿一次红（run 111 红 / run 112 绿，同 sha cae36b2d）。这里额外断言采样
+  // 窗口本身，避免以后有人把 tick 数调大又悄悄踩回边界。
+  const holdStart = await page.evaluate(() => Date.now());
   await page.keyboard.down("d");
-  await atTick((await tick()) + 8);
+  await atTick((await tick()) + 5);
   await page.keyboard.up("d");
   const afterClear = await distance();
+  const holdMs = (await page.evaluate(() => Date.now())) - holdStart;
+  assert(holdMs < 115, `hold sample must stay inside the 120ms window (was ${holdMs}ms)`);
   assert(afterClear <= pulledIn + 0.05, "camera holds at the obstruction edge");
   await next(180);
   const easing = await distance();
@@ -305,7 +314,7 @@ try {
   assert(settled > 6.05 && settled <= 6.15, "camera returns to the normal follow length");
   await page.keyboard.press("r");
   await next();
-  console.log(`Third-person pillar PASS hold ${pulledIn} → ${afterClear}, ease ${easing} → ${settled} m`);
+  console.log(`Third-person pillar PASS hold ${pulledIn} → ${afterClear} @${holdMs}ms, ease ${easing} → ${settled} m`);
 
   await click("fixed-view");
   await next();
