@@ -154,6 +154,9 @@ meter::-webkit-meter-optimum-value {
   background: #a34d3e;
 }
 #panel {
+  /* 页脚在 DOM 里排在面板之后，会连渐变一起盖住面板底部；短屏横屏时
+     「入场试兵」正好落在那一带，看起来就是按钮点了没反应。 */
+  z-index: 5;
   left: clamp(16px, 6vw, 100px);
   top: 46%;
   transform: translateY(-26%);
@@ -467,4 +470,83 @@ footer p {
 body[data-mode="play"] #tier-bar,
 body[data-mode="paused"] #tier-bar {
   display: none !important;
+}
+
+/* 触屏：键位提示（WASD / Shift…）对手机没有任何意义，还正好压在底部
+   兵器条与「横过来更好操作」上，一律不显示。 */
+@media (pointer: coarse) {
+  footer > p {
+    display: none;
+  }
+  body[data-mode="play"] #orient-hint,
+  body[data-mode="paused"] #orient-hint {
+    display: none !important;
+  }
+}
+
+/* 横屏手机高度只有 360–430px，准备面板原来按桌面高度排，底部的
+   「入场试兵」会被切出屏幕——真机上就是「点了没反应」。短屏改成
+   贴底、可滚动的紧凑版，按钮始终够得着。 */
+@media (pointer: coarse) and (max-height: 540px) {
+  #panel {
+    top: auto;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    transform: none;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 14px 18px 16px;
+    /* 短屏时面板会压住页脚 HUD，半透明背景会把下面的字透上来，改成实色。 */
+    background: #f4efdf;
+  }
+  #panel h2 {
+    font-size: 27px;
+    margin: 4px 0 6px;
+  }
+  #copy {
+    font-size: 13px;
+    line-height: 1.55;
+    margin-bottom: 10px;
+  }
+  /* 按钮吸在面板底部：内容再长也够得着，不用先滚一屏。 */
+  #panel .primary {
+    position: sticky;
+    bottom: 0;
+    margin-top: 8px;
+    padding: 11px 18px;
+  }
+}
+
+/* 竖屏：宽度只有 390px 上下，68px 的主键 + 78px 出招键会把对手整个盖住。
+   竖屏一律收到 56/64px，摇杆也缩到 132px，视野让出来；横屏保持原尺寸。 */
+@media (pointer: coarse) and (orientation: portrait) {
+  .touch-pad .touch-stick {
+    width: 132px;
+    height: 132px;
+  }
+  .touch-pad .touch-stick-ring {
+    inset: 20px;
+  }
+  .touch-pad .touch-actions-primary {
+    grid-template-columns: repeat(2, 56px);
+    gap: 8px;
+  }
+  .touch-pad .touch-actions-primary button {
+    width: 56px;
+    height: 56px;
+    font-size: 19px;
+  }
+  .touch-pad .touch-actions-primary button[data-act="attack"] {
+    width: 64px;
+    height: 64px;
+  }
+  .touch-pad .touch-actions-secondary {
+    grid-template-columns: repeat(4, 40px);
+    gap: 8px;
+  }
+  .touch-pad .touch-actions-secondary button {
+    width: 40px;
+    height: 40px;
+    font-size: 14px;
+  }
 }

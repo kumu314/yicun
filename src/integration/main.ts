@@ -117,9 +117,10 @@ const engine = createCombatEngine({
 (function mountOrientationHint() {
   if (typeof matchMedia !== "function" || !matchMedia("(pointer: coarse)").matches) return;
   const tip = document.createElement("div");
+  tip.id = "orient-hint";
   tip.textContent = "横过来更好操作";
   tip.style.cssText =
-    "position:fixed;left:50%;transform:translateX(-50%);bottom:10px;z-index:9998;" +
+    "position:fixed;left:50%;transform:translateX(-50%);bottom:64px;z-index:9998;" +
     "padding:5px 12px;border-radius:14px;background:rgba(0,0,0,.66);color:#fff;" +
     "font:12px/1.4 system-ui,sans-serif;display:none;pointer-events:none";
   document.body.appendChild(tip);
