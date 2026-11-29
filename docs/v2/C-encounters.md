@@ -65,3 +65,22 @@ PR #24 正在改 `src/ai/opponents.ts`、`package.json` 和 `src/engine/sim.ts`�
 - 不改玩家判定、伤害、镜头、UI，也不改四敌群战调度。
 - 引擎的位移速度是固定的 `tuning.enemySpeed`，AI 只能决定"往哪走、什么时候走"，所以「突进加速」落到实现上是"蓄势期间持续逼近"，不是真的提速。
 
+## 安全接线工厂（#42）
+
+`src/ai/openings.ts` 的 `createOpeningAwareOpponents` 把两套敌人实现合并成一个 `DecideEnemies`：
+
+```ts
+const decide = createOpeningAwareOpponents({ spearOpening: true });
+```
+
+- `spear-guard` 的决策来自 `createSpearOpeningOpponent`，其余原型（弓手、刀兵）原样委托给 `createOpponents`
+- 合并后按 actor 去重，同一个 actor 同一步只留一条
+- **默认不开** `spearOpening`：`createOpeningAwareOpponents()` 与 `createOpponents()` 逐事件等价，三条群战无伤回放与单挑读数都不变
+
+默认档与三条群战、`duel-spear-lunge` 逐事件一致（49 / 49 / 83 / 3 条事件，三条群战仍是零受伤胜利）。开启档只换枪手：枪手意图序列与单独的开局模块逐字段相同，非枪手原型在同一个 `enemyView` 上给出的决策逐条不变。
+
+开启档在四敌群战里会明显改变战况（枪手的突进-回拉会打到原来打不到的时机），所以那些回放只在默认档保证逐事件一致；真要放开，需要 E 在 #9 后续里重录路线或另做验收，本模块不替他们决定。
+
+测试：`node test/ai/spear-openings.mjs` 现在 14 条断言，新增 4 条覆盖默认档等价、开启档枪手一致、开启档非枪手不变、合并去重。
+
+
