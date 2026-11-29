@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { combatEngine, standardRules } from "../../src/engine/sim.ts";
+import { trainingEngine, trainingRules } from "../../src/engine/training.ts";
+import { createOpponents } from "../../src/ai/opponents.ts";
+
+const routes = JSON.parse(
+  readFileSync(new URL("../../fixtures/v2/encounters.json", import.meta.url), "utf8"),
+);
+const FROZEN_NOHIT = { "pair-spear": 348, "four-sword-spear": 360, "four-bow-whip": 625 };
+
+let checks = 0;
+function ok(cond, msg) {
+  assert.ok(cond, msg);
+  checks++;
+}
+
+// 用真实夹具的固定输入 + 真实敌人决策跑一条遭遇到底。
+function replay(engine, route) {
+  let state = engine.start(route.setup);
+  const decide = createOpponents();
+  const inputs = new Map(route.inputs.map((f) => [f.tick, f]));
+  let frame = inputs.get(0);
+  assert(frame, "replay has an initial input");
+  for (let tick = 0; tick <= route.throughTick; tick++) {
+    const fresh = inputs.get(tick);
+    frame = { ...(fresh ?? frame), tick, edges: fresh?.edges ?? [] };
+    state = engine.step(state, frame, decide(engine.enemyView(state))).state;
+  }
+  const v = engine.view(state);
+  return { outcome: v.outcome, tick: v.tick, hp: v.player.hp };
+}
+
+// 站桩：玩家不动不出招，跑到落败或到 untilTick 为止。
+const standSetup = {
+  encounterId: "duel", seed: 1501, weapons: ["sword"],
+  duelStart: {
+    player: { position: { x: 0, z: 0 }, yaw: 0 },
+    guard: { position: { x: 0, z: 1.8 }, yaw: Math.PI },
+    selectedWeapon: "sword",
+  },
+};
+function standstill(engine, untilTick) {
+  let state = engine.start(standSetup);
+  const decide = createOpponents();
+  const hits = [];
+  for (let tick = 0; tick < untilTick && state.outcome === "running"; tick++) {
+    const r = engine.step(state, { tick, move: { x: 0, z: 0 }, aimYaw: 0, edges: [] },
+      decide(engine.enemyView(state)));
+    state = r.state;
+    for (const e of r.events)
+      if (e.kind === "hit" && e.targetId === "player") hits.push(e.damage);
+  }
+  const v = engine.view(state);
+  return { outcome: v.outcome, tick: v.tick, hp: v.player.hp, hits };
+}
+
+// 走位反击：复刻 duel.mjs 的 counter 走法（默认档 90 步无伤 win）。
+const guard = { position: { x: 0, z: 2.1 }, yaw: Math.PI };
+const counterSetup = {
+  encounterId: "duel", seed: 1501, weapons: ["sword", "spear"],
+  duelStart: { player: { position: { x: 0, z: 0 }, yaw: 0 }, selectedWeapon: "spear", guard },
+};
+function counter(engine) {
+  let state = engine.start(counterSetup);
+  const decide = createOpponents();
+  const hits = [];
+  for (let tick = 0; tick < 240 && state.outcome === "running"; tick++) {
+    const frame = {
+      tick,
+      move: { x: 0, z: tick < 20 || (tick >= 61 && tick < 67) ? -1 : tick >= 32 && tick < 40 ? 1 : 0 },
+      aimYaw: 0,
+      edges: [0, 39, 78].includes(tick) ? [{ kind: "attack" }] : [],
+    };
+    const r = engine.step(state, frame, decide(engine.enemyView(state)));
+    state = r.state;
+    for (const e of r.events)
+      if (e.kind === "hit" && e.targetId === "player") hits.push(e.tick);
+  }
+  const v = engine.view(state);
+  return { outcome: v.outcome, tick: v.tick, hp: v.player.hp, hits };
+}
+
+// 1. 默认档冻结基线：三条遭遇无伤，步数逐一对上 348/360/625。
+for (const route of routes) {
+  const r = replay(combatEngine, route);
+  ok(r.outcome === "win" && r.hp === 100 && r.tick === FROZEN_NOHIT[route.id],
+    `${route.id}：默认档应无伤 win 于 ${FROZEN_NOHIT[route.id]} 步，实际 ${JSON.stringify(r)}`);
+}
+console.log("training: default engine keeps frozen no-hit replays 348 / 360 / 625");
+
+// 2. 训练档规则值确实更宽容（更长恢复 + 更低威胁伤害），且不改默认档规则。
+ok(trainingRules.enemyRecover > standardRules.enemyRecover, "训练档敌人恢复步数应更长");
+ok(trainingRules.threatDamage.thrust < standardRules.threatDamage.thrust, "训练档枪刺威胁伤害应更低");
+ok(trainingRules.guardSweepDamage < standardRules.guardSweepDamage, "训练档枪手横扫伤害应更低");
+ok(standardRules.enemyRecover === 16 && standardRules.threatDamage.thrust === 52,
+  "默认档规则不应被训练档污染");
+console.log("training: rules are strictly more forgiving, defaults untouched");
+
+// 3. 站桩同场景对比：默认档落败，训练档同一窗口血量更高（规则注入生效）。
+const dStand = standstill(combatEngine, 100);
+const tStand = standstill(trainingEngine, 100);
+ok(dStand.outcome === "loss", "默认档站桩应落败");
+ok(tStand.hp > dStand.hp,
+  `训练档站桩同一窗口应更耐打：默认 ${dStand.hp} vs 训练 ${tStand.hp}`);
+ok(tStand.hits.every((h) => h <= 22), "训练档站桩单击伤害应被压到 22 及以下");
+console.log(`training: standstill default loss@${dStand.tick} (hits ${dStand.hits.join("+")}), ` +
+  `training hp=${tStand.hp}@100 (hits ${tStand.hits.join("+")})`);
+
+// 4. 已知副作用（如实读数，不作失败断言）：enemyRecover=90 改变了敌人攻击节奏，
+//    固定时间轴的无伤路线与反击走法在训练档下错位——这是训练档迭代 / C 的 #50 的输入。
+const dCounter = counter(combatEngine);
+const tCounter = counter(trainingEngine);
+const tRoutes = routes.map((route) => ({ id: route.id, ...replay(trainingEngine, route) }));
+ok(dCounter.outcome === "win" && dCounter.hp === 100 && dCounter.tick === 90,
+  "默认档走位反击应保持 90 步无伤 win 的冻结读数");
+console.log("training: KNOWN — enemyRecover=90 shifts enemy cadence; fixed-timeline routes desync:");
+console.log("  counter default", JSON.stringify(dCounter), "training", JSON.stringify(tCounter));
+for (const r of tRoutes) console.log("  " + r.id + " training", JSON.stringify(r));
+console.log("  训练档的节奏错位留给 #50 难度层与训练档迭代，本工单不改规则、不碰 AI");
+
+console.log(`OK ${checks} checks · 默认档零回归 + 训练档更宽容 + 副作用如实记录`);
