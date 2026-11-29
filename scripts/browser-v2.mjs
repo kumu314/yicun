@@ -86,7 +86,7 @@ try {
   const atTick = async (target) => {
     let current = await tick();
     for (let attempts = 0; current < target && attempts < 20; attempts++) {
-      await next(Math.max(8, Math.floor((target - current - 1) * 1000 / 60)));
+      await next(Math.max(8, Math.floor((target - current - 1) * 1000 / 30)));
       current = await tick();
     }
     assert.equal(current, target);

@@ -118,6 +118,8 @@ export type CombatRules = Readonly<{
   guardSweepDamage: number;
   /** 原地直刺的伤害倍率；1 = 关闭衰减（#68 的对照开关）。 */
   stationaryThrustScale: number;
+  /** 直刺基础伤害倍率；1 = 52，34/52 还原 #48 之前的数值（试玩档位用）。 */
+  playerThrustScale: number;
 }>;
 
 export const standardRules: CombatRules = {
@@ -127,6 +129,7 @@ export const standardRules: CombatRules = {
   threatDamage,
   guardSweepDamage,
   stationaryThrustScale: stationaryThrust.scale,
+  playerThrustScale: 1,
 };
 
 export function createCombatEngine(
@@ -138,6 +141,7 @@ export function createCombatEngine(
   const threat = rules.threatDamage;
   const guardSweep = rules.guardSweepDamage;
   const thrustScale = rules.stationaryThrustScale;
+  const playerThrust = rules.playerThrustScale;
   const stillWindow = stationaryThrust.window;
   const engine: BattleEngine<CombatState> = {
     start(setup: EncounterSetup): CombatState {
@@ -401,10 +405,14 @@ export function createCombatEngine(
             // 实体柱挡住的近战同样落空：命中与箭矢共用同一条视线判断。
             if (obscured(player.position, enemy.position)) continue;
             // 原地直刺按衰减后的伤害结算；hit 事件的形状与语义不变，只是 damage 更小。
+            const base =
+              playerThrust !== 1 && spec.kind === "thrust"
+                ? Math.round(spec.damage * playerThrust)
+                : spec.damage;
             const power =
               thrustScale < 1 && strike.still && spec.kind === "thrust"
-                ? Math.round(spec.damage * thrustScale)
-                : spec.damage;
+                ? Math.round(base * thrustScale)
+                : base;
             const damage = Math.min(power, enemy.hp);
             enemy.hp -= damage;
             strike = { ...strike, hitIds: [...strike.hitIds, enemy.id] };
@@ -450,8 +458,9 @@ export function createCombatEngine(
         bufferedAttackAt = tick + tuning.bufferTicks;
 
       const inHand: WeaponId = strike ? strike.weapon : selectedWeapon;
-      const parry =
-        pressed("parry") && !wantsDodge && !strike && inHand === "sword";
+      // #76：拨不再绑定剑。四种兵器都能拨 —— 否则拿枪/鞭/弓时按「拨」完全无效，
+      // 玩家会误判成「有延迟」。差异改由「能拨掉什么」表达（见结算段）。
+      const parry = pressed("parry") && !wantsDodge && !strike;
       if (parry) player.parryUntil = tick + tuning.parryWindow - 1;
 
       if (!wantsDodge && !parry && !strike && (wantsAttack || tick <= bufferedAttackAt)) {
@@ -512,12 +521,25 @@ export function createCombatEngine(
           !obscured(source.position, player.position) &&
           insideSector(source.position, player.position, intent.aimYaw, shape);
         // 先判枪刺确实进了玩家，才允许拨；刺空时按 F 仍是空刺。
-        const parried =
-          reaches && intent.kind === "thrust" && tick <= player.parryUntil && frontal;
+        // #76：拨的覆盖从「只有枪刺」扩到「刺与横扫」。
+        //   刺：完全消解、不掉血（原语义，回放事件流不变）；
+        //   横扫：能挡但仍吃四成残伤 —— 挡住不等于白嫖，一打多时靠挡换位而不是靠挡免伤。
+        const parried = reaches && tick <= player.parryUntil && frontal;
         if (parried) {
-          // 一次拨枪只消解一次进入枪路的刺击。
           player.parryUntil = -1;
+          if (intent.kind === "thrust") {
+            emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
+            continue;
+          }
+          const parryPower =
+            intent.kind === "sweep" && source.archetype === "spear-guard"
+              ? guardSweep
+              : threat[intent.kind];
+          const chip = Math.max(1, Math.round(parryPower * 0.4));
+          const chipDamage = Math.min(chip, player.hp);
+          player.hp -= chipDamage;
           emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
+          emit(source.id, { kind: "hit", attackId: intent.id, targetId: "player", damage: chipDamage });
           continue;
         }
         if (!reaches) {

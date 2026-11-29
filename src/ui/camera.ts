@@ -75,7 +75,8 @@ export function makeBattleCamera(
       const limit = unobstructed(destination);
       // Clamp immediately, then give the player time to clear the edge before pulling back.
       if (mode !== "rear") holdUntil = 0;
-      if (limit < ray.length - 0.01) holdUntil = now + 120;
+      // 保持 7 步的语义：@60 时 120ms，@30 时 240ms（#76 改 tick 率后同步）。
+      if (limit < ray.length - 0.01) holdUntil = now + 240;
       if (mode !== "rear" || reducedMotion.matches || limit < rearDistance) {
         rearDistance = limit;
       } else if (now >= holdUntil) {

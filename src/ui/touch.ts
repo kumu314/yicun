@@ -46,7 +46,7 @@ export function mountTouch(
         <button type="button" data-act="restart" aria-label="重开">重</button>
       </div>
       <div class="touch-actions-primary">
-        <button type="button" data-act="parry" aria-label="拨枪">拨</button>
+        <button type="button" data-act="parry" aria-label="拨开">拨</button>
         <button type="button" data-act="equip" aria-label="换兵器">兵</button>
         <button type="button" data-act="dodge" aria-label="闪步">闪</button>
         <button type="button" data-act="attack" aria-label="出招">斩</button>
