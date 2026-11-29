@@ -3,10 +3,12 @@ import type {
   InputFrame,
   WeaponId,
 } from "../../contracts/v2/realtime.ts";
+import { composeMove } from "./touch-math.ts";
 
 const movement = new Set(["KeyW", "KeyA", "KeyS", "KeyD"]);
 const attackButton = 1;
 const aimButton = 2;
+const gameButtons = attackButton | aimButton;
 
 export function bindControls(
   canvas: HTMLCanvasElement,
@@ -18,6 +20,7 @@ export function bindControls(
     togglePause(): void;
     toggleLock(): void;
     switchCamera(): void;
+    pointAt(x: number, y: number): boolean;
     selectedWeapon(): WeaponId;
   },
 ) {
@@ -26,22 +29,32 @@ export function bindControls(
   let aimYaw = 0;
   let pointerId: number | null = null;
   let buttons = 0;
+  let chordRelease = 0;
   let lastX = 0;
+  // 虚拟摇杆/按钮的输入注入。桌面键鼠不写这些字段，保持恒为 0 / 空。
+  let virtualX = 0;
+  let virtualZ = 0;
 
   function clearPointer() {
     const captured = pointerId;
     pointerId = null;
     buttons = 0;
+    chordRelease = 0;
     if (captured !== null && canvas.hasPointerCapture(captured)) {
       canvas.releasePointerCapture(captured);
     }
   }
 
   function updatePointer(event: PointerEvent) {
+    // Chromium can release capture when one button in a chord comes up.
+    const remaining = event.buttons & gameButtons;
+    chordRelease = (buttons & gameButtons) === gameButtons && remaining && remaining !== gameButtons
+      ? event.buttons
+      : 0;
     if ((event.buttons & attackButton) && !(buttons & attackButton)) {
       edges.push({ kind: "attack" });
     }
-    if (event.buttons & buttons & aimButton) {
+    if (!actions.pointAt(event.clientX, event.clientY) && (event.buttons & buttons & aimButton)) {
       aimYaw += (event.clientX - lastX) * 0.008;
     }
     buttons = event.buttons;
@@ -98,9 +111,17 @@ export function bindControls(
     { passive: false },
   );
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+  canvas.addEventListener("pointermove", (event) => {
+    // 触摸交给 touch.ts 处理；否则单指拖动会被当成鼠标左键并误触发出招/固定视角瞄准。
+    if (event.pointerType === "touch") return;
+    if (actions.playing() && event.isPrimary && event.pointerId !== pointerId) {
+      actions.pointAt(event.clientX, event.clientY);
+    }
+  });
   canvas.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "touch") return;
     if (!actions.playing() || !event.isPrimary || pointerId !== null) return;
-    if (!(event.buttons & (attackButton | aimButton))) return;
+    if (!(event.buttons & gameButtons)) return;
     canvas.focus({ preventScroll: true });
     pointerId = event.pointerId;
     canvas.setPointerCapture(event.pointerId);
@@ -108,19 +129,31 @@ export function bindControls(
   });
   // Chords change the mask on pointermove and can end capture before all buttons are up.
   window.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "touch") return;
     if (event.pointerId === pointerId) updatePointer(event);
   });
   window.addEventListener("pointerup", (event) => {
+    if (event.pointerType === "touch") return;
     if (event.pointerId === pointerId) updatePointer(event);
   });
   window.addEventListener("pointercancel", (event) => {
     if (event.pointerId === pointerId) actions.pause();
+  });
+  canvas.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId !== pointerId) return;
+    const remaining = event.buttons & gameButtons;
+    const releasedOne = (buttons & gameButtons) === gameButtons && remaining !== 0 && remaining !== gameButtons;
+    const chord = releasedOne || (chordRelease !== 0 && event.buttons === chordRelease);
+    chordRelease = 0;
+    if (!chord) actions.pause();
   });
 
   return {
     clear() {
       held.clear();
       edges.length = 0;
+      virtualX = 0;
+      virtualZ = 0;
       clearPointer();
     },
     aimAt(yaw: number) {
@@ -129,18 +162,24 @@ export function bindControls(
     get aimYaw() {
       return aimYaw;
     },
+    // 触屏输入注入点：仅由移动端触控层调用，桌面路径不触碰。
+    setVirtualMove(x: number, z: number) {
+      virtualX = x;
+      virtualZ = z;
+    },
+    pushEdge(edge: InputEdge) {
+      if (!actions.playing()) return;
+      edges.push(edge);
+    },
+    rotateAim(delta: number) {
+      aimYaw += delta;
+    },
     consume(tick: number, referenceYaw: number, aimYaw: number): InputFrame {
       const x = Number(held.has("KeyD")) - Number(held.has("KeyA"));
       const z = Number(held.has("KeyW")) - Number(held.has("KeyS"));
-      const length = Math.max(1, Math.hypot(x, z));
-      const sin = Math.sin(referenceYaw);
-      const cos = Math.cos(referenceYaw);
       return {
         tick,
-        move: {
-          x: (x * cos + z * sin) / length,
-          z: (z * cos - x * sin) / length,
-        },
+        move: composeMove(x, z, virtualX, virtualZ, referenceYaw),
         aimYaw,
         edges: edges.splice(0),
       };

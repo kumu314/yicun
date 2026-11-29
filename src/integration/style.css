@@ -102,6 +102,11 @@ footer small,
   opacity: 0.65;
   text-decoration: line-through;
 }
+#fixed-view[aria-pressed="true"] {
+  background: #f0ecda;
+  color: #25342f;
+  border-color: #f0ecda;
+}
 kbd {
   font: 11px monospace;
   opacity: 0.72;
@@ -237,6 +242,9 @@ footer {
 .combat-state [data-locked="true"] {
   color: #ffe2a2;
 }
+#combat-range {
+  font-variant-numeric: tabular-nums;
+}
 .equipment {
   display: flex;
   align-items: center;
@@ -317,6 +325,10 @@ footer p {
   footer {
     padding: 12px;
   }
+  .tools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
   footer {
     align-items: flex-start;
     flex-direction: column;
@@ -326,5 +338,123 @@ footer p {
   }
   footer p {
     text-align: left;
+  }
+}
+
+/* ── 移动端触控层 ─────────────────────────────────────────────
+   默认隐藏；仅粗指针（触屏）设备显示。桌面键鼠路径不受影响。
+   设计依据：Apple 游戏控制指南（按钮 ≥44pt、可见按压态、次要控制置顶）、
+   手游摇杆设计（热区 160–280px、拇指舒适区、靠边内缩防圆角误触）。 */
+.touch-pad {
+  display: none;
+}
+@media (pointer: coarse) {
+  .touch-pad {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    pointer-events: none;
+    /* 安全区：避开刘海/圆角/底部指示条 */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  /* 固定式摇杆：168px 热区，触发快；内缩避开圆角。 */
+  .touch-pad .touch-stick {
+    position: absolute;
+    left: max(24px, env(safe-area-inset-left));
+    bottom: calc(max(24px, env(safe-area-inset-bottom)) + 3vh);
+    width: 168px;
+    height: 168px;
+    border-radius: 50%;
+    background: radial-gradient(circle, #25322e33 0%, #25322e11 70%);
+    pointer-events: auto;
+    touch-action: none;
+  }
+  .touch-pad .touch-stick-ring {
+    position: absolute;
+    inset: 26px;
+    border-radius: 50%;
+    border: 2px solid #f2eedb55;
+    pointer-events: none;
+  }
+  .touch-pad .touch-stick-knob {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 60px;
+    height: 60px;
+    margin: -30px 0 0 -30px;
+    border-radius: 50%;
+    background: #9db3a8d9;
+    border: 2px solid #f2eedb99;
+    box-shadow: 0 2px 10px #0006;
+    pointer-events: none;
+    transition: box-shadow 80ms ease;
+  }
+  .touch-pad .touch-stick.pressed .touch-stick-knob {
+    box-shadow: 0 0 0 6px #f2eedb33, 0 2px 10px #0006;
+  }
+  /* 按钮区：高频键放大置拇指黄金区，次要键缩小置顶降透明度。 */
+  .touch-pad .touch-actions {
+    position: absolute;
+    right: max(20px, env(safe-area-inset-right));
+    bottom: calc(max(20px, env(safe-area-inset-bottom)) + 3vh);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+    pointer-events: auto;
+  }
+  .touch-pad .touch-actions-primary,
+  .touch-pad .touch-actions-secondary {
+    display: grid;
+    gap: 10px;
+  }
+  /* 主战斗键：2×2，68px（>44pt），拇指自然垂落区。 */
+  .touch-pad .touch-actions-primary {
+    grid-template-columns: repeat(2, 68px);
+  }
+  /* 次要键：横排 48px，降透明度避免误触。 */
+  .touch-pad .touch-actions-secondary {
+    grid-template-columns: repeat(4, 48px);
+    opacity: 0.72;
+  }
+  .touch-pad .touch-actions button {
+    border-radius: 50%;
+    border: 2px solid #f2eedb99;
+    background: #25322ecc;
+    color: #f2eedb;
+    font-family: inherit;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+  .touch-pad .touch-actions-primary button {
+    width: 68px;
+    height: 68px;
+    font-size: 22px;
+  }
+  /* 出招键最大，作为视觉与操作的重心。 */
+  .touch-pad .touch-actions-primary button[data-act="attack"] {
+    width: 78px;
+    height: 78px;
+    border-color: #d9b26a;
+    background: #6b5433e0;
+  }
+  .touch-pad .touch-actions-primary button[data-act="dodge"] {
+    border-color: #7fb2a0;
+  }
+  .touch-pad .touch-actions-secondary button {
+    width: 48px;
+    height: 48px;
+    font-size: 16px;
+  }
+  /* 可见按压态：手指盖住也能看到光晕与位移（Apple HIG）。 */
+  .touch-pad .touch-actions button:active {
+    transform: scale(0.9);
+    box-shadow: 0 0 0 8px #f2eedb44, 0 0 18px #f2eedb66;
+  }
+  footer p {
+    display: none;
   }
 }

@@ -50,7 +50,7 @@ export async function makeStage(canvas: HTMLCanvasElement) {
     return mesh;
   });
   blockers.push(...art.station.meshes.filter((mesh) => /^(portico-beam|roof-ridge|tiled_eave)/.test(mesh.name)));
-  const placeCamera = makeBattleCamera(scene, blockers);
+  const camera = makeBattleCamera(scene, blockers, canvas);
 
   function material(name: string, hex: string) {
     const mat = new StandardMaterial(name, scene);
@@ -265,13 +265,15 @@ export async function makeStage(canvas: HTMLCanvasElement) {
       mesh.position.set(arrow.position.x, 1.2, arrow.position.z);
       mesh.rotation.y = arrow.yaw;
     }
-    const distance = placeCamera(player.position, viewYaw, cameraMode);
+    const distance = camera.place(player.position, viewYaw, cameraMode);
     scene.render();
     return distance;
   }
 
   return {
     render,
+    groundPoint: camera.groundPoint,
+    cameraPose: camera.pose,
     record(events: readonly BattleEvent[]) {
       for (const event of events) {
         if (event.kind === "attackStart") attacks.set(event.actorId, event);

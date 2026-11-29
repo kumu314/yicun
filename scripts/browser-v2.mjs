@@ -4,20 +4,40 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 
-const executablePath =
-  process.env.CHROME_PATH ||
-  [
+// 默认用 playwright-core 自带的 Chromium：版本与 lock 的 1.56.1 精确匹配，
+// 且随包分发 SwiftShader，不依赖 runner 上会自动升级的系统 google-chrome。
+// 之前固定取系统 Chrome，runner 升到 144 后 headless 下拿不到 WebGL，
+// 页面 boot 中断，整条灰盒测试变红，失败信息只剩一句 waitFor 超时。
+// 本地开发可用 CHROME_PATH 指定，或在本机没装 bundled 时自动回落到系统 Chrome。
+const args = process.env.GAME_HARDWARE === "1"
+  ? []
+  : [
+      "--no-sandbox",
+      "--disable-dev-shm-usage",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+    ];
+const launch = (path) =>
+  chromium.launch({
+    ...(path ? { executablePath: path } : {}),
+    headless: true,
+    args,
+  });
+let browser;
+try {
+  browser = await launch(process.env.CHROME_PATH || undefined);
+} catch (error) {
+  // bundled 未下载时回落到系统浏览器：CI 会先装 bundled，本地则常见于未装。
+  const fallback = [
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "/usr/bin/google-chrome",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   ].find(existsSync);
-if (!executablePath)
-  throw Error("Set CHROME_PATH to a desktop Chromium executable");
-const browser = await chromium.launch({
-  executablePath,
-  headless: true,
-  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-});
+  if (!fallback) throw error;
+  console.log("bundled chromium unavailable, falling back to " + fallback);
+  browser = await launch(fallback);
+}
+console.log(`browser ${browser.version()}`);
 try {
   const errors = [];
   const freshPage = async (viewport = { width: 1100, height: 680 }) => {
@@ -38,8 +58,22 @@ try {
   const gameUrl = process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href;
   const openGame = async (url) => {
     await page.goto(url);
-    await page.locator("#stage[data-ready=true]").waitFor({ timeout: 15000 }).catch((error) => {
-      throw Error(error.message + "\n" + errors.join("\n"), { cause: error });
+    await page.locator("#stage[data-ready=true]").waitFor({ timeout: 15000 }).catch(async (error) => {
+      // 启动失败时把「WebGL 是否可用」一并打出来：灰盒测试九成红在这一条上，
+      // 只报一个 waitFor 超时没法判断是缺 GL、缺依赖还是断言真的坏了。
+      const webgl = await page
+        .evaluate(() => {
+          const canvas = document.createElement("canvas");
+          const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+          return gl ? gl.getParameter(gl.RENDERER) : null;
+        })
+        .catch(() => null);
+      throw Error(
+        error.message +
+          "\nWebGL: " + (webgl ?? "unavailable") +
+          "\nPage errors:\n" + (errors.join("\n") || "(none)"),
+        { cause: error },
+      );
     });
   };
   await openGame(gameUrl);
@@ -61,6 +95,9 @@ try {
     const m = (await trace()).match(/位置 ([-\d.]+) \/ ([-\d.]+)/);
     return m.slice(1).map(Number);
   };
+  const distance = async () => Number((await trace()).match(/镜头距 (\d+\.\d+)/)[1]);
+  const cameraPose = async () => (await trace()).split("\n")
+    .filter((line) => /^镜头坐标 |^镜头俯仰 /.test(line));
   await click("debug");
   await next(60);
   assert.match(await trace(), /固定步 0/);
@@ -161,6 +198,49 @@ try {
   console.log("Left-first chord and blur input cleanup PASS");
 
   await click("enter");
+  const stage = page.locator("#stage");
+  await stage.evaluate((canvas) => {
+    canvas.addEventListener("pointerdown", (event) => {
+      canvas.dataset.testPointerId = String(event.pointerId);
+    }, { once: true });
+    canvas.addEventListener("lostpointercapture", () => {
+      canvas.dataset.testCaptureLost = "true";
+    }, { once: true });
+  });
+  await page.mouse.move(600, 370);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(632, 370);
+  await atTick(3);
+  const beforeCaptureLoss = await position();
+  assert.match(await trace(), /瞄向 0\.256/);
+  await page.keyboard.down("w");
+  await page.mouse.down({ button: "left" });
+  await stage.evaluate((canvas) => {
+    const pointer = Number(canvas.dataset.testPointerId);
+    if (!canvas.hasPointerCapture(pointer)) throw Error("Expected a captured mouse");
+    canvas.releasePointerCapture(pointer);
+  });
+  await page.mouse.move(664, 370);
+  await next();
+  assert.equal(await stage.getAttribute("data-test-capture-lost"), "true");
+  assert.equal(await page.locator("#headline").innerText(), "歇手");
+  assert.equal(await tick(), 3);
+  assert.match(await trace(), /瞄向 0\.256/);
+  await page.mouse.up({ button: "left" });
+  await page.mouse.up({ button: "right" });
+  await click("enter");
+  await atTick(7);
+  assert.deepEqual(await position(), beforeCaptureLoss);
+  assert.doesNotMatch(await trace(), /player attackStart/);
+  await page.keyboard.up("w");
+  await page.mouse.click(640, 370);
+  await atTick(10);
+  assert.match(await trace(), /player attackStart/);
+  await page.keyboard.press("r");
+  await next();
+  console.log("Native capture loss PASS aim 0.256, queued attack and W cleared, fresh click attacks");
+
+  await click("enter");
   await page.mouse.move(640, 370);
   await page.mouse.down({ button: "right" });
   await page.mouse.move(836, 370);
@@ -193,18 +273,85 @@ try {
   await page.keyboard.up("w");
   const [, farZ] = await position();
   assert(farZ > 5.6, "player reached the far side of the portico");
-  const distance = async () => Number((await trace()).match(/镜头距 (\d+\.\d+)/)[1]);
   assert((await distance()) > 5, "camera remains behind the player at the opening");
   await page.keyboard.down("d");
   await next(470);
   await page.keyboard.up("d");
   const [nearX] = await position();
   assert(nearX >= 1.8 && nearX <= 2.2, "player aligned behind a pillar");
-  assert((await distance()) < 3, "camera moves in front of the obstructing pillar");
+  const pulledIn = await distance();
+  assert(pulledIn < 3, "camera moves in front of the obstructing pillar");
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.down("d");
+    await atTick((await tick()) + 5);
+    await page.keyboard.up("d");
+    assert((await position())[0] > 2.24);
+    assert((await distance()) <= pulledIn + 0.05, "briefly clearing the pillar keeps the close camera");
+    await page.keyboard.down("a");
+    await atTick((await tick()) + 5);
+    await page.keyboard.up("a");
+    assert((await distance()) <= pulledIn + 0.05);
+  }
+  // hold 由 camera.ts 的 `holdUntil = now + 120` 决定，窗口是 120ms 虚拟毫秒。
+  // 这里必须让采样落在窗口内：5 tick 在虚拟时钟上合计约 90ms，稳在窗口内；
+  // 原来的 8 tick 约 140ms，已经越过 120ms——玩家若在前几个 tick 就清出遮挡，
+  // 剩下的时间足够摄像机开始伸展，于是同一提交 push / pull_request 两次运行
+  // 一次绿一次红（run 111 红 / run 112 绿，同 sha cae36b2d）。这里额外断言采样
+  // 窗口本身，避免以后有人把 tick 数调大又悄悄踩回边界。
+  const holdStart = await page.evaluate(() => Date.now());
+  await page.keyboard.down("d");
+  await atTick((await tick()) + 5);
+  await page.keyboard.up("d");
+  const afterClear = await distance();
+  const holdMs = (await page.evaluate(() => Date.now())) - holdStart;
+  assert(holdMs < 115, `hold sample must stay inside the 120ms window (was ${holdMs}ms)`);
+  assert(afterClear <= pulledIn + 0.05, "camera holds at the obstruction edge");
+  await next(180);
+  const easing = await distance();
+  assert(easing > afterClear + 0.5 && easing < 6, "camera steadily extends after the hold");
+  await next(760);
+  const settled = await distance();
+  assert(settled > 6.05 && settled <= 6.15, "camera returns to the normal follow length");
   await page.keyboard.press("r");
   await next();
-  console.log("Third-person camera clears portico pillar PASS");
+  console.log(`Third-person pillar PASS hold ${pulledIn} → ${afterClear} @${holdMs}ms, ease ${easing} → ${settled} m`);
 
+  await click("fixed-view");
+  await next();
+  const fixedPose = await cameraPose();
+  assert.match(await trace(), /镜头 固定全景/);
+  assert.equal(await page.locator("#fixed-view").getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("#aim-hint").innerText(), "鼠标指向地面瞄准");
+  await click("enter");
+  await page.mouse.move(810, 380);
+  await atTick(4);
+  const rightAim = Number((await trace()).match(/瞄向 ([-\d.]+)/)[1]);
+  assert(rightAim > 0.6, "right ground cursor turns aim east");
+  await page.keyboard.down("w");
+  await page.mouse.move(340, 380);
+  await atTick(12);
+  await page.keyboard.up("w");
+  const fixedPosition = await position(), fixedHealth = await page.locator("#hp").innerText();
+  assert(fixedPosition[0] === 0 && fixedPosition[1] > 0.5, "fixed W uses world +Z");
+  const leftAim = (await trace()).match(/瞄向 ([-\d.]+)/)[1];
+  assert(Number(leftAim) < -0.6, "left ground cursor turns aim west");
+  assert.deepEqual(await cameraPose(), fixedPose);
+  await page.keyboard.press("2");
+  await page.mouse.click(340, 380);
+  await atTick(15);
+  assert.match(await trace(), /动作 枪 · 起手/);
+  await page.keyboard.press("v");
+  await atTick(16);
+  assert.match(await trace(), /镜头 第三人称/);
+  assert.match(await trace(), /动作 枪 · 起手/);
+  assert.equal((await trace()).match(/瞄向 ([-\d.]+)/)[1], leftAim);
+  assert.equal(await page.locator("#hp").innerText(), fixedHealth);
+  assert.deepEqual(await position(), fixedPosition);
+  await page.keyboard.press("r");
+  await next();
+  console.log(`Fixed panorama PASS unchanged pose ${fixedPose.join("; ")}, mouse aims ${rightAim} → ${leftAim}, V keeps strike`);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await click("enter");
   await page.keyboard.press("q");
   await page.keyboard.press("2");
@@ -215,6 +362,7 @@ try {
   await page.keyboard.press("v");
   await atTick(6);
   assert.match(await trace(), /镜头 第一人称/);
+  assert((await distance()) < 0.35, "reduced motion snaps directly to the first-person pose");
   assert.match(await trace(), /锁定 guard/);
   assert.match(await trace(), /瞄向 0\.000/);
   assert.match(await trace(), /动作 枪 · 起手/);
@@ -224,10 +372,12 @@ try {
   await page.keyboard.press("v");
   await atTick(7);
   assert.match(await trace(), /镜头 第三人称/);
+  assert((await distance()) > 5, "reduced motion snaps directly back to follow view");
   assert.match(await trace(), /锁定 guard/);
   await page.keyboard.press("r");
   await next();
-  console.log("First-person round trip preserves aim, lock, health and attack PASS");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  console.log("First-person round trip preserves aim, lock, health and attack PASS, reduced motion snaps");
 
   await click("enter");
   await next(950);
@@ -267,24 +417,57 @@ try {
   assert(await page.locator("#loadout input[value=bow]").isDisabled());
   await next();
   assert.equal(await page.locator("#enemies li").count(), 2);
+  assert.equal(await page.locator("#combat-range").innerText(), "交手距离 2.33 米");
   await click("enter");
-  await page.keyboard.press("q");
+  await page.keyboard.down("w");
   await atTick(3);
+  const unlocked = await trace();
+  assert.match(unlocked, /移动 0\.00 \/ 1\.00/);
+  assert.match(unlocked, /瞄向 0\.000/);
+  assert.match(unlocked, /镜头朝向 0\.000/);
+  await page.keyboard.press("q");
+  await atTick(6);
+  const locked = await trace();
+  await page.keyboard.up("w");
+  assert.match(locked, /移动 0\.00 \/ 1\.00/);
+  assert.match(locked, /瞄向 -0\.976/);
+  assert.match(locked, /镜头朝向 0\.000/);
+  assert.match(locked, /锁定 bandit/);
+  assert.equal(await page.locator("#combat-range").innerText(), "交手距离 2.05 米");
+  console.log("Soft lock PASS W=(0,1), camera yaw 0, aim -0.976, nearest range 2.33 m, locked range 2.05 m");
   assert.match(await page.locator("#danger").innerText(), /刀兵横扫/);
   assert.match(await page.locator("#danger").innerText(), /弓手箭路/);
   const beforeHigh = await position();
   await page.keyboard.press("v");
-  await atTick(4);
+  await atTick(7);
   await page.keyboard.press("v");
-  await atTick(5);
+  await atTick(8);
   assert.match(await trace(), /镜头 高位俯视/);
   assert.match(await trace(), /锁定 bandit/);
   assert.match(await trace(), /已选 弓/);
   assert.deepEqual(await position(), beforeHigh);
   console.log("Two enemies, one-weapon loadout, distinct danger sources and high camera PASS");
+  await page.keyboard.press("v");
+  await page.mouse.move(840, 370);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(615, 370);
+  await page.mouse.up({ button: "right" });
+  await atTick(12);
+  assert.match(await page.locator("#danger").innerText(), /右侧 · 刀兵横扫/);
+  assert.match(await page.locator("#danger").innerText(), /后方 · 弓手箭路/);
+  await atTick(26);
+  assert.doesNotMatch(await page.locator("#danger").textContent(), /刀兵横扫/);
+  console.log("Side and rear warnings PASS right saber, rear archer, expired sweep cleared");
 
   const routes = JSON.parse(readFileSync(new URL("../fixtures/v2/encounters.json", import.meta.url), "utf8"));
-  for (const route of routes) {
+  const advanceReplay = async (target) => {
+    for (let n = 0; (await tick()) + 12 < target && n < Math.ceil(target / 8) + 2; n++) {
+      // Fixed inputs still consume each simulation tick under the render loop's 200 ms cap.
+      await page.clock.fastForward(175);
+    }
+    await atTick(target);
+  };
+  const playReplay = async (route, switching = false) => {
     const url = new URL(gameUrl);
     url.hash = `replay=${route.id}`;
     await page.close();
@@ -295,11 +478,37 @@ try {
     assert.equal(await page.locator("#headline").innerText(), "实战回放");
     assert.equal(await page.locator("#enemies li").count(), route.setup.encounterId === "pair" ? 2 : 4);
     await click("enter");
-    await atTick(route.throughTick + 1);
+    const snapshots = [];
+    if (route.setup.encounterId === "pair") {
+      await page.keyboard.press("q");
+      const cameras = new Set();
+      for (const checkpoint of [18, 72, 127, 190, 250, 345]) {
+        if (switching) await page.keyboard.press("v");
+        await advanceReplay(checkpoint);
+        const lines = (await trace()).split("\n");
+        cameras.add(lines.find((line) => line.startsWith("镜头 ")));
+        snapshots.push({
+          state: lines.filter((line) => !line.startsWith("镜头")),
+          health: await page.locator("#hp, #enemies b").allTextContents(),
+        });
+      }
+      assert.equal(cameras.size, switching ? 3 : 1);
+    }
+    await advanceReplay(route.throughTick + 1);
     assert.equal(await page.locator("#headline").innerText(), "过关");
     assert.equal(await page.locator("#hp").innerText(), "100");
     assert.match(await page.locator("#copy").innerText(), /无伤/);
     assert((await page.locator("#recap-events li[data-event-id]").count()) > 0);
+    const events = JSON.parse(await page.locator("#trace").getAttribute("data-events"));
+    assert(events.some((event) => event.kind === "end" && event.outcome === "win"));
+    return { snapshots, events };
+  };
+  for (const route of routes) {
+    const baseline = await playReplay(route);
+    if (route.setup.encounterId === "pair") {
+      assert.deepEqual(await playReplay(route, true), baseline);
+      console.log(`Camera invariance PASS 6 snapshots, ${baseline.events.length} identical events across 3 cameras`);
+    }
     console.log(`${route.id} rendered to a no-damage victory in ${route.throughTick + 1} ticks`);
   }
   assert.deepEqual(errors, []);

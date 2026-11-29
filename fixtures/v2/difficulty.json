@@ -1,0 +1,18 @@
+[
+  {
+    "id": "duel-standstill",
+    "note": "站桩不还手：同一份输入分别跑 standard 与 intro 档，只看敌人出手节奏与预警长度。",
+    "setup": {
+      "encounterId": "duel",
+      "seed": 50,
+      "weapons": ["sword"],
+      "duelStart": {
+        "player": { "position": { "x": 0, "z": 0 }, "yaw": 0 },
+        "guard": { "position": { "x": 0, "z": 2.1 }, "yaw": 3.141592653589793 },
+        "selectedWeapon": "sword"
+      }
+    },
+    "throughTick": 240,
+    "inputs": [{ "tick": 0, "move": { "x": 0, "z": 0 }, "aimYaw": 0, "edges": [] }]
+  }
+]

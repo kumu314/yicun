@@ -11,10 +11,12 @@ import {
   type WeaponId,
 } from "../../contracts/v2/realtime.ts";
 import { bindControls } from "../ui/controls";
+import { mountTouch } from "../ui/touch";
 import { battleSound } from "../ui/battle-sound";
 import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
 import { combatEngine as engine } from "../engine/index.ts";
+import { gap, yawTo } from "../engine/geometry.ts";
 import { createOpponents } from "../ai/opponents.ts";
 import { recapBattle } from "../report/recap.ts";
 import encounterReplays from "../../fixtures/v2/encounters.json";
@@ -39,7 +41,7 @@ const encounters = {
   pair: { seed: 1502, name: "刀弓双敌", intro: "刀兵在近处逼位。用门柱挡箭，再绕到弓手一侧。" },
   four: { seed: 1504, name: "四敌试炼", intro: "留意两侧来招。保持退路，逐个解决对手。" },
 };
-const cameraNames = { rear: "第三人称", first: "第一人称", high: "高位俯视" };
+const cameraNames = { rear: "第三人称", first: "第一人称", high: "高位俯视", fixed: "固定全景" };
 const dangerLabels = { thrust: "直刺，离开枪路", sweep: "横扫，拉开距离", shot: "箭路，横移或借柱" };
 type Replay = Readonly<{ id: string; setup: EncounterSetup; inputs: readonly InputFrame[] }>;
 function setText(node: HTMLElement, value: string) {
@@ -50,6 +52,9 @@ async function boot() {
   const sound = battleSound();
   const challenge = el<HTMLSelectElement>("challenge");
   const loadout = el("loadout");
+  const trace = el("trace");
+  const fixedButton = el<HTMLButtonElement>("fixed-view");
+  const aimHint = el("aim-hint");
   const gear = Array.from(loadout.querySelectorAll<HTMLInputElement>("input"));
   const enemyCards = new Map<ActorId, HTMLLIElement>();
   const slots = new Map<WeaponId, HTMLSpanElement>();
@@ -70,7 +75,9 @@ async function boot() {
   let strikeYaw = 0;
   let strikeWeapon: WeaponId = "sword";
   let lockId: ActorId | null = null;
-  let cameraMode: CameraMode = "rear";
+  let cameraMode: Exclude<CameraMode, "fixed"> = "rear";
+  let fixedView = false;
+  let groundAim: VecXZ | null = null;
   let bank = 0,
     previousTime = 0,
     until = 0;
@@ -78,6 +85,8 @@ async function boot() {
   let lastEvent = "—",
     message = "";
   function clear() {
+    if (groundAim) input.aimAt(manualAim(engine.view(state)));
+    groundAim = null;
     input.clear();
     bank = 0;
     previousTime = 0;
@@ -98,6 +107,7 @@ async function boot() {
     decide = createOpponents();
     replayCursor = 0;
     history.length = 0;
+    delete trace.dataset.events;
     mode = "ready";
     lockId = null;
     cameraMode = "rear";
@@ -143,11 +153,11 @@ async function boot() {
   }
   el("enter").onclick = begin;
   el("restart").onclick = reset;
+  fixedButton.onclick = () => selectFixedView(!fixedView);
   el("sound").onclick = () => el("sound").setAttribute("aria-pressed", String(sound.toggle()));
   challenge.addEventListener("change", reset);
   loadout.addEventListener("change", reset);
   el("debug").onclick = () => {
-    const trace = el("trace");
     trace.hidden = !trace.hidden;
     el("debug").setAttribute("aria-pressed", String(!trace.hidden));
   };
@@ -165,39 +175,79 @@ async function boot() {
     },
     selectedWeapon: () => engine.view(state).selectedWeapon,
     switchCamera() {
-      if (cameraMode === "rear") cameraMode = "first";
+      if (fixedView) selectFixedView(false);
+      else if (cameraMode === "rear") cameraMode = "first";
       else if (cameraMode === "first" && setup.encounterId !== "duel") cameraMode = "high";
       else cameraMode = "rear";
     },
+    pointAt(x, y) {
+      if (!fixedView || replay) return false;
+      const point = stage.groundPoint(x, y);
+      if (point) groundAim = point;
+      return true;
+    },
     toggleLock() {
       const v = engine.view(state);
-      const target = lockedTarget(v);
-      if (target) {
-        input.aimAt(yawTo(v.player.position, target.position));
-        lockId = null;
-        return;
-      }
-      const position = v.player.position;
-      const nearest = v.enemies
-        .filter((enemy) => enemy.hp > 0)
-        .sort((a, b) =>
-          Math.hypot(a.position.x - position.x, a.position.z - position.z) -
-          Math.hypot(b.position.x - position.x, b.position.z - position.z),
-        )[0];
-      lockId = nearest?.id ?? null;
+      lockId = lockedTarget(v) ? null : nearestEnemy(v)?.id ?? null;
     },
   });
+  // 移动端触控层：仅粗指针设备挂载，桌面键鼠路径完全不变。
+  mountTouch(document.body, canvas, {
+    playing: () => mode === "play",
+    setVirtualMove: (x, z) => input.setVirtualMove(x, z),
+    pushEdge: (edge) => input.pushEdge(edge),
+    rotateAim: (delta) => input.rotateAim(delta),
+    carriedWeapons: () => setup.weapons,
+    selectedWeapon: () => engine.view(state).selectedWeapon,
+    restart: reset,
+    pause,
+    togglePause() {
+      if (mode === "paused") begin();
+      else pause();
+    },
+    toggleLock() {
+      const v = engine.view(state);
+      lockId = lockedTarget(v) ? null : nearestEnemy(v)?.id ?? null;
+    },
+    switchCamera() {
+      if (fixedView) selectFixedView(false);
+      else if (cameraMode === "rear") cameraMode = "first";
+      else if (cameraMode === "first" && setup.encounterId !== "duel") cameraMode = "high";
+      else cameraMode = "rear";
+    },
+  });
+  function selectFixedView(selected: boolean) {
+    if (!selected) input.aimAt(manualAim(engine.view(state)));
+    fixedView = selected;
+    groundAim = null;
+    fixedButton.setAttribute("aria-pressed", String(selected));
+    setText(aimHint, selected ? "鼠标指向地面瞄准" : "右键拖动瞄准");
+  }
   function lockedTarget(v: BattleView) {
     return v.enemies.find((enemy) => enemy.id === lockId && enemy.hp > 0);
   }
-  function viewYaw(v: BattleView) {
+  function manualAim(v: BattleView) {
+    if (replay) return v.player.yaw;
+    if (fixedView && groundAim && gap(v.player.position, groundAim) > 0.001) {
+      return yawTo(v.player.position, groundAim);
+    }
+    return input.aimYaw;
+  }
+  function headings(v: BattleView) {
     const target = lockedTarget(v);
-    return target ? yawTo(v.player.position, target.position) : replay ? v.player.yaw : input.aimYaw;
+    const manualYaw = manualAim(v);
+    const viewMode: CameraMode = fixedView ? "fixed" : cameraMode;
+    return {
+      viewMode,
+      cameraYaw: viewMode === "fixed" || viewMode === "high" ? 0 : manualYaw,
+      aim: target ? yawTo(v.player.position, target.position) : manualYaw,
+      target,
+    };
   }
   function step() {
     const v = engine.view(state);
-    const aim = viewYaw(v);
-    let frame = input.consume(v.tick, cameraMode === "high" ? 0 : aim, aim);
+    const { cameraYaw, aim } = headings(v);
+    let frame = input.consume(v.tick, cameraYaw, aim);
     if (replay) {
       if (replay.inputs[replayCursor]?.tick === v.tick) replayCursor++;
       const recorded = replay.inputs[replayCursor - 1];
@@ -211,7 +261,7 @@ async function boot() {
     for (const e of result.events) {
       if (e.kind === "intent") {
         const source = v.enemies.find((enemy) => enemy.id === e.actorId);
-        const angle = source ? yawTo(v.player.position, source.position) - (cameraMode === "high" ? 0 : aim) : 0;
+        const angle = source ? yawTo(v.player.position, source.position) - cameraYaw : 0;
         sound.play(e.intent.kind, Math.sin(angle));
       } else if (e.kind === "hit") sound.play("hit");
       else if (e.kind === "parry" || e.kind === "interrupt") sound.play("parry");
@@ -232,13 +282,11 @@ async function boot() {
       until = v.tick + 35;
     }
     const view = engine.view(state);
-    if (lockId && !lockedTarget(view)) {
-      input.aimAt(frame.aimYaw);
-      lockId = null;
-    }
+    if (lockId && !lockedTarget(view)) lockId = null;
     if (view.outcome !== "running") {
       mode = "ended";
       clear();
+      trace.dataset.events = JSON.stringify(history);
       const recap = recapBattle(view, history);
       el<HTMLDetailsElement>("recap").open = false;
       el("recap-events").replaceChildren(...recap.lines.map((event) => {
@@ -263,19 +311,19 @@ async function boot() {
     action = el("action"),
     dodge = el("dodge"),
     lock = el("lock-state"),
+    combatRange = el("combat-range"),
     reticle = el("reticle");
   function render() {
     const v = engine.view(state);
-    const yaw = viewYaw(v);
-    const cameraYaw = cameraMode === "high" ? 0 : yaw;
+    const { cameraYaw, aim, target, viewMode } = headings(v);
     const distance = stage.render(
       v,
       mode === "play" && !!(lastMove.x || lastMove.z),
       strikeYaw,
       cameraYaw,
-      cameraMode,
+      viewMode,
     );
-    reticle.hidden = cameraMode !== "first" || mode !== "play";
+    reticle.hidden = viewMode !== "first" || mode !== "play";
     setText(el("hp"), String((hpbar.value = v.player.hp)));
     for (const [index, enemy] of v.enemies.entries()) {
       let card = enemyCards.get(enemy.id);
@@ -293,12 +341,17 @@ async function boot() {
     for (const [weapon, slot] of slots) {
       slot.classList.toggle("selected", v.selectedWeapon === weapon);
     }
-    const target = lockedTarget(v);
+    const rangeTarget = target ?? nearestEnemy(v);
+    combatRange.hidden = !rangeTarget;
+    if (rangeTarget) {
+      const metres = gap(v.player.position, rangeTarget.position).toFixed(2);
+      setText(combatRange, "交手距离 " + metres + " 米");
+    }
     const threats = mode === "play" ? [...v.intents]
       .sort((a, b) => a.impactAt - b.impactAt)
-      .map((intent) => {
+      .flatMap((intent) => {
         const source = v.enemies.find((enemy) => enemy.id === intent.actorId);
-        if (!source) return "";
+        if (!source || source.hp <= 0) return [];
         const direction = facing(yawTo(v.player.position, source.position) - cameraYaw);
         return `${direction} · ${enemyNames[source.archetype]}${dangerLabels[intent.kind]}`;
       }) : [];
@@ -311,8 +364,9 @@ async function boot() {
     setText(dodge, v.dodgeReady ? "闪步可用" : "闪步恢复中");
     setText(lock, target ? "锁定" + enemyNames[target.archetype] : "未锁定");
     lock.dataset.locked = String(!!target);
-    if (!el("trace").hidden)
-      el("trace").textContent = [
+    if (!trace.hidden) {
+      const { position, pitch } = stage.cameraPose();
+      trace.textContent = [
         "固定步 " + v.tick,
         "位置 " +
           v.player.position.x.toFixed(3) +
@@ -325,12 +379,16 @@ async function boot() {
           names[v.shownWeapon] +
           " · " +
           phaseNames[v.attackPhase],
-        "瞄向 " + yaw.toFixed(3),
-        "镜头 " + cameraNames[cameraMode],
+        "瞄向 " + aim.toFixed(3),
+        "镜头 " + cameraNames[viewMode],
+        "镜头朝向 " + cameraYaw.toFixed(3),
         "镜头距 " + distance.toFixed(2),
+        "镜头坐标 " + [position.x, position.y, position.z].map(n => n.toFixed(3)).join(" / "),
+        "镜头俯仰 " + pitch.toFixed(3),
         "锁定 " + (target?.id ?? "—"),
         "最近事件 " + lastEvent,
       ].join("\n");
+    }
   }
   reset();
   canvas.dataset.ready = "true";
@@ -350,8 +408,18 @@ async function boot() {
   });
 }
 
-function yawTo(from: VecXZ, to: VecXZ) {
-  return Math.atan2(to.x - from.x, to.z - from.z);
+function nearestEnemy(view: BattleView) {
+  let nearest: BattleView["enemies"][number] | undefined;
+  let distance = Infinity;
+  for (const enemy of view.enemies) {
+    if (enemy.hp <= 0) continue;
+    const candidate = gap(view.player.position, enemy.position);
+    if (candidate < distance) {
+      distance = candidate;
+      nearest = enemy;
+    }
+  }
+  return nearest;
 }
 
 function facing(angle: number) {

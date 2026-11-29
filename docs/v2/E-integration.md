@@ -36,3 +36,123 @@
 - 五位初次试玩者的观察记录待填。 [试玩记录](playtest.md)
 
 GitHub 工单保持人和任务一致。C 的访问权限以 GitHub 回读为准，未开时用同一工单登记作者与可交接的文件；取得权限后补正式指派。首轮状态仍以各模块 PR 的实际结果为准。
+
+
+## 2026-11-28 正式首轮验收记录（E · #9）
+
+对应构建：`main@161ac3311a5d`（本轮 PR #36/#37/#38/#39/#41 合入后的主线）。验收人 E（`kumu314`）。本节补齐 #9 要求的「正式首轮验收记录」；自动化部分在本机 Node 24.21.0 实跑，真人样本仍按 [试玩记录](playtest.md) 采集。
+
+### 自动化门槛复核（本机实测，全部通过）
+
+| 门槛 | 命令 | 实测读数 |
+|---|---|---|
+| 文档与样例一致性 | `node scripts/check-v2.mjs` | 13 Markdown、41 本地链接、4 场景、3 示例事件 checked |
+| 浏览器基线回放 | `node scripts/replay-v2.mjs` | 四场景重开一致；两种起手站桩连打均于第 109 步落败；7 个预警网格/伤害采样 PASS |
+| 引擎回放 | `node test/engine/replay.mjs` | 迟到提案丢弃、同箭 ID 去重、柱体挡箭、墙后锚点拒绝、箭杀无胜利事件、离弦当步撞柱、鞭打断——all routes PASS |
+| 四式判定 | `node test/engine/moves.mjs` | reach/swap-angle/swap-reach/sidestep/diagonal/handover/determinism 全 PASS |
+| AI 单挑 | `node test/ai/duel.mjs` | 5 开场 × 2 敌人起手 × 剑枪站桩全败；走位反击 90 步无伤；预告锁定后瞄向固定 |
+| 群战 | `node test/ai/encounters.mjs` | pair-spear 348 步、four-sword-spear 360 步、four-bow-whip 625 步，均零受伤 |
+| 复盘指标 | `node test/report/run.mjs` | 36/36 checks，含四个复验边界样例 |
+| 枪手第二开局 | `node test/ai/spear-openings.mjs` | 10/10 checks、75 plan rows |
+
+### 本轮合入对门槛的影响
+
+- PR #37（#11 收尾）：Q 软锁只改攻击瞄向，WASD/镜头走手动朝向；HUD 改为交手距离。原 #11 的两条阻塞意见已消。
+- PR #38/#39（#21/#26）：指针捕获异常清理、双敌三机位同模拟步状态一致；固定全景低动态模式与跟随避障连续放远。两者改的是镜头与输入接线，不改引擎结算——上述回放读数在合入后复跑无变化。
+- PR #36/#41：复盘归因口径收紧、枪手第二开局以独立 `DecideEnemies` 交付，均未改引擎与共享契约。
+
+### 尚未闭合（不属本记录可替代）
+
+- **真人试玩**：五位初次玩家的 [试玩记录](playtest.md) 表格仍为空。#23 的正式难度与 #26 的默认机位要据此定，脚本 PASS 不能代替。
+- **真机帧时间**：本机无 GPU（SwiftShader 软渲染），不重报帧时间；1080p P95 ≤ 20ms 仍以 2026-11-27 候选构建的 Edge 135 / Intel UHD 读数（16.9ms）为参考，待真机复核。
+- **#41 接线**：`createSpearOpeningOpponent` 目前只在测试里生效，未接进浏览器默认敌人实现。该实现只接管 `spear-guard`，全局替换会丢掉弓手/刀兵逻辑，需包装合并并复跑全部群战回放后再接，列入后续集成改动。
+
+## 2026-11-29 createCombatEngine 工厂重构（E · #52）
+
+以 `main@8db390a` 为基，把 `src/engine/sim.ts` 的 `combatEngine` 单例改为 `createCombatEngine(rules?)` 工厂的产物；解决 #24 / #27 两条草稿从旧线分叉、与 main 在 8 个文件 27 处冲突（`sim.ts` 整文件缩进级重写）的堆叠阻塞——不再靠自动合并那两套重构。
+
+### 做法与边界
+
+- `combatEngine = createCombatEngine()` 仍是默认导出，**既有 import、回放脚本与浏览器入口零改动**。`standardRules` 的每一项都直接派生自当前常量（`enemyRecover=16`、`dodgeDistance=0.2`、`idleDodgeSign=1`、`threatDamage.thrust=52`、`guardSweepDamage=48`），故默认档逐事件零差值。
+- 只开放 5 个引擎侧可注入项（敌人恢复步数、闪步距离、无方向闪步符号、威胁伤害、枪手横扫伤害），服务 #23 的「走位与反击收益」。`src/engine/training.ts` 给出入门档示例（更长恢复 + 更低威胁伤害）。
+- **不碰**核心物理（速度/冷却/窗口/血量）、判定语义、共享契约 `contracts/v2/`、AI 与冻结 fixture。首招观察时间属敌人决策，归 C 的显式难度参数工单（#50），本模块不重复实现，避免职责冲突。
+- #24 / #27 因由本工单重做而关闭；两条草稿里的右键换兵器、固定全景机位若仍需独立交付，另开工单从当前 main 重提。
+
+### 验证（本机 Node 24.21.0，`--experimental-strip-types`；CI 用 22.18+ 等价）
+
+| 门槛 | 命令 | 读数 |
+|---|---|---|
+| 文档与样例 | `node scripts/check-v2.mjs` | 14 Markdown / 44 链接 / 4 场景 / 3 示例事件 |
+| 场景回放 | `node scripts/replay-v2.mjs` | 四场景重开一致；两起手站桩第 109 步落败；7 采样 PASS |
+| 引擎回放 | `node test/engine/replay.mjs` | 全路由 PASS（迟到提案、同箭去重、柱体挡箭、墙后锚点、箭杀无胜利事件、离弦当步撞柱、鞭打断） |
+| 四式判定 | `node test/engine/moves.mjs` | reach/swap/handover/sidestep/diagonal/determinism 全 PASS |
+| **工厂等价性** | `node test/engine/engine-factory.mjs` | **13 checks**：三条遭遇工厂默认档与单例逐事件/逐状态字节一致；规则注入生效；默认值护栏 |
+| AI 单挑 | `node test/ai/duel.mjs` | 5 开场 × 2 起手站桩全败；走位反击 90 步无伤 |
+| 群战 | `node test/ai/encounters.mjs` | 348 / 360 / 625 步零受伤，读数不变 |
+| 触控 | `node test/ui/touch.mjs` | 全 PASS |
+| 复盘 | `node test/report/run.mjs` | 36 checks |
+| 构建 | `npm run build` | `tsc --noEmit` exit 0；vite 581 模块、单文件 2,553.81 kB |
+
+**边界如实说明**：沙箱无 WebGL，未做真机端到端点击；入门档的实际手感仍按 [试玩记录](playtest.md) 由真人确认，脚本 PASS 不代替。
+
+## 2026-11-29 训练档专项验收（E · #56）
+
+> **状态：实验档，暂不对外。** 下方「已知副作用」显示它在四敌场景反而落败、会走位者更差，当前仅用于引擎侧规则演示与真人试玩前的内部对照，不作为入门模式发布；是否重做规则由 #50 难度层统一决定。
+
+承接 #52 的 `createCombatEngine` 工厂与 `src/engine/training.ts` 入门档，新增 `test/engine/training.mjs`，把「训练档真的可玩、规则注入按预期生效」变成可复现读数。这是 #54 评估结论里「先用可读变化过渡」的验收落点；首招观察时间仍归 C 的 #50，本工单不碰 AI。
+
+### 读数
+
+| 场景 | 默认档 | 训练档 |
+|---|---|---|
+| 三条无伤回放 | `pair-spear` 348 / `four-sword-spear` 360 / `four-bow-whip` 625 步，全 win、hp 100 | 见下方「已知副作用」 |
+| 站桩（同窗口） | 第 72 步落败，命中 52+48 | 第 100 步仍 hp 82，单击 18（伤害被压到 ≤22） |
+| 走位反击 | 90 步无伤 win | 见下方「已知副作用」 |
+
+规则值护栏：`trainingRules.enemyRecover=90 > 默认 16`、`threatDamage.thrust=18 < 默认 52`、`guardSweepDamage=22 < 默认 48`，且默认档三值不被污染。测试 **12 checks** 全绿，默认档冻结读数逐项不变。
+
+### 已知副作用（如实记录，不掩盖）
+
+`enemyRecover=90` 在拉长敌人恢复窗口的同时，**改变了敌人的攻击节奏**。固定时间轴写死的无伤路线与反击走法在训练档下会错位：
+
+- `pair-spear`：348 步仍 win，但掉血到 80；
+- `four-sword-spear` / `four-bow-whip`：同一路线在第 360 / 625 步落败；
+- 走位反击：默认档 90 步无伤 win 的那套走法，在训练档下 240 步未分胜负、hp 78。
+
+这不是回归——两条档用的是不同规则，固定输入本就不保证跨档等价。它说明**训练档不能靠硬套默认档的无伤路线来验收**：训练档的价值是给首次试玩者更长的读招窗口与更低的单次惩罚，是否正确由 [真人试玩](playtest.md) 判定。节奏错位的具体调优（例如让训练档只降伤害、不动恢复步数，或让 #50 的难度层显式接管节奏）留给 C 的 #50 与训练档后续迭代，本工单不改规则、不碰 AI、不碰契约与冻结 fixture。
+
+### 验证
+
+| 门槛 | 命令 | 读数 |
+|---|---|---|
+| 训练档专项 | `node test/engine/training.mjs` | 12 checks |
+| 全套链 | `npm test` | 全绿（含新增 training） |
+| 构建 | `npm run build` | `tsc --noEmit` exit 0；vite 单文件构建通过 |
+
+## 2026-11-29 灰盒测试时序 flaky 的教训（E · PR #60）
+
+一次"连续失败邮件"的排查，最后发现三层问题叠在一起。记下来避免重犯。
+
+### 1. 先拿证据，再下结论
+
+最初没有 Actions 读权限，我用排除法推断成"runner 的系统 Chrome 漂移导致 WebGL 不可用"，还在结论里写了"高置信"。拿到 job 日志后立刻被证伪——WebGL 正常，坏的是最后一条断言。没有日志就宣称"高置信"是有害的，它会让人照着错误方向改代码。现在的做法：CI 失败先拉 job 日志（PAT 需要 `Actions: Read`），再谈根因。
+
+### 2. 虚拟时钟下 `tick ≠ 时间`
+
+`scripts/browser-v2.mjs` 用 Playwright 的 `clock.runFor` 推进虚拟时间，而 `src/ui/camera.ts` 的遮挡 hold 是真实时间概念（`holdUntil = now + 120`，120ms）。`atTick(tick + 8)` 在虚拟时钟上要 132ms，已经越过 120ms 窗口；改成 `atTick(tick + 5)` 是 82ms，稳在窗口内。**凡是"等 N 个 tick 再断言"的地方，都要先算这 N 个 tick 折合多少毫秒，确认没越过被测的时间阈值。** 采样窗口本身也要断言（`holdMs < 115`），否则以后有人调大 tick 数会再次踩界。
+
+### 3. 同一个 sha 一红一绿就是 flaky
+
+run 111（push）红、run 112（pull_request）绿，sha 完全相同。看到这个组合先判定为时序/环境不稳定，不要去 diff 业务代码。判据：**同 sha 不同结论 → 非确定性；不同 sha 同结论 → 真回归。**
+
+### 4. `ubuntu-latest` 会漂移
+
+`runs-on: ubuntu-latest` 已解析到 ubuntu 26.04，而 `playwright-core@1.56.1` 的浏览器下载器不认识它，直接报 `Playwright does not support chromium on ubuntu26.04-x64`。涉及浏览器/驱动的 job 固定 `runs-on: ubuntu-24.04`，并把浏览器版本锁到依赖自带的 Chromium（装机失败时回落系统浏览器，不拖红 job）。
+
+### 5. 测试不接进 `npm test` 就等于没上电
+
+`test/ai/difficulty.mjs`、`test/ai/spear-openings.mjs` 写得再细，只要不在 `package.json` 的 `test` 链里，CI 就不会执行，护栏只在本机有效。**新增测试必须同时改 `test` 脚本。** 本轮已把两条接进链里。
+
+### 6. 断言要防止"自我实现"
+
+`createOpponents()` 与 `createOpponents(undefined, "standard")` 是同义反复；"合并后同一 actor 只有一条决策"在前置过滤已保证不相交时也恒真。判断办法是变异测试：**把实现故意改坏，看测试是否变红**。改坏了还绿，说明这条断言没有在验证任何东西。

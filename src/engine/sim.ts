@@ -9,6 +9,7 @@ import type {
   EnemyThinkView,
   InputFrame,
   Intent,
+  MoveId,
   VecXZ,
   WeaponId,
 } from "../../contracts/v2/realtime.ts";
@@ -16,22 +17,21 @@ import { spawnsByEncounter } from "./encounters.ts";
 import type { Archetype } from "./encounters.ts";
 import { angleGap, gap, insideSector, normalized, yawTo } from "./geometry.ts";
 import { anchorsAround, findAnchor } from "./navigation.ts";
-import { blocksLine, clearWalk, slideWalk } from "./yard.ts";
+import { blocksLine, clearWalk, slideWalk, yard } from "./yard.ts";
 import { advanceArrow, launchArrow, type Arrow } from "./projectiles.ts";
 import {
-  activeWindow,
-  bladeShape,
   guardSweepDamage,
   threatDamage,
   threatShapes,
-  totalTicks,
   tuning,
   weapons,
 } from "./weapons.ts";
+import { moveOf, moveShape, profileOf } from "./moves.ts";
 
 export type Strike = Readonly<{
   attackId: string;
   weapon: WeaponId;
+  moveId: MoveId | null;
   startTick: number;
   yaw: number;
   hitIds: readonly ActorId[];
@@ -54,6 +54,7 @@ export type CombatState = Readonly<{
   tick: number;
   outcome: "running" | "win" | "loss";
   weapons: readonly WeaponId[];
+  moves: Readonly<Partial<Record<WeaponId, MoveId>>>;
   selectedWeapon: WeaponId;
   player: {
     position: VecXZ;
@@ -78,421 +79,502 @@ export type CombatState = Readonly<{
 type Body<T> = T extends unknown ? Omit<T, "id" | "tick" | "actorId"> : never;
 
 function phaseOf(strike: Strike, tick: number): BattleView["attackPhase"] {
-  const spec = weapons[strike.weapon];
+  const spec = profileOf(strike.weapon, strike.moveId);
   const age = tick - strike.startTick;
   if (age < spec.windup) return "windup";
   if (age < spec.windup + spec.active) return "active";
   return "recovery";
 }
 
-export const combatEngine: BattleEngine<CombatState> = {
-  start(setup: EncounterSetup): CombatState {
-    if (!setup.weapons.length) throw Error("至少携带一件兵器");
-    const opening = setup.duelStart;
-    const selectedWeapon = opening?.selectedWeapon ?? setup.weapons[0];
-    if (!setup.weapons.includes(selectedWeapon))
-      throw Error("选定兵器不在携带列表：" + selectedWeapon);
-    const spawns = spawnsByEncounter[setup.encounterId];
-    if (!spawns) throw Error("未知遭遇：" + setup.encounterId);
-    const enemies: EnemyState[] = spawns.map((spawn, index) => {
-      const pose = index === 0 && opening ? opening.guard : spawn;
+// 柱体遮挡近战：中心线与身体两侧都过不去才算真的够不着，
+// 柱角只擦到中心线时，目标身体仍有露出的一侧。
+function obscured(from: VecXZ, to: VecXZ): boolean {
+  if (!blocksLine(from, to)) return false;
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const length = Math.hypot(dx, dz);
+  if (length < 1e-9) return true;
+  const px = (-dz / length) * yard.bodyRadius;
+  const pz = (dx / length) * yard.bodyRadius;
+  return (
+    blocksLine(from, { x: to.x + px, z: to.z + pz }) &&
+    blocksLine(from, { x: to.x - px, z: to.z - pz })
+  );
+}
+
+// 可注入规则：默认值全部取自当前常量，因此 createCombatEngine() 的产物与既有单例逐事件等价。
+// 只覆盖引擎侧可安全注入的 5 项；核心物理（速度/冷却/窗口/血量）与判定语义不开放注入，
+// 避免碰共享契约、AI 与冻结回放（#24/#27 的堆叠冲突正源于此）。
+export type CombatRules = Readonly<{
+  enemyRecover: number;
+  dodgeDistance: number;
+  idleDodgeSign: 1 | -1;
+  threatDamage: typeof threatDamage;
+  guardSweepDamage: number;
+}>;
+
+export const standardRules: CombatRules = {
+  enemyRecover: tuning.enemyRecover,
+  dodgeDistance: tuning.dodgeSpeed,
+  idleDodgeSign: 1,
+  threatDamage,
+  guardSweepDamage,
+};
+
+export function createCombatEngine(
+  rules: CombatRules = standardRules,
+): BattleEngine<CombatState> {
+  const enemyRecover = rules.enemyRecover;
+  const dodgeDistance = rules.dodgeDistance;
+  const idleDodgeSign = rules.idleDodgeSign;
+  const threat = rules.threatDamage;
+  const guardSweep = rules.guardSweepDamage;
+  const engine: BattleEngine<CombatState> = {
+    start(setup: EncounterSetup): CombatState {
+      if (!setup.weapons.length) throw Error("至少携带一件兵器");
+      const opening = setup.duelStart;
+      const selectedWeapon = opening?.selectedWeapon ?? setup.weapons[0];
+      if (!setup.weapons.includes(selectedWeapon))
+        throw Error("选定兵器不在携带列表：" + selectedWeapon);
+      const spawns = spawnsByEncounter[setup.encounterId];
+      if (!spawns) throw Error("未知遭遇：" + setup.encounterId);
+      const moves: Partial<Record<WeaponId, MoveId>> = { ...setup.moves };
+      for (const [weapon, moveId] of Object.entries(moves) as [WeaponId, MoveId][]) {
+        if (!setup.weapons.includes(weapon))
+          throw Error("招式所属兵器不在携带列表：" + weapon);
+        moveOf(weapon, moveId);
+      }
+      const enemies: EnemyState[] = spawns.map((spawn, index) => {
+        const pose = index === 0 && opening ? opening.guard : spawn;
+        return {
+          id: spawn.id,
+          archetype: spawn.archetype,
+          position: { x: pose.position.x, z: pose.position.z },
+          yaw: pose.yaw,
+          hp: tuning.enemyHp,
+          maxHp: tuning.enemyHp,
+          anchorId: null,
+          nextAttackAt: 0,
+          interruptResistUntil: 0,
+        };
+      });
+      const pose = opening?.player ?? { position: { x: 0, z: 0 }, yaw: 0 };
       return {
-        id: spawn.id,
-        archetype: spawn.archetype,
-        position: { x: pose.position.x, z: pose.position.z },
-        yaw: pose.yaw,
-        hp: tuning.enemyHp,
-        maxHp: tuning.enemyHp,
-        anchorId: null,
-        nextAttackAt: 0,
-        interruptResistUntil: 0,
+        runId: setup.encounterId + "-" + setup.seed,
+        tick: 0,
+        outcome: "running",
+        weapons: [...setup.weapons],
+        moves,
+        selectedWeapon,
+        player: {
+          position: { x: pose.position.x, z: pose.position.z },
+          yaw: pose.yaw,
+          hp: tuning.playerHp,
+          maxHp: tuning.playerHp,
+          parryUntil: -1,
+          dodgeReadyAt: 0,
+          dodgeUntil: -1,
+          dodgeOrigin: null,
+        },
+        enemies,
+        strike: null,
+        bufferedAttackAt: -1,
+        intents: [],
+        spentIntents: [],
+        projectiles: [],
+        seq: 0,
+        attackSeq: 0,
       };
-    });
-    const pose = opening?.player ?? { position: { x: 0, z: 0 }, yaw: 0 };
-    return {
-      runId: setup.encounterId + "-" + setup.seed,
-      tick: 0,
-      outcome: "running",
-      weapons: [...setup.weapons],
-      selectedWeapon,
-      player: {
-        position: { x: pose.position.x, z: pose.position.z },
-        yaw: pose.yaw,
-        hp: tuning.playerHp,
-        maxHp: tuning.playerHp,
-        parryUntil: -1,
-        dodgeReadyAt: 0,
-        dodgeUntil: -1,
-        dodgeOrigin: null,
-      },
-      enemies,
-      strike: null,
-      bufferedAttackAt: -1,
-      intents: [],
-      spentIntents: [],
-      projectiles: [],
-      seq: 0,
-      attackSeq: 0,
-    };
-  },
+    },
 
-  view(state: CombatState): BattleView {
-    const strike = state.strike;
-    const phase = strike ? phaseOf(strike, state.tick - 1) : "idle";
-    return {
-      tick: state.tick,
-      runId: state.runId,
-      player: {
-        id: "player",
-        position: state.player.position,
-        yaw: state.player.yaw,
-        hp: state.player.hp,
-        maxHp: state.player.maxHp,
-      },
-      enemies: state.enemies.map((enemy) => ({
-        id: enemy.id,
-        position: enemy.position,
-        yaw: enemy.yaw,
-        hp: enemy.hp,
-        maxHp: enemy.maxHp,
-        archetype: enemy.archetype,
-      })),
-      selectedWeapon: state.selectedWeapon,
-      shownWeapon:
-        strike && phase !== "recovery" ? strike.weapon : state.selectedWeapon,
-      dodgeReady: state.tick >= state.player.dodgeReadyAt,
-      attackPhase: phase,
-      intents: state.intents,
-      projectiles: state.projectiles.map(({ id, actorId, position, yaw }) => ({ id, actorId, position, yaw })),
-      outcome: state.outcome,
-    };
-  },
+    view(state: CombatState): BattleView {
+      const strike = state.strike;
+      const phase = strike ? phaseOf(strike, state.tick - 1) : "idle";
+      return {
+        tick: state.tick,
+        runId: state.runId,
+        player: {
+          id: "player",
+          position: state.player.position,
+          yaw: state.player.yaw,
+          hp: state.player.hp,
+          maxHp: state.player.maxHp,
+        },
+        enemies: state.enemies.map((enemy) => ({
+          id: enemy.id,
+          position: enemy.position,
+          yaw: enemy.yaw,
+          hp: enemy.hp,
+          maxHp: enemy.maxHp,
+          archetype: enemy.archetype,
+        })),
+        selectedWeapon: state.selectedWeapon,
+        shownWeapon:
+          strike && phase !== "recovery" ? strike.weapon : state.selectedWeapon,
+        dodgeReady: state.tick >= state.player.dodgeReadyAt,
+        attackPhase: phase,
+        intents: state.intents,
+        projectiles: state.projectiles.map(({ id, actorId, position, yaw }) => ({ id, actorId, position, yaw })),
+        outcome: state.outcome,
+      };
+    },
 
-  enemyView(state: CombatState): EnemyThinkView {
-    const anchors = anchorsAround(state.player.position);
-    const navigation: EnemyNavigation[] = state.enemies.map((enemy) => ({
-      actorId: enemy.id,
-      seesPlayer: !blocksLine(enemy.position, state.player.position),
-      nextAttackAt: enemy.nextAttackAt,
-      // 只承诺从该敌人当前位置能直线走到的落点，墙另一侧的点不算可达。
-      reachableAnchors: anchors.filter((anchor) =>
-        clearWalk(enemy.position, anchor.position),
-      ),
-    }));
-    return { battle: combatEngine.view(state), navigation };
-  },
+    enemyView(state: CombatState): EnemyThinkView {
+      const anchors = anchorsAround(state.player.position);
+      const navigation: EnemyNavigation[] = state.enemies.map((enemy) => ({
+        actorId: enemy.id,
+        seesPlayer: !blocksLine(enemy.position, state.player.position),
+        nextAttackAt: enemy.nextAttackAt,
+        // 只承诺从该敌人当前位置能直线走到的落点，墙另一侧的点不算可达。
+        reachableAnchors: anchors.filter((anchor) =>
+          clearWalk(enemy.position, anchor.position),
+        ),
+      }));
+      return { battle: engine.view(state), navigation };
+    },
 
-  step(
-    state: CombatState,
-    input: InputFrame,
-    decisions: readonly EnemyDecision[],
-  ): Readonly<{ state: CombatState; events: readonly BattleEvent[] }> {
-    if (input.tick !== state.tick)
-      throw Error("输入步与模拟步不一致：" + input.tick + " ≠ " + state.tick);
-    if (state.outcome !== "running")
-      return { state: { ...state, tick: state.tick + 1 }, events: [] };
+    step(
+      state: CombatState,
+      input: InputFrame,
+      decisions: readonly EnemyDecision[],
+    ): Readonly<{ state: CombatState; events: readonly BattleEvent[] }> {
+      if (input.tick !== state.tick)
+        throw Error("输入步与模拟步不一致：" + input.tick + " ≠ " + state.tick);
+      if (state.outcome !== "running")
+        return { state: { ...state, tick: state.tick + 1 }, events: [] };
 
-    const tick = state.tick;
-    const events: BattleEvent[] = [];
-    const emit = (actorId: ActorId, body: Body<BattleEvent>): void => {
-      events.push({
-        ...body,
-        id: state.runId + ":" + (state.seq + events.length),
-        tick,
-        actorId,
-      } as BattleEvent);
-    };
+      const tick = state.tick;
+      const events: BattleEvent[] = [];
+      const emit = (actorId: ActorId, body: Body<BattleEvent>): void => {
+        events.push({
+          ...body,
+          id: state.runId + ":" + (state.seq + events.length),
+          tick,
+          actorId,
+        } as BattleEvent);
+      };
 
-    let selectedWeapon = state.selectedWeapon;
-    let bufferedAttackAt = state.bufferedAttackAt;
-    let strike = state.strike;
-    let attackSeq = state.attackSeq;
-    let intents: Intent[] = [...state.intents];
-    const projectiles = [...state.projectiles];
-    const interrupted = new Set<string>();
-    const player = { ...state.player };
-    const enemies: EnemyState[] = state.enemies.map((enemy) => ({ ...enemy }));
+      let selectedWeapon = state.selectedWeapon;
+      let bufferedAttackAt = state.bufferedAttackAt;
+      let strike = state.strike;
+      let attackSeq = state.attackSeq;
+      let intents: Intent[] = [...state.intents];
+      const projectiles = [...state.projectiles];
+      const interrupted = new Set<string>();
+      const player = { ...state.player };
+      const enemies: EnemyState[] = state.enemies.map((enemy) => ({ ...enemy }));
 
-    // 1. 先更新选定兵器。换兵器立即出现在已选栏，出招时才冻结。
-    for (const edge of input.edges)
-      if (edge.kind === "equip" && state.weapons.includes(edge.weapon)) {
-        if (edge.weapon === selectedWeapon) continue;
-        selectedWeapon = edge.weapon;
-        emit("player", { kind: "equip", weapon: edge.weapon });
-      }
+      // 1. 先更新选定兵器。换兵器立即出现在已选栏，出招时才冻结。
+      for (const edge of input.edges)
+        if (edge.kind === "equip" && state.weapons.includes(edge.weapon)) {
+          if (edge.weapon === selectedWeapon) continue;
+          selectedWeapon = edge.weapon;
+          emit("player", { kind: "equip", weapon: edge.weapon });
+        }
 
-    const pressed = (kind: "attack" | "dodge" | "parry"): boolean =>
-      input.edges.some((edge) => edge.kind === kind);
+      const pressed = (kind: "attack" | "dodge" | "parry"): boolean =>
+        input.edges.some((edge) => edge.kind === kind);
 
-    // 2. 移动每步都在跑，出招与换兵器不清零速度；斜向单位圆限幅。
-    const direction = normalized(input.move);
-    const reach = Math.min(1, Math.hypot(input.move.x, input.move.z));
-    const wantsDodge = pressed("dodge") && tick >= player.dodgeReadyAt;
-    if (wantsDodge) {
-      const heading =
-        direction ?? { x: Math.sin(input.aimYaw), z: Math.cos(input.aimYaw) };
-      player.dodgeReadyAt = tick + tuning.dodgeCooldown;
-      player.dodgeUntil = tick + tuning.dodgeTicks;
-      player.dodgeOrigin = { ...player.position };
-      player.position = slideWalk(player.position, {
-        x: heading.x * tuning.dodgeSpeed,
-        z: heading.z * tuning.dodgeSpeed,
-      });
-    } else if (direction) {
-      const drawing = strike?.weapon === "bow" && tick < strike.startTick + weapons.bow.windup;
-      const speed = tuning.playerSpeed * (drawing ? 0.6 : 1);
-      player.position = slideWalk(player.position, {
-        x: direction.x * speed * reach,
-        z: direction.z * speed * reach,
-      });
-    }
-    player.yaw = input.aimYaw;
-
-    // 3. 消费 C 的提案。失效的落点与过期意图直接忽略。
-    for (const decision of decisions) {
-      if (decision.kind === "move") {
-        const enemy = enemies.find((item) => item.id === decision.actorId);
-        if (!enemy || enemy.hp <= 0) continue;
-        const anchor = findAnchor(decision.anchorId, player.position);
-        if (!anchor || !clearWalk(enemy.position, anchor.position)) continue;
-        enemy.anchorId = decision.anchorId;
-        continue;
-      }
-      const intent = decision.intent;
-      const enemy = enemies.find((item) => item.id === intent.actorId);
-      if (!enemy || enemy.hp <= 0) continue;
-      if (tick < enemy.nextAttackAt) continue;
-      if (intent.targetId !== "player") continue;
-      // 过期或次序倒置的提案直接丢弃：不预告，也不占冷却。
-      if (intent.startsAt > tick || intent.impactAt <= tick) continue;
-      if (intent.aimLocksAt < intent.startsAt || intent.impactAt <= intent.aimLocksAt)
-        continue;
-      // 同一攻击 ID 只允许提交一次，重复提案不得再次命中。
-      if (
-        state.spentIntents.includes(intent.id) ||
-        intents.some((pending) => pending.id === intent.id)
-      )
-        continue;
-      intents.push(intent);
-      enemy.anchorId = null;
-      enemy.yaw = intent.aimYaw;
-      enemy.nextAttackAt = intent.impactAt + tuning.enemyRecover;
-      emit(enemy.id, { kind: "intent", intent });
-    }
-
-    for (const enemy of enemies) {
-      if (!enemy.anchorId || enemy.hp <= 0) continue;
-      const anchor = findAnchor(enemy.anchorId, player.position);
-      if (!anchor || !clearWalk(enemy.position, anchor.position)) {
-        enemy.anchorId = null;
-        continue;
-      }
-      const distance = gap(enemy.position, anchor.position);
-      if (distance <= tuning.enemySpeed) {
-        enemy.position = { ...anchor.position };
-        enemy.anchorId = null;
-      } else {
-        enemy.position = slideWalk(enemy.position, {
-          x: ((anchor.position.x - enemy.position.x) / distance) * tuning.enemySpeed,
-          z: ((anchor.position.z - enemy.position.z) / distance) * tuning.enemySpeed,
+      // 2. 移动每步都在跑，出招与换兵器不清零速度；斜向单位圆限幅。
+      const direction = normalized(input.move);
+      const reach = Math.min(1, Math.hypot(input.move.x, input.move.z));
+      const wantsDodge = pressed("dodge") && tick >= player.dodgeReadyAt;
+      if (wantsDodge) {
+        const heading =
+          direction ?? {
+            x: idleDodgeSign * Math.sin(input.aimYaw),
+            z: idleDodgeSign * Math.cos(input.aimYaw),
+          };
+        player.dodgeReadyAt = tick + tuning.dodgeCooldown;
+        player.dodgeUntil = tick + tuning.dodgeTicks;
+        player.dodgeOrigin = { ...player.position };
+        player.position = slideWalk(player.position, {
+          x: heading.x * dodgeDistance,
+          z: heading.z * dodgeDistance,
+        });
+      } else if (direction) {
+        const drawing = strike?.weapon === "bow" && tick < strike.startTick + weapons.bow.windup;
+        const speed = tuning.playerSpeed * (drawing ? 0.6 : 1);
+        player.position = slideWalk(player.position, {
+          x: direction.x * speed * reach,
+          z: direction.z * speed * reach,
         });
       }
-      enemy.yaw = yawTo(enemy.position, player.position);
-    }
+      player.yaw = input.aimYaw;
 
-    // 4. 玩家出招：收招结束清招，有效窗口做扫掠，同招同目标只结算一次。
-    if (strike && tick >= strike.startTick + totalTicks(strike.weapon))
-      strike = null;
-    if (strike) {
-      const spec = weapons[strike.weapon];
-      const window = activeWindow(strike.weapon);
-      const age = tick - strike.startTick;
-      if (spec.kind === "shot" && age === window.first) {
-        const target = enemies.find((enemy) => enemy.hp > 0);
-        if (target) projectiles.push(launchArrow(
-          strike.attackId, "player", target.id, player.position, strike.yaw, spec.damage,
-        ));
-      }
-      if (spec.kind !== "shot" && age >= window.first && age <= window.last)
-        for (const enemy of enemies) {
-          if (enemy.hp <= 0 || strike.hitIds.includes(enemy.id)) continue;
-          if (!insideSector(player.position, enemy.position, strike.yaw, bladeShape(strike.weapon)))
-            continue;
-          const damage = Math.min(spec.damage, enemy.hp);
-          enemy.hp -= damage;
-          strike = { ...strike, hitIds: [...strike.hitIds, enemy.id] };
-          emit("player", {
-            kind: "hit",
-            attackId: strike.attackId,
-            targetId: enemy.id,
-            damage,
-          });
-          if (strike.weapon === "whip" && enemy.hp > 0 && tick >= enemy.interruptResistUntil) {
-            const windup = intents.find((intent) =>
-              intent.actorId === enemy.id && intent.interruptibleUntil !== null && tick <= intent.interruptibleUntil,
-            );
-            if (windup) {
-              interrupted.add(windup.id);
-              enemy.interruptResistUntil = tick + 90;
-              enemy.nextAttackAt = tick + tuning.enemyRecover;
-              emit("player", { kind: "interrupt", attackId: windup.id, targetId: enemy.id });
-            }
-          }
+      // 3. 消费 C 的提案。失效的落点与过期意图直接忽略。
+      const spent: string[] = [...state.spentIntents];
+      for (const decision of decisions) {
+        if (decision.kind === "move") {
+          const enemy = enemies.find((item) => item.id === decision.actorId);
+          if (!enemy || enemy.hp <= 0) continue;
+          const anchor = findAnchor(decision.anchorId, player.position);
+          if (!anchor || !clearWalk(enemy.position, anchor.position)) continue;
+          enemy.anchorId = decision.anchorId;
+          continue;
         }
-      if (spec.kind !== "shot" && age === window.last + 1 && strike.hitIds.length === 0)
-        for (const enemy of enemies)
-          if (enemy.hp > 0)
+        const intent = decision.intent;
+        const enemy = enemies.find((item) => item.id === intent.actorId);
+        if (!enemy || enemy.hp <= 0) continue;
+        if (tick < enemy.nextAttackAt) continue;
+        if (intent.targetId !== "player") continue;
+        // 只接受在本步启动的提案：迟到提案不预告、不占冷却。
+        if (intent.startsAt !== tick || intent.impactAt <= tick) continue;
+        if (intent.aimLocksAt < intent.startsAt || intent.impactAt <= intent.aimLocksAt)
+          continue;
+        // 同一攻击 ID 只允许提交一次，重复提案不得再次命中。
+        if (
+          state.spentIntents.includes(intent.id) ||
+          intents.some((pending) => pending.id === intent.id)
+        )
+          continue;
+        intents.push(intent);
+        // 箭的 ID 在受理时就记账：离弦前被打断也不能换一步再提一次。
+        if (intent.kind === "shot") spent.push(intent.id);
+        enemy.anchorId = null;
+        enemy.yaw = intent.aimYaw;
+        enemy.nextAttackAt = intent.impactAt + enemyRecover;
+        emit(enemy.id, { kind: "intent", intent });
+      }
+
+      for (const enemy of enemies) {
+        if (!enemy.anchorId || enemy.hp <= 0) continue;
+        const anchor = findAnchor(enemy.anchorId, player.position);
+        if (!anchor || !clearWalk(enemy.position, anchor.position)) {
+          enemy.anchorId = null;
+          continue;
+        }
+        const distance = gap(enemy.position, anchor.position);
+        if (distance <= tuning.enemySpeed) {
+          enemy.position = { ...anchor.position };
+          enemy.anchorId = null;
+        } else {
+          enemy.position = slideWalk(enemy.position, {
+            x: ((anchor.position.x - enemy.position.x) / distance) * tuning.enemySpeed,
+            z: ((anchor.position.z - enemy.position.z) / distance) * tuning.enemySpeed,
+          });
+        }
+        enemy.yaw = yawTo(enemy.position, player.position);
+      }
+
+      // 4. 玩家出招：收招结束清招，有效窗口做扫掠，同招同目标只结算一次。
+      //    招式的计时与空间在起手步冻结，之后换兵器不改变这一招。
+      if (strike) {
+        const spec = profileOf(strike.weapon, strike.moveId);
+        if (tick >= strike.startTick + spec.windup + spec.active + spec.recovery)
+          strike = null;
+      }
+      if (strike) {
+        const spec = profileOf(strike.weapon, strike.moveId);
+        const first = spec.windup;
+        const last = spec.windup + spec.active - 1;
+        const age = tick - strike.startTick;
+        if (spec.kind === "shot" && age === first) {
+          const target = enemies.find((enemy) => enemy.hp > 0);
+          if (target) projectiles.push(launchArrow(
+            strike.attackId, "player", target.id, player.position, strike.yaw, spec.damage,
+          ));
+        }
+        if (spec.kind !== "shot" && age >= first && age <= last)
+          for (const enemy of enemies) {
+            if (enemy.hp <= 0 || strike.hitIds.includes(enemy.id)) continue;
+            if (!insideSector(player.position, enemy.position, strike.yaw, moveShape(spec)))
+              continue;
+            // 实体柱挡住的近战同样落空：命中与箭矢共用同一条视线判断。
+            if (obscured(player.position, enemy.position)) continue;
+            const damage = Math.min(spec.damage, enemy.hp);
+            enemy.hp -= damage;
+            strike = { ...strike, hitIds: [...strike.hitIds, enemy.id] };
             emit("player", {
-              kind: "miss",
+              kind: "hit",
               attackId: strike.attackId,
               targetId: enemy.id,
+              damage,
             });
-    }
+            if (strike.weapon === "whip" && enemy.hp > 0 && tick >= enemy.interruptResistUntil) {
+              const windup = intents.find((intent) =>
+                intent.actorId === enemy.id && intent.interruptibleUntil !== null && tick <= intent.interruptibleUntil,
+              );
+              if (windup) {
+                interrupted.add(windup.id);
+                enemy.interruptResistUntil = tick + 90;
+                enemy.nextAttackAt = tick + enemyRecover;
+                emit("player", { kind: "interrupt", attackId: windup.id, targetId: enemy.id });
+              }
+            }
+          }
+        if (spec.kind !== "shot" && age === last + 1 && strike.hitIds.length === 0)
+          for (const enemy of enemies)
+            if (enemy.hp > 0)
+              emit("player", {
+                kind: "miss",
+                attackId: strike.attackId,
+                targetId: enemy.id,
+              });
+      }
 
-    // 5. 闪步 > 拨枪 > 出招，同一步最多提交一个新动作。
-    const wantsAttack = pressed("attack");
-    if (
-      wantsAttack &&
-      strike &&
-      tick + tuning.bufferTicks >= strike.startTick + totalTicks(strike.weapon) &&
-      tick + tuning.bufferTicks > bufferedAttackAt
-    )
-      bufferedAttackAt = tick + tuning.bufferTicks;
+      // 5. 闪步 > 拨枪 > 出招，同一步最多提交一个新动作。
+      const wantsAttack = pressed("attack");
+      const inHandSpec = strike ? profileOf(strike.weapon, strike.moveId) : null;
+      if (
+        wantsAttack &&
+        strike &&
+        inHandSpec &&
+        tick + tuning.bufferTicks >=
+          strike.startTick + inHandSpec.windup + inHandSpec.active + inHandSpec.recovery &&
+        tick + tuning.bufferTicks > bufferedAttackAt
+      )
+        bufferedAttackAt = tick + tuning.bufferTicks;
 
-    const inHand: WeaponId = strike ? strike.weapon : selectedWeapon;
-    const parry =
-      pressed("parry") && !wantsDodge && !strike && inHand === "sword";
-    if (parry) player.parryUntil = tick + tuning.parryWindow - 1;
+      const inHand: WeaponId = strike ? strike.weapon : selectedWeapon;
+      const parry =
+        pressed("parry") && !wantsDodge && !strike && inHand === "sword";
+      if (parry) player.parryUntil = tick + tuning.parryWindow - 1;
 
-    if (!wantsDodge && !parry && !strike && (wantsAttack || tick <= bufferedAttackAt)) {
-      attackSeq += 1;
-      const attackId = "p" + attackSeq;
-      strike = {
-        attackId,
-        weapon: selectedWeapon,
-        startTick: tick,
-        yaw: input.aimYaw,
-        hitIds: [],
+      if (!wantsDodge && !parry && !strike && (wantsAttack || tick <= bufferedAttackAt)) {
+        attackSeq += 1;
+        const attackId = "p" + attackSeq;
+        const moveId = state.moves[selectedWeapon] ?? null;
+        strike = {
+          attackId,
+          weapon: selectedWeapon,
+          moveId,
+          startTick: tick,
+          yaw: input.aimYaw,
+          hitIds: [],
+        };
+        bufferedAttackAt = -1;
+        if (moveId)
+          emit("player", { kind: "attackStart", attackId, weapon: selectedWeapon, moveId });
+        else emit("player", { kind: "attackStart", attackId, weapon: selectedWeapon });
+      }
+
+      // 6. 结算敌人已经到点的刺击、横扫与箭。死亡敌人的未发意图直接作废。
+      intents = intents.filter((intent) =>
+        enemies.some((enemy) => enemy.id === intent.actorId && enemy.hp > 0),
+      );
+      const pending: Intent[] = [];
+      for (const proposed of intents) {
+        const source = enemies.find((enemy) => enemy.id === proposed.actorId);
+        if (!source || source.hp <= 0 || interrupted.has(proposed.id)) continue;
+        let intent = proposed;
+        // 蓄招期间继续贴脸：锁定步之前重算瞄向，锁定后保持预警与结算一致。
+        if (intent.startsAt < tick && tick <= intent.aimLocksAt) {
+          intent = { ...intent, aimYaw: yawTo(source.position, player.position) };
+          source.yaw = intent.aimYaw;
+        }
+        if (intent.kind === "shot") {
+          if (tick === intent.aimLocksAt) {
+            projectiles.push(launchArrow(
+              intent.id, source.id, intent.targetId, source.position, intent.aimYaw, threat.shot,
+            ));
+          }
+          pending.push(intent);
+          continue;
+        }
+        if (intent.impactAt > tick) {
+          pending.push(intent);
+          continue;
+        }
+        // 已过结算步的残留意图作废：不补结算，也不重复命中。
+        if (intent.impactAt !== tick) continue;
+        spent.push(intent.id);
+        const shape = threatShapes[intent.kind];
+        const frontal =
+          Math.cos(angleGap(yawTo(player.position, source.position), player.yaw)) >=
+          tuning.parryFacing;
+        // shot 已在上面转成实飞箭矢，这里只剩近战刺击与横扫。
+        const reaches =
+          !obscured(source.position, player.position) &&
+          insideSector(source.position, player.position, intent.aimYaw, shape);
+        // 先判枪刺确实进了玩家，才允许拨；刺空时按 F 仍是空刺。
+        const parried =
+          reaches && intent.kind === "thrust" && tick <= player.parryUntil && frontal;
+        if (parried) {
+          // 一次拨枪只消解一次进入枪路的刺击。
+          player.parryUntil = -1;
+          emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
+          continue;
+        }
+        if (!reaches) {
+          const escaped =
+            player.dodgeOrigin !== null &&
+            tick <= player.dodgeUntil &&
+            insideSector(source.position, player.dodgeOrigin, intent.aimYaw, shape);
+          if (escaped)
+            emit("player", { kind: "dodge", attackId: intent.id, targetId: source.id });
+          else emit(source.id, { kind: "miss", attackId: intent.id, targetId: "player" });
+          continue;
+        }
+        const power = intent.kind === "sweep" && source.archetype === "spear-guard"
+          ? guardSweep : threat[intent.kind];
+        const damage = Math.min(power, player.hp);
+        player.hp -= damage;
+        emit(source.id, {
+          kind: "hit",
+          attackId: intent.id,
+          targetId: "player",
+          damage,
+        });
+      }
+
+      const flying: Arrow[] = [];
+      for (const arrow of projectiles) {
+        const targets = arrow.actorId === "player"
+          ? enemies.filter((enemy) => enemy.hp > 0)
+          : player.hp > 0 ? [{ id: "player", ...player }] : [];
+        const moved = advanceArrow(arrow, targets);
+        if (moved.kind === "fly") {
+          flying.push(moved.arrow);
+        } else if (moved.kind === "miss") {
+          emit(arrow.actorId, { kind: "miss", attackId: arrow.id, targetId: arrow.targetId });
+        } else {
+          const target = moved.targetId === "player" ? player : enemies.find((enemy) => enemy.id === moved.targetId)!;
+          const damage = Math.min(arrow.power, target.hp);
+          target.hp -= damage;
+          emit(arrow.actorId, { kind: "hit", attackId: arrow.id, targetId: moved.targetId, damage });
+        }
+      }
+
+      const outcome: CombatState["outcome"] =
+        player.hp <= 0
+          ? "loss"
+          : enemies.every((enemy) => enemy.hp <= 0)
+            ? "win"
+            : "running";
+      if (outcome !== "running") emit("player", { kind: "end", outcome });
+
+      return {
+        state: {
+          ...state,
+          tick: tick + 1,
+          outcome,
+          player,
+          enemies,
+          selectedWeapon,
+          strike,
+          bufferedAttackAt,
+          // 箭矢离弦后由 projectiles 结算，对应的 shot 意图只留到箭还在飞。
+          // 所有伤害（近战与箭矢）结算完再清一次死亡敌人的未发预告，已离弦的箭照常保留。
+          intents: pending.filter(
+            (intent) =>
+              enemies.some((enemy) => enemy.id === intent.actorId && enemy.hp > 0) &&
+              (intent.kind !== "shot" ||
+                tick < intent.aimLocksAt ||
+                flying.some((arrow) => arrow.id === intent.id)),
+          ),
+          spentIntents: spent,
+          projectiles: flying,
+          seq: state.seq + events.length,
+          attackSeq,
+        },
+        events,
       };
-      bufferedAttackAt = -1;
-      emit("player", { kind: "attackStart", attackId, weapon: selectedWeapon });
-    }
+    },
 
-    // 6. 结算敌人已经到点的刺击、横扫与箭。死亡敌人的未发意图直接作废。
-    intents = intents.filter((intent) =>
-      enemies.some((enemy) => enemy.id === intent.actorId && enemy.hp > 0),
-    );
-    const pending: Intent[] = [];
-    const spent: string[] = [...state.spentIntents];
-    for (const proposed of intents) {
-      const source = enemies.find((enemy) => enemy.id === proposed.actorId);
-      if (!source || source.hp <= 0 || interrupted.has(proposed.id)) continue;
-      let intent = proposed;
-      // 蓄招期间继续贴脸：锁定步之前重算瞄向，锁定后保持预警与结算一致。
-      if (intent.startsAt < tick && tick <= intent.aimLocksAt) {
-        intent = { ...intent, aimYaw: yawTo(source.position, player.position) };
-        source.yaw = intent.aimYaw;
-      }
-      if (intent.kind === "shot") {
-        if (tick === intent.aimLocksAt) projectiles.push(launchArrow(
-          intent.id, source.id, intent.targetId, source.position, intent.aimYaw, threatDamage.shot,
-        ));
-        pending.push(intent);
-        continue;
-      }
-      if (intent.impactAt > tick) {
-        pending.push(intent);
-        continue;
-      }
-      // 已过结算步的残留意图作废：不补结算，也不重复命中。
-      if (intent.impactAt !== tick) continue;
-      spent.push(intent.id);
-      const shape = threatShapes[intent.kind];
-      const frontal =
-        Math.cos(angleGap(yawTo(player.position, source.position), player.yaw)) >=
-        tuning.parryFacing;
-      // shot 已在上面转成实飞箭矢，这里只剩近战刺击与横扫。
-      const reaches = insideSector(source.position, player.position, intent.aimYaw, shape);
-      // 先判枪刺确实进了玩家，才允许拨；刺空时按 F 仍是空刺。
-      const parried =
-        reaches && intent.kind === "thrust" && tick <= player.parryUntil && frontal;
-      if (parried) {
-        // 一次拨枪只消解一次进入枪路的刺击。
-        player.parryUntil = -1;
-        emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
-        continue;
-      }
-      if (!reaches) {
-        const escaped =
-          player.dodgeOrigin !== null &&
-          tick <= player.dodgeUntil &&
-          insideSector(source.position, player.dodgeOrigin, intent.aimYaw, shape);
-        if (escaped)
-          emit("player", { kind: "dodge", attackId: intent.id, targetId: source.id });
-        else emit(source.id, { kind: "miss", attackId: intent.id, targetId: "player" });
-        continue;
-      }
-      const power = intent.kind === "sweep" && source.archetype === "spear-guard"
-        ? guardSweepDamage : threatDamage[intent.kind];
-      const damage = Math.min(power, player.hp);
-      player.hp -= damage;
-      emit(source.id, {
-        kind: "hit",
-        attackId: intent.id,
-        targetId: "player",
-        damage,
-      });
-    }
+  };
+  return engine;
+}
 
-    const flying: Arrow[] = [];
-    for (const arrow of projectiles) {
-      const targets = arrow.actorId === "player"
-        ? enemies.filter((enemy) => enemy.hp > 0)
-        : player.hp > 0 ? [{ id: "player", ...player }] : [];
-      const moved = advanceArrow(arrow, targets);
-      if (moved.kind === "fly") {
-        flying.push(moved.arrow);
-      } else if (moved.kind === "miss") {
-        emit(arrow.actorId, { kind: "miss", attackId: arrow.id, targetId: arrow.targetId });
-      } else {
-        const target = moved.targetId === "player" ? player : enemies.find((enemy) => enemy.id === moved.targetId)!;
-        const damage = Math.min(arrow.power, target.hp);
-        target.hp -= damage;
-        emit(arrow.actorId, { kind: "hit", attackId: arrow.id, targetId: moved.targetId, damage });
-      }
-    }
-
-    const outcome: CombatState["outcome"] =
-      player.hp <= 0
-        ? "loss"
-        : enemies.every((enemy) => enemy.hp <= 0)
-          ? "win"
-          : "running";
-    if (outcome !== "running") emit("player", { kind: "end", outcome });
-
-    return {
-      state: {
-        ...state,
-        tick: tick + 1,
-        outcome,
-        player,
-        enemies,
-        selectedWeapon,
-        strike,
-        bufferedAttackAt,
-        // 箭矢离弦后由 projectiles 结算，对应的 shot 意图只留到箭还在飞。
-        intents: pending.filter(
-          (intent) =>
-            intent.kind !== "shot" ||
-            tick < intent.aimLocksAt ||
-            flying.some((arrow) => arrow.id === intent.id),
-        ),
-        spentIntents: spent,
-        projectiles: flying,
-        seq: state.seq + events.length,
-        attackSeq,
-      },
-      events,
-    };
-  },
-};
+// 默认单例：既有 import 与全部回放零改动、零回归。
+export const combatEngine: BattleEngine<CombatState> = createCombatEngine();

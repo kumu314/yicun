@@ -1,6 +1,7 @@
 export const RULESET = "yicun-realtime-v2" as const;
 export const TICKS_PER_SECOND = 60;
 export type WeaponId = "sword" | "spear" | "whip" | "bow";
+export type MoveId = "sword-quick" | "sword-wide" | "spear-quick" | "spear-far";
 export type EncounterId = "duel" | "pair" | "four";
 export type ActorId = string;
 export type VecXZ = Readonly<{ x: number; z: number }>;
@@ -18,8 +19,11 @@ export interface InputFrame {
 
 export interface EncounterSetup {
   readonly encounterId: EncounterId;
+  // 只拼进 runId，不驱动随机；换 seed 不改变模拟，见 contracts/v2/README.md 约定。
   readonly seed: number;
   readonly weapons: readonly WeaponId[];
+  // 原型期的换招钩子：按兵器指定招式；缺省时回落到兵器表，既有客户端不受影响。
+  readonly moves?: Readonly<Partial<Record<WeaponId, MoveId>>>;
   readonly duelStart?: Readonly<{
     player: Readonly<{ position: VecXZ; yaw: number }>;
     guard: Readonly<{ position: VecXZ; yaw: number }>;
@@ -93,7 +97,7 @@ export type EnemyDecision =
 type EventData =
   | Readonly<{ kind: "intent"; intent: Intent }>
   | Readonly<{ kind: "equip"; weapon: WeaponId }>
-  | Readonly<{ kind: "attackStart"; attackId: string; weapon: WeaponId }>
+  | Readonly<{ kind: "attackStart"; attackId: string; weapon: WeaponId; moveId?: MoveId }>
   | Readonly<{ kind: "hit"; attackId: string; targetId: ActorId; damage: number }>
   | Readonly<{ kind: "parry" | "dodge" | "miss" | "interrupt"; attackId: string; targetId: ActorId }>
   | Readonly<{ kind: "end"; outcome: "win" | "loss" }>;

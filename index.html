@@ -18,6 +18,7 @@
           </div>
         </div>
         <div class="tools">
+          <button id="fixed-view" aria-pressed="false">固定全景</button>
           <button id="sound" aria-pressed="true">声音</button>
           <button id="debug" aria-pressed="false">诊断</button
           ><button id="restart">重开 <kbd>R</kbd></button>
@@ -70,11 +71,12 @@
             <span id="action">候招</span>
             <span id="dodge">闪步可用</span>
             <span id="lock-state">未锁定</span>
+            <span id="combat-range" hidden></span>
           </div>
           <div class="equipment" id="equipment" aria-label="随身兵器"></div>
         </div>
         <p>
-          WASD 移动　左键出招　右键拖动瞄准　数字键或滚轮换兵器<br />
+          WASD 移动　左键出招　<span id="aim-hint">右键拖动瞄准</span>　数字键或滚轮换兵器<br />
           Shift 闪步　F 拨枪　Q 锁定／解除　V 切镜头　Esc 暂停
         </p>
       </footer>
