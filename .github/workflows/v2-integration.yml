@@ -33,4 +33,15 @@ jobs:
           key: playwright-${{ runner.os }}-1.56.1-chromium
       - name: Install bundled Chromium (best effort)
         run: node node_modules/playwright-core/cli.js install --with-deps chromium || echo "::warning::bundled Chromium unavailable, falling back to system Chrome"
-      - run: node --version && node scripts/browser-v2.mjs
+      - name: Graybox
+        run: |
+          set -o pipefail
+          node --version
+          node scripts/browser-v2.mjs 2>&1 | tee /tmp/gb.log
+      # 临时：日志下载接口在本机拿不到（502），把失败尾部改成 annotation，
+      # 好从 check-runs API 上读出来。定位完就删。
+      - name: Dump graybox tail on failure
+        if: failure()
+        run: |
+          [ -f /tmp/gb.log ] || exit 0
+          tail -c 2200 /tmp/gb.log | tr '\n' '~' | sed 's/%/%25/g' | (read -r line; echo "::error title=graybox::$line")
