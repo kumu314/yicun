@@ -550,3 +550,28 @@ body[data-mode="paused"] #tier-bar {
     font-size: 14px;
   }
 }
+
+/* 竖屏顶栏只有一行放得下：难度条的说明文字全收起，只留三个档位按钮；
+   头部整体下移 40px，避免「固定全景 / 声音 / 诊断」被那条压住。 */
+@media (pointer: coarse) and (orientation: portrait) {
+  #tier-bar span {
+    display: none;
+  }
+  header {
+    top: 40px;
+    justify-content: flex-end;
+  }
+  /* 竖屏时「一寸」印章和左上角气血条会叠在一起，手机上去掉印章留气血。 */
+  header .identity {
+    display: none;
+  }
+  /* 390px 宽放不下桌面尺寸的工具按钮，收一档才排得进一行。 */
+  header .tools button {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+  /* 准备界面没有战斗，气血条纯占地，还会和工具行叠在一起，先收起来。 */
+  body[data-mode="ready"] .vitals {
+    display: none;
+  }
+}
