@@ -98,6 +98,7 @@ try {
       // 渲染循环的累加器里常驻不到一步的余量，所以最后两步必须半步半步挪：
       // 按整步跑一旦余量凑够，会一步穿过目标（#76 的 CI 就在 11 !== 10 上红过）。
       const step = remaining > 2 ? Math.floor((remaining - 1.2) * 1000 / 30) : 17;
+      if (attempts > 0 && attempts % 40 === 0) console.log(`atTick ${target} 停在 ${current}（第 ${attempts} 次推进）`);
       await page.clock.runFor(Math.max(17, step));
       current = await tick();
     }
@@ -109,6 +110,7 @@ try {
     for (let attempts = 0; attempts < 240; attempts++) {
       if (/^(过关|再会一招)$/.test(await page.locator("#headline").innerText()))
         return tick();
+      if (attempts > 0 && attempts % 60 === 0) console.log(`waitEnded ${label} 第 ${attempts} 轮，tick ${await tick()}`);
       await page.clock.fastForward(250);
     }
     assert.fail(label + " 在 60 秒模拟时间内没有分出胜负");
@@ -504,6 +506,7 @@ try {
       // 检查点落在战斗结束前：#48 后 pair-spear 第 272 步就打完，原 345 的检查点已不可达。
       for (const checkpoint of [18, 72, 127, 190, 250, 270]) {
         if (switching) await page.keyboard.press("v");
+        console.log(`${route.id} 检查点 ${checkpoint}`);
         await advanceReplay(checkpoint);
         const lines = (await trace()).split("\n");
         cameras.add(lines.find((line) => line.startsWith("镜头 ")));

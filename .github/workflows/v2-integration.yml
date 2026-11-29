@@ -40,7 +40,7 @@ jobs:
         run: |
           set -o pipefail
           node --version
-          node scripts/browser-v2.mjs 2>&1 | tee /tmp/gb.log
+          timeout 900 node scripts/browser-v2.mjs 2>&1 | tee /tmp/gb.log
       # 临时：日志下载接口在本机拿不到（502），把失败尾部改成 annotation，
       # 好从 check-runs API 上读出来。定位完就删。
       - name: Report graybox tail on failure

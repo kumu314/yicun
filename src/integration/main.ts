@@ -53,8 +53,8 @@ const PLAY_TIERS: Record<PlayTier, PlayTierSpec> = {
     threat: { thrust: 26, sweep: 14, shot: 12 }, guardSweep: 24, dodge: 14,
   },
   standard: {
-    label: "标准", hint: "敌人正常·原地刺×0.6", thrust: 1, still: 0.6, recover: 20, ai: "standard",
-    threat: { thrust: 40, sweep: 20, shot: 16 }, guardSweep: 36, dodge: 30,
+    label: "标准", hint: "敌人正常·原地刺×0.6", thrust: 1, still: 0.6, recover: 16, ai: "standard",
+    threat: { thrust: 52, sweep: 24, shot: 20 }, guardSweep: 48, dodge: 30,
   },
   hard: {
     label: "难", hint: "直刺34·两下就死", thrust: 34 / 52, still: 1, recover: 12, ai: "standard",
