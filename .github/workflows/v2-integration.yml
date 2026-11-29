@@ -2,6 +2,9 @@ name: v2 integration
 # push 只在 main 上跑；分支的每次提交交给 pull_request 触发。
 # 之前 on: [push, pull_request] 会让同一个提交跑两遍（push + pull_request），
 # 失败时一次发两封邮件，看起来像「连续失败」（见 run 111 红 / run 112 绿，同 sha）。
+permissions:
+  contents: read
+  pull-requests: write
 on:
   push:
     branches: [main]
@@ -40,8 +43,12 @@ jobs:
           node scripts/browser-v2.mjs 2>&1 | tee /tmp/gb.log
       # 临时：日志下载接口在本机拿不到（502），把失败尾部改成 annotation，
       # 好从 check-runs API 上读出来。定位完就删。
-      - name: Dump graybox tail on failure
+      - name: Report graybox tail on failure
         if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           [ -f /tmp/gb.log ] || exit 0
-          tail -c 2200 /tmp/gb.log | tr '\n' '~' | sed 's/%/%25/g' | (read -r line; echo "::error title=graybox::$line")
+          tail -c 3000 /tmp/gb.log > /tmp/gb.tail || true
+          gh pr comment "$PR" --body-file /tmp/gb.tail || true
