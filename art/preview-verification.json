@@ -1,0 +1,111 @@
+{
+  "errors": [],
+  "reports": [
+    {
+      "clips": [
+        "idle",
+        "step",
+        "spear_thrust",
+        "sword_cut",
+        "sword_parry",
+        "whip_cast",
+        "bow_draw",
+        "hit"
+      ],
+      "sockets": [
+        "weapon_socket_l",
+        "weapon_socket_r"
+      ],
+      "meshes": 14,
+      "joints": [
+        "root",
+        "hips",
+        "spine",
+        "head",
+        "upper.L",
+        "fore.L",
+        "hand.L",
+        "upper.R",
+        "fore.R",
+        "hand.R",
+        "thigh.L",
+        "shin.L",
+        "thigh.R",
+        "shin.R"
+      ],
+      "animationChecks": [
+        {
+          "name": "idle",
+          "played": true
+        },
+        {
+          "name": "step",
+          "played": true
+        },
+        {
+          "name": "sword_cut",
+          "played": true
+        },
+        {
+          "name": "sword_parry",
+          "played": true
+        },
+        {
+          "name": "spear_thrust",
+          "played": true
+        },
+        {
+          "name": "whip_cast",
+          "played": true
+        },
+        {
+          "name": "bow_draw",
+          "played": true
+        },
+        {
+          "name": "hit",
+          "played": true
+        }
+      ]
+    }
+  ],
+  "animationChecks": [
+    {
+      "name": "idle",
+      "played": true
+    },
+    {
+      "name": "step",
+      "played": true
+    },
+    {
+      "name": "sword_cut",
+      "played": true
+    },
+    {
+      "name": "sword_parry",
+      "played": true
+    },
+    {
+      "name": "spear_thrust",
+      "played": true
+    },
+    {
+      "name": "whip_cast",
+      "played": true
+    },
+    {
+      "name": "bow_draw",
+      "played": true
+    },
+    {
+      "name": "hit",
+      "played": true
+    }
+  ],
+  "screenshots": [
+    "front.png",
+    "back.png",
+    "portrait.png"
+  ]
+}
