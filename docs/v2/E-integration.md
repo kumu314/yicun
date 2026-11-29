@@ -128,3 +128,31 @@ GitHub 工单保持人和任务一致。C 的访问权限以 GitHub 回读为准
 | 训练档专项 | `node test/engine/training.mjs` | 12 checks |
 | 全套链 | `npm test` | 全绿（含新增 training） |
 | 构建 | `npm run build` | `tsc --noEmit` exit 0；vite 单文件构建通过 |
+
+## 2026-11-29 灰盒测试时序 flaky 的教训（E · PR #60）
+
+一次"连续失败邮件"的排查，最后发现三层问题叠在一起。记下来避免重犯。
+
+### 1. 先拿证据，再下结论
+
+最初没有 Actions 读权限，我用排除法推断成"runner 的系统 Chrome 漂移导致 WebGL 不可用"，还在结论里写了"高置信"。拿到 job 日志后立刻被证伪——WebGL 正常，坏的是最后一条断言。没有日志就宣称"高置信"是有害的，它会让人照着错误方向改代码。现在的做法：CI 失败先拉 job 日志（PAT 需要 `Actions: Read`），再谈根因。
+
+### 2. 虚拟时钟下 `tick ≠ 时间`
+
+`scripts/browser-v2.mjs` 用 Playwright 的 `clock.runFor` 推进虚拟时间，而 `src/ui/camera.ts` 的遮挡 hold 是真实时间概念（`holdUntil = now + 120`，120ms）。`atTick(tick + 8)` 在虚拟时钟上要 132ms，已经越过 120ms 窗口；改成 `atTick(tick + 5)` 是 82ms，稳在窗口内。**凡是"等 N 个 tick 再断言"的地方，都要先算这 N 个 tick 折合多少毫秒，确认没越过被测的时间阈值。** 采样窗口本身也要断言（`holdMs < 115`），否则以后有人调大 tick 数会再次踩界。
+
+### 3. 同一个 sha 一红一绿就是 flaky
+
+run 111（push）红、run 112（pull_request）绿，sha 完全相同。看到这个组合先判定为时序/环境不稳定，不要去 diff 业务代码。判据：**同 sha 不同结论 → 非确定性；不同 sha 同结论 → 真回归。**
+
+### 4. `ubuntu-latest` 会漂移
+
+`runs-on: ubuntu-latest` 已解析到 ubuntu 26.04，而 `playwright-core@1.56.1` 的浏览器下载器不认识它，直接报 `Playwright does not support chromium on ubuntu26.04-x64`。涉及浏览器/驱动的 job 固定 `runs-on: ubuntu-24.04`，并把浏览器版本锁到依赖自带的 Chromium（装机失败时回落系统浏览器，不拖红 job）。
+
+### 5. 测试不接进 `npm test` 就等于没上电
+
+`test/ai/difficulty.mjs`、`test/ai/spear-openings.mjs` 写得再细，只要不在 `package.json` 的 `test` 链里，CI 就不会执行，护栏只在本机有效。**新增测试必须同时改 `test` 脚本。** 本轮已把两条接进链里。
+
+### 6. 断言要防止"自我实现"
+
+`createOpponents()` 与 `createOpponents(undefined, "standard")` 是同义反复；"合并后同一 actor 只有一条决策"在前置过滤已保证不相交时也恒真。判断办法是变异测试：**把实现故意改坏，看测试是否变红**。改坏了还绿，说明这条断言没有在验证任何东西。
