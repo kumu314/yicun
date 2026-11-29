@@ -118,6 +118,8 @@ export type CombatRules = Readonly<{
   guardSweepDamage: number;
   /** 原地直刺的伤害倍率；1 = 关闭衰减（#68 的对照开关）。 */
   stationaryThrustScale: number;
+  /** 玩家直刺的基础伤害倍率；1 = 与兵器表一致（#68 难度档用 34/52）。 */
+  playerThrustScale: number;
 }>;
 
 export const standardRules: CombatRules = {
@@ -127,6 +129,7 @@ export const standardRules: CombatRules = {
   threatDamage,
   guardSweepDamage,
   stationaryThrustScale: stationaryThrust.scale,
+  playerThrustScale: 1,
 };
 
 export function createCombatEngine(
@@ -138,6 +141,7 @@ export function createCombatEngine(
   const threat = rules.threatDamage;
   const guardSweep = rules.guardSweepDamage;
   const thrustScale = rules.stationaryThrustScale;
+  const playerThrust = rules.playerThrustScale;
   const stillWindow = stationaryThrust.window;
   const engine: BattleEngine<CombatState> = {
     start(setup: EncounterSetup): CombatState {
@@ -400,11 +404,16 @@ export function createCombatEngine(
               continue;
             // 实体柱挡住的近战同样落空：命中与箭矢共用同一条视线判断。
             if (obscured(player.position, enemy.position)) continue;
-            // 原地直刺按衰减后的伤害结算；hit 事件的形状与语义不变，只是 damage 更小。
+            // 难度档先压基础直刺伤害，再叠原地刺衰减；两档都是 1 时与兵器表逐事件一致。
+            // hit 事件的形状与语义不变，只是 damage 更小。
+            const base =
+              playerThrust !== 1 && spec.kind === "thrust"
+                ? Math.round(spec.damage * playerThrust)
+                : spec.damage;
             const power =
               thrustScale < 1 && strike.still && spec.kind === "thrust"
-                ? Math.round(spec.damage * thrustScale)
-                : spec.damage;
+                ? Math.round(base * thrustScale)
+                : base;
             const damage = Math.min(power, enemy.hp);
             enemy.hp -= damage;
             strike = { ...strike, hitIds: [...strike.hitIds, enemy.id] };

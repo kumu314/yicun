@@ -350,13 +350,17 @@ footer p {
 }
 @media (pointer: coarse) {
   .touch-pad {
-    display: block;
+    /* 只在 mode === "play" 时显示：准备/暂停/结算界面不能有任何热区盖住面板按钮。 */
+    display: none;
     position: fixed;
     inset: 0;
     z-index: 20;
     pointer-events: none;
     /* 安全区：避开刘海/圆角/底部指示条 */
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  body[data-mode="play"] .touch-pad {
+    display: block;
   }
   /* 固定式摇杆：168px 热区，触发快；内缩避开圆角。 */
   .touch-pad .touch-stick {

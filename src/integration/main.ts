@@ -15,9 +15,10 @@ import { mountTouch } from "../ui/touch";
 import { battleSound } from "../ui/battle-sound";
 import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
-import { combatEngine as engine } from "../engine/index.ts";
+import { createCombatEngine } from "../engine/index.ts";
 import { gap, yawTo } from "../engine/geometry.ts";
 import { createOpponents } from "../ai/opponents.ts";
+import { rulesFor, tierOf, type DifficultyId } from "../ai/difficulty.ts";
 import { recapBattle } from "../report/recap.ts";
 import encounterReplays from "../../fixtures/v2/encounters.json";
 
@@ -51,6 +52,7 @@ async function boot() {
   const stage = await makeStage(canvas);
   const sound = battleSound();
   const challenge = el<HTMLSelectElement>("challenge");
+  const difficulty = el<HTMLSelectElement>("difficulty");
   const loadout = el("loadout");
   const trace = el("trace");
   const fixedButton = el<HTMLButtonElement>("fixed-view");
@@ -69,9 +71,15 @@ async function boot() {
     return { encounterId, seed: encounters[encounterId].seed, weapons };
   }
   let setup = readSetup();
+  let engine = createCombatEngine();
   let state = engine.start(setup);
   let decide = createOpponents();
   let mode: "ready" | "play" | "paused" | "ended" = "ready";
+  function setMode(next: typeof mode) {
+    mode = next;
+    // 触控层只在 play 挂载（样式里按 body[data-mode] 显示），准备/暂停/结算界面不能有热区。
+    document.body.dataset.mode = next;
+  }
   let strikeYaw = 0;
   let strikeWeapon: WeaponId = "sword";
   let lockId: ActorId | null = null;
@@ -102,13 +110,17 @@ async function boot() {
   }
   function reset() {
     clear();
+    // 难度档同时决定玩家侧规则与敌人决策；切档等于重开，引擎规则在闭包里不能热改。
+    // 回放用的是按简单档录制的固定输入，必须沿用该档，否则与录像错位。
+    const tier = tierOf(replay ? "standard" : (difficulty.value as DifficultyId));
+    engine = createCombatEngine(rulesFor(tier.id));
     setup = readSetup();
     state = engine.start(setup);
-    decide = createOpponents();
+    decide = createOpponents(undefined, tier.id);
     replayCursor = 0;
     history.length = 0;
     delete trace.dataset.events;
-    mode = "ready";
+    setMode("ready");
     lockId = null;
     cameraMode = "rear";
     input.aimAt(engine.view(state).player.yaw);
@@ -137,7 +149,7 @@ async function boot() {
   function pause() {
     if (mode !== "play") return;
     clear();
-    mode = "paused";
+    setMode("paused");
     panel("歇手", "继续后从同一刻交手。", "继续对练");
   }
   function begin() {
@@ -146,7 +158,7 @@ async function boot() {
     void sound.unlock().then(() => {
       if (entering) sound.play("entry");
     });
-    mode = "play";
+    setMode("play");
     clear();
     el("panel").hidden = true;
     canvas.focus();
@@ -156,6 +168,7 @@ async function boot() {
   fixedButton.onclick = () => selectFixedView(!fixedView);
   el("sound").onclick = () => el("sound").setAttribute("aria-pressed", String(sound.toggle()));
   challenge.addEventListener("change", reset);
+  difficulty.addEventListener("change", reset);
   loadout.addEventListener("change", reset);
   el("debug").onclick = () => {
     trace.hidden = !trace.hidden;
@@ -284,7 +297,7 @@ async function boot() {
     const view = engine.view(state);
     if (lockId && !lockedTarget(view)) lockId = null;
     if (view.outcome !== "running") {
-      mode = "ended";
+      setMode("ended");
       clear();
       trace.dataset.events = JSON.stringify(history);
       const recap = recapBattle(view, history);
