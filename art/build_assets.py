@@ -123,48 +123,12 @@ def skin(obj, joint):
     return obj
 
 
-def envelope(name, rings, finish, joint, sides=10):
-    # Each ring has its own centre and radii so the clothes can hang off the shell.
-    vertices = [(x + math.cos(2 * math.pi * step / sides) * a,
-                 y + math.sin(2 * math.pi * step / sides) * b, z)
-                for x, y, z, a, b in rings for step in range(sides)]
-    faces = [tuple(reversed(range(sides)))]
-    for line in range(len(rings) - 1):
-        for step in range(sides):
-            a = line * sides + step
-            b = line * sides + (step + 1) % sides
-            faces.append((a, b, b + sides, a + sides))
-    end = (len(rings) - 1) * sides
-    faces.append(tuple(range(end, end + sides)))
-    return skin(mesh(name, vertices, faces, body_art, finish), joint)
+from runpy import run_path
 
-
-envelope("split_coat", [(0, 0.01, 0.53, .25, .15), (0, 0, 0.82, .2, .13),
-                        (0, 0, 0.91, .17, .11)], coat, "hips")
-envelope("jacket", [(0, 0, 0.82, .19, .13), (0, 0, 1.15, .25, .14),
-                    (0, 0, 1.26, .12, .11)], coat, "spine")
-envelope("sash", [(0, 0, .81, .201, .137), (0, 0, .88, .193, .135)], cinnabar, "hips")
-skin(mesh("crossed_lapel", [(-.16,-.119,1.19),(-.095,-.136,1.24),(.108,-.129,.86),
-           (.025,-.146,.86),(.142,-.124,1.19),(.086,-.15,1.24),(-.045,-.14,1.04),
-           (.01,-.153,.998)], [(0,1,2,3), (4,5,6,7)], body_art, cloth), "spine")
-envelope("head", [(0, 0, 1.24, .087, .08), (0, -.015, 1.33, .123, .109),
-                  (0, 0, 1.49, .11, .10), (0, 0, 1.55, .07, .07)], cloth, "head")
-envelope("scarf", [(0, .008, 1.255, .127, .105), (0, .008, 1.325, .135, .112)], fold, "head")
-envelope("travellers_hat", [(0, 0, 1.49, .40, .345), (0, 0, 1.53, .40, .345),
-                           (0, .01, 1.71, .085, .075), (0, .01, 1.72, .045, .042)], wicker, "head", 16)
-envelope("hat_binding", [(0, 0, 1.485, .403, .348), (0, 0, 1.505, .403, .348)], ink, "head", 16)
+build_traveller = run_path(str(ROOT / "art" / "traveller_model.py"))["build_traveller"]
+build_traveller(body_art, rig, mesh, skin, pigment, coat, fold, ink, cloth, cinnabar)
 
 for side, sign in [("L", -1), ("R", 1)]:
-    x = sign * .13
-    envelope("trouser." + side, [(x, 0, .34, .084, .09), (x, 0, .76, .097, .09)], fold, "thigh." + side)
-    envelope("boot." + side, [(x, -.04, .03, .09, .155), (x, -.05, .105, .092, .145),
-                             (x, .005, .44, .073, .083)], ink, "shin." + side)
-    envelope("upper_sleeve." + side, [(sign*.31, -.032, 1.0, .087, .091),
-                 (sign*.239, 0, 1.235, .106, .11)], coat, "upper." + side)
-    envelope("folded_cuff." + side, [(sign*.30, -.14, .973, .075, .137),
-                (sign*.30, -.13, 1.1, .075, .132)], fold, "fore." + side)
-    envelope("glove." + side, [(sign*.29, -.229, .983, .055, .077),
-                (sign*.29, -.229, 1.081, .056, .076)], cloth, "hand." + side)
     socket = empty("weapon_socket_" + side.lower(), body_art)
     socket.parent = rig
     socket.parent_type = "BONE"
@@ -353,20 +317,27 @@ def export(objects, path, with_animation=False):
 
 
 def batch(name, objects, art, with_skin=False):
-    vertices, faces, bindings = [], [], {}
+    vertices, faces, bindings, smoothing = [], [], {}, []
     for obj in objects:
         offset = len(vertices)
         vertices.extend(tuple(obj.matrix_world @ vertex.co) for vertex in obj.data.vertices)
         faces.extend(tuple(offset + value for value in face.vertices) for face in obj.data.polygons)
         if with_skin:
-            joint = obj.vertex_groups[0].name
-            bindings.setdefault(joint, []).extend(range(offset, len(vertices)))
+            smoothing.extend(face.use_smooth for face in obj.data.polygons)
+            for vertex in obj.data.vertices:
+                for influence in vertex.groups:
+                    joint = obj.vertex_groups[influence.group].name
+                    if influence.weight > 0:
+                        bindings.setdefault((joint, influence.weight), []).append(offset + vertex.index)
     merged = mesh(name, vertices, faces, art, objects[0].data.materials[0])
     if with_skin:
         merged.parent = rig
         merged.modifiers.new("Skeleton", "ARMATURE").object = rig
-        for name, indices in bindings.items():
-            merged.vertex_groups.new(name=name).add(indices, 1, "REPLACE")
+        for (joint, weight), indices in bindings.items():
+            group = merged.vertex_groups.get(joint) or merged.vertex_groups.new(name=joint)
+            group.add(indices, weight, "REPLACE")
+        for poly, smooth in zip(merged.data.polygons, smoothing):
+            poly.use_smooth = smooth
     return merged
 
 
@@ -379,6 +350,14 @@ for obj in body_art.objects:
 character = [obj for obj in body_art.objects if obj.type != "MESH"]
 character += [batch(name, objects, runtime, True) for name, objects in body_batches.items()]
 export(character, "traveller.glb", True)
+character_scene = bpy.data.scenes.new("Traveller")
+character_scene.collection.children.link(body_art)
+character_scene.render.fps = scene.render.fps
+character_scene.frame_end = scene.frame_end
+bpy.data.libraries.write(str(ROOT / "art" / "traveller.blend"), {character_scene}, compress=True)
+bpy.data.scenes.remove(character_scene)
+if os.environ.get("YICUN_CHARACTER_ONLY") == "1":
+    raise SystemExit(0)
 export(arms_art.objects, "arms.glb")
 
 references = {obstacle["id"] for obstacle in COURTYARD["obstacles"]}
