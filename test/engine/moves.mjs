@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { combatEngine as engine } from "../../src/engine/index.ts";
 import { moves } from "../../src/engine/moves.ts";
+import { stationaryThrust } from "../../src/engine/weapons.ts";
 
 // #33 四式原型回放：剑两式（近身快斩 / 横斩）、枪两式（快刺 / 远刺）。
 // 与 test/engine/replay.mjs 分开跑，招式只通过 EncounterSetup.moves 选择，
@@ -88,9 +89,16 @@ for (const move of Object.values(moves)) {
     const hits = playerHits(hitRun);
     assert.equal(hits[0].tick, move.windup, move.id + " 接触步应等于起手步");
     assert.equal(hits[0].damage, move.damage, move.id + " 伤害应与表一致");
+    // 这套输入是原地连刺：#68 之后，直刺的第二刺按「原地刺」结算（×0.6），横扫不受影响。
+    const expected = hits.map((_, index) =>
+      index > 0 && move.kind === "thrust"
+        ? Math.round(move.damage * stationaryThrust.scale)
+        : move.damage,
+    );
+    assert.deepEqual(hits.map((hit) => hit.damage), expected, move.id + " 每刺伤害应可核");
     assert.equal(
       hitRun.view.enemies[0].hp,
-      100 - move.damage * hits.length,
+      100 - expected.reduce((sum, damage) => sum + damage, 0),
       move.id + " 两招扣血应可核",
     );
 
@@ -297,9 +305,13 @@ for (const move of Object.values(moves)) {
     "起手时冻结招式",
   );
   const hits = playerHits(run);
+  // 这套输入也是原地出招：第二刺（枪）按「原地刺」结算（#68），剑招与计时不受影响。
   assert.deepEqual(
     hits.map((event) => [event.tick, event.damage]),
-    [[4, moves["sword-quick"].damage], [22, moves["spear-quick"].damage]],
+    [
+      [4, moves["sword-quick"].damage],
+      [22, Math.round(moves["spear-quick"].damage * stationaryThrust.scale)],
+    ],
     "两招各自按起手时的招式结算",
   );
   assert.ok(run.events.some((event) => event.kind === "equip" && event.weapon === "spear"), "换兵器仍要记事件");

@@ -21,6 +21,7 @@ import { blocksLine, clearWalk, slideWalk, yard } from "./yard.ts";
 import { advanceArrow, launchArrow, type Arrow } from "./projectiles.ts";
 import {
   guardSweepDamage,
+  stationaryThrust,
   threatDamage,
   threatShapes,
   tuning,
@@ -35,6 +36,8 @@ export type Strike = Readonly<{
   startTick: number;
   yaw: number;
   hitIds: readonly ActorId[];
+  // 起手步冻结的「原地刺」标记：与 yaw 一样，之后移动不改变这一刺的伤害口径。
+  still: boolean;
 }>;
 
 export type EnemyState = {
@@ -74,6 +77,8 @@ export type CombatState = Readonly<{
   projectiles: readonly Arrow[];
   seq: number;
   attackSeq: number;
+  // 最近 stationaryThrust.window + 1 步的落点，用于判「原地刺」。
+  trail: readonly VecXZ[];
 }>;
 
 type Body<T> = T extends unknown ? Omit<T, "id" | "tick" | "actorId"> : never;
@@ -111,6 +116,8 @@ export type CombatRules = Readonly<{
   idleDodgeSign: 1 | -1;
   threatDamage: typeof threatDamage;
   guardSweepDamage: number;
+  /** 原地直刺的伤害倍率；1 = 关闭衰减（#68 的对照开关）。 */
+  stationaryThrustScale: number;
 }>;
 
 export const standardRules: CombatRules = {
@@ -119,6 +126,7 @@ export const standardRules: CombatRules = {
   idleDodgeSign: 1,
   threatDamage,
   guardSweepDamage,
+  stationaryThrustScale: stationaryThrust.scale,
 };
 
 export function createCombatEngine(
@@ -129,6 +137,8 @@ export function createCombatEngine(
   const idleDodgeSign = rules.idleDodgeSign;
   const threat = rules.threatDamage;
   const guardSweep = rules.guardSweepDamage;
+  const thrustScale = rules.stationaryThrustScale;
+  const stillWindow = stationaryThrust.window;
   const engine: BattleEngine<CombatState> = {
     start(setup: EncounterSetup): CombatState {
       if (!setup.weapons.length) throw Error("至少携带一件兵器");
@@ -184,6 +194,7 @@ export function createCombatEngine(
         projectiles: [],
         seq: 0,
         attackSeq: 0,
+        trail: [{ ...pose.position }],
       };
     },
 
@@ -301,6 +312,13 @@ export function createCombatEngine(
         });
       }
       player.yaw = input.aimYaw;
+      // 起手前 stillWindow 步的净位移；历史不足 3 步时不判「原地刺」，避免首次出手被误伤。
+      const trail = [...state.trail, { ...player.position }].slice(-(stillWindow + 1));
+      const past = trail[Math.max(0, trail.length - 1 - stillWindow)];
+      const standingStill =
+        trail.length >= 4 &&
+        Math.hypot(player.position.x - past.x, player.position.z - past.z) <
+          stationaryThrust.epsilon;
 
       // 3. 消费 C 的提案。失效的落点与过期意图直接忽略。
       const spent: string[] = [...state.spentIntents];
@@ -382,7 +400,12 @@ export function createCombatEngine(
               continue;
             // 实体柱挡住的近战同样落空：命中与箭矢共用同一条视线判断。
             if (obscured(player.position, enemy.position)) continue;
-            const damage = Math.min(spec.damage, enemy.hp);
+            // 原地直刺按衰减后的伤害结算；hit 事件的形状与语义不变，只是 damage 更小。
+            const power =
+              thrustScale < 1 && strike.still && spec.kind === "thrust"
+                ? Math.round(spec.damage * thrustScale)
+                : spec.damage;
+            const damage = Math.min(power, enemy.hp);
             enemy.hp -= damage;
             strike = { ...strike, hitIds: [...strike.hitIds, enemy.id] };
             emit("player", {
@@ -442,6 +465,7 @@ export function createCombatEngine(
           startTick: tick,
           yaw: input.aimYaw,
           hitIds: [],
+          still: standingStill,
         };
         bufferedAttackAt = -1;
         if (moveId)
@@ -567,6 +591,7 @@ export function createCombatEngine(
           projectiles: flying,
           seq: state.seq + events.length,
           attackSeq,
+          trail,
         },
         events,
       };

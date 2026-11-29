@@ -87,6 +87,11 @@ export const threatDamage: Record<"thrust" | "sweep" | "shot", number> = {
 };
 export const guardSweepDamage = 48;
 
+// #68：站桩直刺衰减。起手前 window 步的净位移不足 epsilon 米时，
+// 这一刺按静止目标结算（52 → 31），让「站着连刺两下」不再能跳过读招与走位。
+// 判定在起手步冻结（与 yaw、招式计时同一处），之后移动不改变这一刺的伤害。
+export const stationaryThrust = { scale: 0.6, window: 8, epsilon: 0.02 } as const;
+
 export const tuning = {
   playerSpeed: 0.075,
   enemySpeed: 0.05,
