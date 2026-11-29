@@ -156,3 +156,32 @@ run 111（push）红、run 112（pull_request）绿，sha 完全相同。看到�
 ### 6. 断言要防止"自我实现"
 
 `createOpponents()` 与 `createOpponents(undefined, "standard")` 是同义反复；"合并后同一 actor 只有一条决策"在前置过滤已保证不相交时也恒真。判断办法是变异测试：**把实现故意改坏，看测试是否变红**。改坏了还绿，说明这条断言没有在验证任何东西。
+
+## 2026-11-29 发布包自包含回归（E · #72）
+
+四兵器与 550 KB 人物入库后，重新验一次 `npm run build` 的单文件产物。
+
+### 构建读数
+
+```
+dist/index.html  3,129,914 字节（gzip 768 KB）
+✓ 582 modules transformed
+```
+
+### 静态自包含
+
+| 检查 | 结果 |
+|---|---|
+| 外部 `<script src>` / `<link href>` / `<img src>` | 0 |
+| `data:...;base64` 内联资源 | 7（GLB 3 件 + 字体等） |
+| 产物里的 `http(s)://` 字符串 | 7，全部是 Babylon 的默认 CDN 常量、KTX2 decoder 默认地址与文档链接，启动路径不请求 |
+| 相对资源引用 | 仅 `"./"`（`import.meta.url` 同源基址） |
+
+### 渲染
+
+`scripts/browser-v2.mjs` 默认就是 `file://` + `offline`，CI 的 graybox job（bundled Chromium + SwiftShader）在 run 136 跑通四条路线：决斗 @51 过关、pair-spear 273 步、four-sword-spear 320 步、four-bow-whip 625 步，全部无伤、事件流与三机位一致。这条就是"离线双击"的机器等价物。
+
+### 边界（别当成验过）
+
+- 本沙箱的系统 Chrome 144 在 headless 下拿不到 WebGL（`Error: WebGL not supported`），bundled Chromium 在本机也起不来 GL，所以**画面没有经过人眼确认**。渲染证据只有 CI 的软渲染结果。
+- 真实显卡下的帧时间仍未测。`dist` 3.13 MB 里有 550 KB 人物 + 30 KB 兵器，解压与首帧开销需要有 GPU 的机器报数；v2 目前没有性能预算，这一项挂在 #23 的验收里。
