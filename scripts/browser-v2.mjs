@@ -1,25 +1,30 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 
-const executablePath =
-  process.env.CHROME_PATH ||
-  [
-    "C:/Program Files/Google/Chrome/Application/chrome.exe",
-    "/usr/bin/google-chrome",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  ].find(existsSync);
-if (!executablePath)
-  throw Error("Set CHROME_PATH to a desktop Chromium executable");
+// 默认用 playwright-core 自带的 Chromium：版本与 lock 的 1.56.1 精确匹配，
+// 且随包分发 SwiftShader，不依赖 runner 上会自动升级的系统 google-chrome。
+// 之前固定取系统 Chrome，runner 升到 144 后 headless 下拿不到 WebGL，
+// 页面 boot 中断，整条灰盒测试变红，失败信息只剩一句 waitFor 超时。
+// 本地想改用系统浏览器时设 CHROME_PATH 覆盖（路径不存在会直接报错，早失败）。
+const executablePath = process.env.CHROME_PATH || undefined;
 const browser = await chromium.launch({
-  executablePath,
+  ...(executablePath ? { executablePath } : {}),
   headless: true,
   args: process.env.GAME_HARDWARE === "1"
     ? []
-    : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    : [
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--use-angle=swiftshader",
+        "--enable-unsafe-swiftshader",
+      ],
 });
+console.log(
+  `browser ${browser.version()} (${executablePath ? "CHROME_PATH=" + executablePath : "bundled chromium"})`,
+);
 try {
   const errors = [];
   const freshPage = async (viewport = { width: 1100, height: 680 }) => {
@@ -40,8 +45,22 @@ try {
   const gameUrl = process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href;
   const openGame = async (url) => {
     await page.goto(url);
-    await page.locator("#stage[data-ready=true]").waitFor({ timeout: 15000 }).catch((error) => {
-      throw Error(error.message + "\n" + errors.join("\n"), { cause: error });
+    await page.locator("#stage[data-ready=true]").waitFor({ timeout: 15000 }).catch(async (error) => {
+      // 启动失败时把「WebGL 是否可用」一并打出来：灰盒测试九成红在这一条上，
+      // 只报一个 waitFor 超时没法判断是缺 GL、缺依赖还是断言真的坏了。
+      const webgl = await page
+        .evaluate(() => {
+          const canvas = document.createElement("canvas");
+          const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+          return gl ? gl.getParameter(gl.RENDERER) : null;
+        })
+        .catch(() => null);
+      throw Error(
+        error.message +
+          "\nWebGL: " + (webgl ?? "unavailable") +
+          "\nPage errors:\n" + (errors.join("\n") || "(none)"),
+        { cause: error },
+      );
     });
   };
   await openGame(gameUrl);
