@@ -1,5 +1,11 @@
 name: v2 integration
-on: [push, pull_request]
+# push 只在 main 上跑；分支的每次提交交给 pull_request 触发。
+# 之前 on: [push, pull_request] 会让同一个提交跑两遍（push + pull_request），
+# 失败时一次发两封邮件，看起来像「连续失败」（见 run 111 红 / run 112 绿，同 sha）。
+on:
+  push:
+    branches: [main]
+  pull_request:
 jobs:
   graybox:
     runs-on: ubuntu-latest
@@ -12,4 +18,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: CHROME_PATH="$(command -v google-chrome)" node scripts/browser-v2.mjs
+      # 浏览器版本锁定：用 playwright-core 自带的 Chromium（与 lock 的 1.56.1 精确匹配，
+      # 随包分发 SwiftShader），不再依赖 runner 上会自动升级的系统 google-chrome
+      # （已漂到 158）。这样渲染行为可复现，不受镜像更新影响。
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.56.1-chromium
+      - run: node node_modules/playwright-core/cli.js install chromium
+      - run: node --version && node scripts/browser-v2.mjs
