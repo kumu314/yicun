@@ -43,20 +43,22 @@ type PlayTierSpec = Readonly<{
   ai: DifficultyId;
   /** 敌人单次伤害；简单档压到「四下才死」，让玩家有试错余地。 */
   threat: { thrust: number; sweep: number; shot: number };
+  /** 闪步冷却（步）。tick 率降到 30 后 30 步 = 1 秒，简单档压到 14 步（约 0.47 秒）。 */
+  dodge: number;
   guardSweep: number;
 }>;
 const PLAY_TIERS: Record<PlayTier, PlayTierSpec> = {
   easy: {
     label: "简单", hint: "敌人出手慢·四下才死", thrust: 1, still: 1, recover: 34, ai: "relaxed",
-    threat: { thrust: 26, sweep: 14, shot: 12 }, guardSweep: 24,
+    threat: { thrust: 26, sweep: 14, shot: 12 }, guardSweep: 24, dodge: 14,
   },
   standard: {
     label: "标准", hint: "敌人正常·原地刺×0.6", thrust: 1, still: 0.6, recover: 20, ai: "standard",
-    threat: { thrust: 40, sweep: 20, shot: 16 }, guardSweep: 36,
+    threat: { thrust: 40, sweep: 20, shot: 16 }, guardSweep: 36, dodge: 30,
   },
   hard: {
     label: "难", hint: "直刺34·两下就死", thrust: 34 / 52, still: 1, recover: 12, ai: "standard",
-    threat: { thrust: 52, sweep: 24, shot: 20 }, guardSweep: 48,
+    threat: { thrust: 52, sweep: 24, shot: 20 }, guardSweep: 48, dodge: 30,
   },
 };
 const requestedTier = new URLSearchParams(window.location.search).get("d");
@@ -72,6 +74,7 @@ const engine = createCombatEngine({
   enemyRecover: playTier.recover,
   threatDamage: playTier.threat,
   guardSweepDamage: playTier.guardSweep,
+  dodgeCooldown: playTier.dodge,
 });
 
 (function mountPlaytestBar() {

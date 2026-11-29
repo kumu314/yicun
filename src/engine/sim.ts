@@ -120,6 +120,9 @@ export type CombatRules = Readonly<{
   stationaryThrustScale: number;
   /** 直刺基础伤害倍率；1 = 52，34/52 还原 #48 之前的数值（试玩档位用）。 */
   playerThrustScale: number;
+  /** 闪步冷却（步）。缺省沿用 tuning.dodgeCooldown；试玩简单档把它压短，
+      否则 tick 率降到 30 后一次闪要等 1 秒，玩家会觉得「闪不动」。 */
+  dodgeCooldown?: number;
 }>;
 
 export const standardRules: CombatRules = {
@@ -130,6 +133,7 @@ export const standardRules: CombatRules = {
   guardSweepDamage,
   stationaryThrustScale: stationaryThrust.scale,
   playerThrustScale: 1,
+  dodgeCooldown: tuning.dodgeCooldown,
 };
 
 export function createCombatEngine(
@@ -142,6 +146,7 @@ export function createCombatEngine(
   const guardSweep = rules.guardSweepDamage;
   const thrustScale = rules.stationaryThrustScale;
   const playerThrust = rules.playerThrustScale;
+  const dodgeCooldown = rules.dodgeCooldown ?? tuning.dodgeCooldown;
   const stillWindow = stationaryThrust.window;
   const engine: BattleEngine<CombatState> = {
     start(setup: EncounterSetup): CombatState {
@@ -300,7 +305,7 @@ export function createCombatEngine(
             x: idleDodgeSign * Math.sin(input.aimYaw),
             z: idleDodgeSign * Math.cos(input.aimYaw),
           };
-        player.dodgeReadyAt = tick + tuning.dodgeCooldown;
+        player.dodgeReadyAt = tick + dodgeCooldown;
         player.dodgeUntil = tick + tuning.dodgeTicks;
         player.dodgeOrigin = { ...player.position };
         player.position = slideWalk(player.position, {
