@@ -8,6 +8,9 @@ const routes = JSON.parse(
   readFileSync(new URL("../../fixtures/v2/encounters.json", import.meta.url), "utf8"),
 );
 const FROZEN_NOHIT = { "pair-spear": 348, "four-sword-spear": 360, "four-bow-whip": 625 };
+// #48：直刺 34 → 52 后枪两连刺更早打满血量，前两条回放在到达 throughTick 前就结束。
+// 上面是「按固定输入跑到 throughTick」的步数，下面是战斗真正结束的步（end 事件步号）。
+const FROZEN_END = { "pair-spear": 272, "four-sword-spear": 319, "four-bow-whip": 624 };
 
 let checks = 0;
 function ok(cond, msg) {
@@ -22,13 +25,16 @@ function replay(engine, route) {
   const inputs = new Map(route.inputs.map((f) => [f.tick, f]));
   let frame = inputs.get(0);
   assert(frame, "replay has an initial input");
+  let endTick = null;
   for (let tick = 0; tick <= route.throughTick; tick++) {
     const fresh = inputs.get(tick);
     frame = { ...(fresh ?? frame), tick, edges: fresh?.edges ?? [] };
-    state = engine.step(state, frame, decide(engine.enemyView(state))).state;
+    const result = engine.step(state, frame, decide(engine.enemyView(state)));
+    state = result.state;
+    for (const event of result.events) if (event.kind === "end") endTick = event.tick;
   }
   const v = engine.view(state);
-  return { outcome: v.outcome, tick: v.tick, hp: v.player.hp };
+  return { outcome: v.outcome, tick: v.tick, hp: v.player.hp, endTick };
 }
 
 // 站桩：玩家不动不出招，跑到落败或到 untilTick 为止。
@@ -81,13 +87,16 @@ function counter(engine) {
   return { outcome: v.outcome, tick: v.tick, hp: v.player.hp, hits };
 }
 
-// 1. 默认档冻结基线：三条遭遇无伤，步数逐一对上 348/360/625。
+// 1. 默认档冻结基线：三条遭遇无伤，步数逐一对上 348/360/625，战斗结束步对上 #48 后的读数。
 for (const route of routes) {
   const r = replay(combatEngine, route);
   ok(r.outcome === "win" && r.hp === 100 && r.tick === FROZEN_NOHIT[route.id],
     `${route.id}：默认档应无伤 win 于 ${FROZEN_NOHIT[route.id]} 步，实际 ${JSON.stringify(r)}`);
+  ok(r.endTick === FROZEN_END[route.id],
+    `${route.id}：应在第 ${FROZEN_END[route.id]} 步结束（#48 枪伤 52 提前），实际 ${r.endTick}`);
 }
-console.log("training: default engine keeps frozen no-hit replays 348 / 360 / 625");
+console.log("training: default engine keeps frozen no-hit replays 348 / 360 / 625 " +
+  `(fight ends @${Object.values(FROZEN_END).join(" / @")})`);
 
 // 2. 训练档规则值确实更宽容（更长恢复 + 更低威胁伤害），且不改默认档规则。
 ok(trainingRules.enemyRecover > standardRules.enemyRecover, "训练档敌人恢复步数应更长");

@@ -398,13 +398,8 @@ try {
   await page.mouse.click(640, 370);
   await atTick(40);
   await page.keyboard.up("w");
-  await atTick(61);
-  await page.keyboard.down("s");
-  await atTick(67);
-  await page.keyboard.up("s");
-  await atTick(78);
-  await page.mouse.click(640, 370);
-  await atTick(90);
+  // #48：直刺 34 → 52 后两连刺在敌人第二次出手前结束，本局第 51 步过关（原 90）。
+  await atTick(51);
   assert.equal(await page.locator("#headline").innerText(), "过关");
   assert.equal(await page.locator("#hp").innerText(), "100");
   assert.match(await page.locator("#copy").innerText(), /无伤/);
@@ -460,6 +455,9 @@ try {
   console.log("Side and rear warnings PASS right saber, rear archer, expired sweep cleared");
 
   const routes = JSON.parse(readFileSync(new URL("../fixtures/v2/encounters.json", import.meta.url), "utf8"));
+  // #48 直刺 34 → 52 之后，枪的两连刺更早打满敌人血量，前两条回放在到达 throughTick 前就结束，
+  // 渲染循环在结束后停步。这里按实际结束步 +1 冻结（读数见 docs/v2/A-combat.md）。
+  const REPLAY_END = { "pair-spear": 273, "four-sword-spear": 320, "four-bow-whip": 625 };
   const advanceReplay = async (target) => {
     for (let n = 0; (await tick()) + 12 < target && n < Math.ceil(target / 8) + 2; n++) {
       // Fixed inputs still consume each simulation tick under the render loop's 200 ms cap.
@@ -482,7 +480,7 @@ try {
     if (route.setup.encounterId === "pair") {
       await page.keyboard.press("q");
       const cameras = new Set();
-      for (const checkpoint of [18, 72, 127, 190, 250, 345]) {
+      for (const checkpoint of [18, 72, 127, 190, 250, 270]) {
         if (switching) await page.keyboard.press("v");
         await advanceReplay(checkpoint);
         const lines = (await trace()).split("\n");
@@ -494,7 +492,7 @@ try {
       }
       assert.equal(cameras.size, switching ? 3 : 1);
     }
-    await advanceReplay(route.throughTick + 1);
+    await advanceReplay(REPLAY_END[route.id]);
     assert.equal(await page.locator("#headline").innerText(), "过关");
     assert.equal(await page.locator("#hp").innerText(), "100");
     assert.match(await page.locator("#copy").innerText(), /无伤/);
@@ -509,7 +507,7 @@ try {
       assert.deepEqual(await playReplay(route, true), baseline);
       console.log(`Camera invariance PASS 6 snapshots, ${baseline.events.length} identical events across 3 cameras`);
     }
-    console.log(`${route.id} rendered to a no-damage victory in ${route.throughTick + 1} ticks`);
+    console.log(`${route.id} rendered to a no-damage victory in ${REPLAY_END[route.id]} ticks`);
   }
   assert.deepEqual(errors, []);
   console.log(
