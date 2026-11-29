@@ -54,6 +54,21 @@ async function main() {
   // 挂点/武器原点对齐检查：arms 的握把原点应对到挂点
   armSet.sword.parent = figure.socket;
   armSet.spear.parent = figure.socket;
+  // #51：四兵器同场。鞭挂右手（与剑/枪错位摆放便于目视），弓挂左手（bow_draw 左手持弓右手拉弦）。
+  const byName = (suffix: string) => {
+    const node = scene.transformNodes.find((n) => n.name.endsWith("/" + suffix));
+    if (!node) throw Error("Missing arms node: " + suffix);
+    return node;
+  };
+  const whip = byName("whip");
+  const bow = byName("bow");
+  const socketL = byName("weapon_socket_l");
+  whip.parent = figure.socket;
+  whip.position = new Vector3(-0.07, 0, 0.05);
+  armSet.sword.position = new Vector3(0, 0, 0.02);
+  armSet.spear.position = new Vector3(0.07, 0, 0.05);
+  bow.parent = socketL;
+  bow.position = new Vector3(0, 0, 0.03);
 
   const skel = figure.meshes.map((m) => m.skeleton).find(Boolean);
   const bone = (name: string): Bone | undefined =>
@@ -77,6 +92,7 @@ async function main() {
         handR: bone("hand.R") ? P(bone("hand.R")!) : null,
         handL: bone("hand.L") ? P(bone("hand.L")!) : null,
         sockR: P(figure.socket),
+        sockL: P(socketL),
         root: skel?.bones[0] ? P(skel.bones[0]) : null,
       };
     }
@@ -85,6 +101,8 @@ async function main() {
       range: seg.range,
       socketGapR: +dist(frames[a].sockR as number[], frames[a].handR as number[]).toFixed(4),
       socketGapR_mid: +dist(frames[mid].sockR as number[], frames[mid].handR as number[]).toFixed(4),
+      socketGapL: +dist(frames[a].sockL as number[], frames[a].handL as number[]).toFixed(4),
+      socketGapL_mid: +dist(frames[mid].sockL as number[], frames[mid].handL as number[]).toFixed(4),
       handRAmplitude: +dist(frames[a].handR as number[], frames[mid].handR as number[]).toFixed(4),
       stepSlide: name === "step" && frames[a].root && frames[z].root
         ? +Math.hypot(
@@ -95,6 +113,43 @@ async function main() {
       frames,
     };
   }
+  // #51 加密采样：鞭展开有效窗（whip_cast 11–15 帧，右手挂点）与弓放箭窗（bow_draw 17–21 帧，19 帧放箭，左手持弓）。
+  // 动画帧号与模拟 tick 一一对应（art/README.md），此处用 goToFrame 直取精确帧，
+  // 不走 mountFigure.animate 的 progress 换算（该公式为 #40 已签收读数的口径，保持不动）。
+  const rawClip = (suffix: string) => {
+    const g = scene.animationGroups.find((x) => x.name.endsWith("/" + suffix));
+    if (!g) throw Error("Missing clip: " + suffix);
+    g.stop();
+    g.start(false, 1, g.from, g.to);
+    return g;
+  };
+  const dense: Record<string, Record<number, Record<string, number | null>>> = {
+    whipUnfurl: {}, bowRelease: {},
+  };
+  for (const f of [11, 12, 13, 14, 15]) {
+    const g = rawClip("whip_cast");
+    g.goToFrame(f);
+    g.pause();
+    scene.render();
+    dense.whipUnfurl[f] = {
+      socketGapR: +dist(P(figure.socket), P(bone("hand.R")!)).toFixed(4),
+      handR: P(bone("hand.R")!)[1],
+    };
+  }
+  for (const f of [17, 18, 19, 20, 21]) {
+    const g = rawClip("bow_draw");
+    g.goToFrame(f);
+    g.pause();
+    scene.render();
+    dense.bowRelease[f] = {
+      socketGapL: +dist(P(socketL), P(bone("hand.L")!)).toFixed(4),
+      socketGapR: +dist(P(figure.socket), P(bone("hand.R")!)).toFixed(4),
+      handL: P(bone("hand.L")!)[1],
+      handR: P(bone("hand.R")!)[1],
+    };
+  }
+  verdict.whipUnfurl = dense.whipUnfurl;
+  verdict.bowRelease = dense.bowRelease;
   window.__VERDICT = verdict;
   const done = document.getElementById("done");
   if (done) done.textContent = "VERDICT_READY";

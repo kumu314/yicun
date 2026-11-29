@@ -5,7 +5,7 @@
 | 资源 | 主要节点 | 交接信息 |
 | --- | --- | --- |
 | [traveller.glb](../public/assets/v2/traveller.glb) · 138,732 字节 | `traveller_rig`、`weapon_socket_r`、`weapon_socket_l` | 14 个关节，脚底中点为角色原点。不同敌人共用骨架，用衣料颜色和兵器区分 |
-| [arms.glb](../public/assets/v2/arms.glb) · 9,372 字节 | `sword`、`spear` | 握把处为原点，兵刃沿 +Z。鞭和弓由浏览器场景以米制曲线绘制 |
+| [arms.glb](../public/assets/v2/arms.glb) · 30,748 字节 | `sword`、`spear`、`whip`、`bow` | 握把处为原点，兵刃/箭道沿 +Z（#51 起四兵器齐备）。鞭＝木柄+灯黑弧形皮绳+钢梢（全长 ≈1.9 米）；弓＝竹胎弧臂+弦+缠绳（弓臂 ≈1.5 米，弦在 -Y 反侧）。游戏内鞭弓的曲线画法替换接线由后续集成批次处理 |
 | [station.glb](../public/assets/v2/station.glb) · 94,020 字节 | `courtyard`、`portico-east`、`portico-west`、`low-wall`、`portico-beam`、`*-ink-batch` | 场景为米制，Y 向上，+Z 通往门廊。机位间共用模型，远景仅参与渲染 |
 
 | 动作 | Blender 帧 | 引擎对应关系 |
