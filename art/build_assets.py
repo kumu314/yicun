@@ -232,6 +232,58 @@ mesh("spear_leaf", [(-.079,-2.49,0), (0,-2.82,0), (.079,-2.49,0),
      [(0,1,3),(1,2,3),(2,0,3),(1,0,4),(2,1,4),(0,2,4)], arms_art, edge, spear)
 
 
+def tube(name, rings, art, finish, parent=None):
+    # Square-section tube through axis-aligned rings, same corner order as box().
+    # rings: list of ((cx, cy, cz), half) travelling along the section normal.
+    vertices = []
+    for (cx, cy, cz), a in rings:
+        vertices.extend([(cx - a, cy, cz - a), (cx + a, cy, cz - a),
+                         (cx + a, cy, cz + a), (cx - a, cy, cz + a)])
+    faces = [(3, 2, 1, 0)] if len(rings) > 1 else []
+    for line in range(len(rings) - 1):
+        base = line * 4
+        faces.extend([(base + 0, base + 1, base + 5, base + 4),
+                      (base + 1, base + 2, base + 6, base + 5),
+                      (base + 2, base + 3, base + 7, base + 6),
+                      (base + 3, base + 0, base + 4, base + 7)])
+    end = (len(rings) - 1) * 4
+    faces.append(tuple(range(end, end + 4)))
+    return mesh(name, vertices, faces, art, finish, parent)
+
+
+# 软鞭：木柄 + 灯黑皮绳（收势微弯的单根弧管）+ 钢梢。握把原点，鞭身沿 -Y。
+whip = empty("whip", arms_art)
+box("whip_grip", (0,-.11,0), (.036,.26,.036), arms_art, wood, whip)
+box("whip_pommel", (0,.03,0), (.046,.028,.046), arms_art, cinnabar, whip)
+box("whip_ferrule", (0,-.254,0), (.05,.024,.05), arms_art, cinnabar, whip)
+whip_rings = []
+for step in range(13):
+    u = 1 - step / 12          # 沿 +Y 行进（梢→柄），端盖绕向与 box() 一致
+    y = -.28 - 1.32 * u
+    cx, cz = .2 * u * u, .045 * math.sin(u * math.pi)
+    whip_rings.append(((cx, y, cz), .015 - .0085 * u))
+tube("whip_rope", whip_rings, arms_art, ink, whip)
+tip_x, tip_y, tip_z = whip_rings[0][0]
+mesh("whip_tip", [(tip_x-.0065, tip_y, tip_z-.0065), (tip_x+.0065, tip_y, tip_z-.0065),
+                  (tip_x+.0065, tip_y, tip_z+.0065), (tip_x-.0065, tip_y, tip_z+.0065),
+                  (tip_x, tip_y-.13, tip_z)],
+     [(0,1,4),(1,2,4),(2,3,4),(3,0,4)], arms_art, edge, whip)
+
+# 弓：竹胎弧形弓臂（弓腹朝 -Y 射向）+ 弦 + 握把缠绳。握把原点，弓臂沿 Blender Z（导出后竖直）。
+bow = empty("bow", arms_art)
+bow_rings = []
+for step in range(13):
+    u = step / 12
+    z = -.72 + 1.44 * u
+    cy = .10 - .17 * (1 - (z / .72) ** 2)
+    bow_rings.append(((0, cy, z), .011 + .011 * (1 - abs(z) / .72)))
+tube("bow_stave", bow_rings, arms_art, wicker, bow)
+box("bow_string", (0,.098,0), (.006,.014,1.38), arms_art, cloth, bow)
+box("bow_grip_wrap", (0,-.052,0), (.052,.14,.054), arms_art, ink, bow)
+for sign in (-1, 1):
+    box("bow_nock", (0,.104, sign*.706), (.03,.046,.048), arms_art, ink, bow)
+
+
 yard_art = collection("山道驿站 · 米制场景")
 
 
@@ -347,7 +399,7 @@ for obj in list(runtime.objects):
     bpy.data.objects.remove(obj, do_unlink=True)
 bpy.data.collections.remove(runtime)
 
-sword.location.x, spear.location.x = 2.5, 3.2
+sword.location.x, spear.location.x, whip.location.x, bow.location.x = 2.5, 3.2, 3.9, 4.6
 scene.frame_set(1)
 bpy.ops.object.select_all(action="DESELECT")
 rig.select_set(True)
