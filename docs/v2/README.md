@@ -16,7 +16,7 @@
 | D · `lishuyi6899528-stack` | [角色、骨骼动画与水墨资产](D-art.md) | [#12](https://github.com/kumu314/yicun/issues/12) |
 | E · `kumu314` | [接口、集成、试玩与发布](E-integration.md) | [#9](https://github.com/kumu314/yicun/issues/9) |
 
-## 当前状态（2026-11-29）
+## 当前状态（2026-11-30）
 
 首轮五单（#10 / #12 / #13 / #15 与 #11 的键鼠部分）的交付都已合入并验收关闭，只剩 #11 的操作记录待补。二轮把"能跑"推到"能玩"：
 
@@ -29,19 +29,23 @@
 
 当前 `main` 的能力边界：
 
-- `npm test` 覆盖引擎回放、群战回放、工厂零差值、难度档、枪手开局、触控逻辑；三条无伤路线在直刺 52 后分别结束于 272 / 319 / 624 步，仍零受伤。
-- `npm run build` 产出单文件 `dist/index.html`（3.13 MB，gzip 768 KB），GLB 内联，`scripts/browser-v2.mjs` 默认就按 `file://` + offline 跑它。
-- **已知偏差**：直刺 52 之后，5 开场 × 2 起手的枪战站桩全部获胜（原先 10/10 落败 @72）。"必须走位"这条设计基线暂时不成立，由 #68 处理。
+- `npm test` 覆盖引擎回放、群战回放、工厂零差值、难度四档（4×3 矩阵 + 变异测试）、枪手开局、触控逻辑；三条无伤路线在直刺 52 后分别结束于 272 / 319 / 624 步，仍零受伤。
+- `npm run build` 产出单文件 `dist/index.html`，GLB 内联，`scripts/browser-v2.mjs` 默认就按 `file://` + offline 跑它。
+- 难度正式分四档（入门/简单/标准/难，intro/standard/guarded/origin），由 `difficulty.ts` 统一驱动；#77 合入。
+- 手机试玩整改已合入（#78）：tick 率 60→30、自动索敌、四兵器可拨、弓射程扇形、闪避冷却可注入、竖横屏触控布局；`?d=` 可覆盖默认档。
+- **已知偏差**：场地偏小（yard 约 13.6×12.4 米）、四人局在标准/难档的平衡、竖屏正式设计——分别由 #79 / #70 / #49 处理。
 
 ## 下一轮（按负责人）
 
+上一轮已完成：#68 难度分级（四档随 #77 合入）、#72 发布包自包含（#73 合入）、#78 手机试玩整改。
+
 | 工单 | 负责人 | 待办 | 依赖 |
 |---|---|---|---|
-| [#68](https://github.com/kumu314/yicun/issues/68) 站桩可赢的节奏补救 | `mj-jia` | 三套方案（敌人提前出手 / 静止减伤 / 命中硬直）对照，选一套落地 | 无 |
+| [#79](https://github.com/kumu314/yicun/issues/79) 场地与走位空间 | `mj-jia` | 场地放大评估（2–3 个尺寸候选）+ 4 条无伤回放基线迁移方案 | 无 |
 | [#69](https://github.com/kumu314/yicun/issues/69) 镜头收口 | `2296033235` | 跟随↔避障过渡、双敌侧后方提示、竖横屏 HUD；收 #21/#26 | 无 |
-| [#70](https://github.com/kumu314/yicun/issues/70) 难度曲线校准 | `54188864` | intro/standard 的胜负、时长、出手次数表，脚本一键重出 | 无 |
-| [#71](https://github.com/kumu314/yicun/issues/71) 资产构建自检 | `lishuyi6899528-stack` | Blender 复验重建字节一致；人物入口参数化 + 换模型 checklist | 无 |
-| [#72](https://github.com/kumu314/yicun/issues/72) 发布包自包含 | `kumu314` | `dist/index.html` 离线双击回归 | 无 |
+| [#70](https://github.com/kumu314/yicun/issues/70) 难度曲线校准 | `54188864` | 四档 × 遭遇的胜负、时长、出手次数表，脚本一键重出 | 无 |
+| [#71](https://github.com/kumu314/yicun/issues/71) 资产构建自检 | `lishuyi6899528-stack` | Blender 复验重建字节一致；人物入口参数化 + 换模型 checklist | 无（PR #76 待合） |
+| [#75](https://github.com/kumu314/yicun/issues/75) 真机性能基线 | `lishuyi6899528-stack` | 首帧、帧时间与四兵器渲染（手机 + 桌面 GPU） | #71 合入后 |
 | [#49](https://github.com/kumu314/yicun/issues/49) 触控收编 | `2296033235` | 竖横屏 HUD/镜头适配 + 触控自动化回归进 `npm test` | #69 的 HUD 结论 |
 | [#23](https://github.com/kumu314/yicun/issues/23) 剑枪上手验收 | `kumu314` | 四兵器上手与战斗反馈的正式验收 | #71 |
 | [#55](https://github.com/kumu314/yicun/issues/55) 试玩采集工具链 | `kumu314` | 自动填充 playtest 记录模板 | 试玩开始后 |
