@@ -48,9 +48,10 @@
 
 | 工单 | 负责人 | 收缩后目标 | 依赖 |
 |---|---|---|---|
-| [#83](https://github.com/kumu314/yicun/issues/83) 群战战术性升级 | `54188864` | 只加 2 个可辨识敌人动作（佯攻 + 格挡反击）；不依赖 #79，直接在当前 main 出增量 | 无（解耦） |
+| [#83](https://github.com/kumu314/yicun/issues/83) 群战战术性升级 | `54188864` | PR #89 已交付完整版三类战术（5 测试入 npm test），待 rebase 解冲突后合入 | 见 #91 |
 | [#84](https://github.com/kumu314/yicun/issues/84) 战斗界面质感升级 | `2296033235` | 不重做三界面；只统一 HUD + 准备界面视觉 token、换配色/字重/边框 | 无（解耦） |
 | [#86](https://github.com/kumu314/yicun/issues/86) 触控自动化回归 | `kumu314` | 已完成，PR #88 合入 main | 无 |
+| [#91](https://github.com/kumu314/yicun/issues/91) 场地放大后战术平衡回归 | `54188864` | 在 A 的 18 米场地上重验 #83「站桩必败/走位可胜」，rebase 解 #89 冲突 + 跑绿 CI | 无（可并行） |
 
 ### P1 尽力（有余力才做）
 
