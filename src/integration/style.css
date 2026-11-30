@@ -685,10 +685,12 @@ HEAD
     -webkit-tap-highlight-color: transparent;
     user-select: none;
   }
+  /* 触控键保留 68/48px 的拇指尺寸，只是字号与颜色收进 token：
+     主键用 title 档、次键用 body 档，标签走楷体，与 HUD 一致。 */
   .touch-pad .touch-actions-primary button {
     width: 68px;
     height: 68px;
-    font-size: 22px;
+    font-size: var(--yc-fs-title);
   }
   /* 出招键最大，作为视觉与操作的重心：朱砂实心 + 金边，和准备面板的主行动同色。 */
   .touch-pad .touch-actions-primary button[data-act="attack"] {
@@ -705,7 +707,7 @@ HEAD
   .touch-pad .touch-actions-secondary button {
     width: 48px;
     height: 48px;
-    font-size: 16px;
+    font-size: var(--yc-fs-body);
     color: #f2eedbcf;
   }
   /* 可见按压态：手指盖住也能看到光晕与位移（Apple HIG）。 */
@@ -806,10 +808,10 @@ body[data-mode="paused"] #tier-bar {
   .touch-pad .touch-actions-primary button[data-act="attack"] {
     width: var(--portrait-key);
     height: var(--portrait-key);
-    font-size: 16px;
+    font-size: var(--yc-fs-body);
   }
   .touch-pad .touch-actions-secondary button {
-    font-size: 14px;
+    font-size: var(--yc-fs-small);
   }
 }
 
@@ -847,11 +849,10 @@ body[data-mode="paused"] #tier-bar {
   body[data-mode="ready"] .vitals {
     display: none;
   }
-  /* 竖屏战斗中：危险提示原来固定在 bottom:22%，390px 宽下正好压在右侧
-     「停 / 重」两个次按钮上（实测 danger 626–659、次按钮 621–661），
-     visibility 的改进不该拿读提示的视线换。这里把提示提到次按钮之上；
-     只挪提示位置，触控热区尺寸与位置一律不动。 */
-  /* danger 竖屏避让由 #82 的 [data-side] 方向定位接管，勿用旧 top:40% 覆盖容器 */
+  /* 竖屏危险提示的避让不在这里做：#69 起 #danger 拆成 front/rear/left/right
+     四个方向槽，由下面的 [data-side] 规则逐槽定位；#49 的竖屏分区又把它挪到了
+     footer 之上（见 orientation: portrait 覆盖）。这里不要再给 #danger 容器加
+     top/bottom，否则会覆盖掉那些更具体的定位。 */
 }
 
 @media (pointer: coarse) {
