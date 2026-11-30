@@ -4,7 +4,7 @@ import type {
   BattleView,
   WeaponId,
 } from "../../contracts/v2/realtime.ts";
-import { gap } from "../engine/geometry.ts";
+import { angleGap, gap } from "../engine/geometry.ts";
 import { weapons } from "../engine/weapons.ts";
 import { TICKS_PER_SECOND } from "../../contracts/v2/realtime.ts";
 import { buildTimeline, type TickSample, type Timeline } from "./timeline.ts";
@@ -90,6 +90,10 @@ export type BattleMetrics = Readonly<{
   hurtLog: readonly HurtEntry[];
   dangerSources: readonly DangerSource[];
   reach: readonly ReachSample[];
+  /** #83 战术行为出现次数：feint=佯攻、flank=侧后夹击、press=错峰连击。standard 档全 0。 */
+  tacticCounts: Readonly<{ feint: number; flank: number; press: number }>;
+  /** #83 被夹击 tick 数：同时有 ≥2 个来自不同敌人、且瞄向夹角 ≥ π/2 的活跃 intent 的步数。 */
+  pinchTicks: number;
   notes: readonly string[];
 }>;
 
@@ -262,6 +266,44 @@ export function computeMetrics(input: MetricsInput): BattleMetrics {
     };
   });
 
+  // #83 战术归因：从 intent 事件统计三类新行为出现次数；并逐 tick 扫描活跃 intent，
+  // 把「同时被 ≥2 个不同方向（aimYaw 夹角 ≥ π/2）的敌人威胁」的步数记作被夹击 tick 数。
+  // standard 档不产生 tactic，tacticCounts 全 0；被夹击读数本身与档位无关，只反映多敌布局。
+  const tacticCounts = { feint: 0, flank: 0, press: 0 };
+  const intentSpans: { actorId: ActorId; aimYaw: number; startsAt: number; impactAt: number }[] = [];
+  for (const event of timeline.events) {
+    if (event.kind !== "intent") continue;
+    const intent = event.intent;
+    if (intent.tactic) tacticCounts[intent.tactic] += 1;
+    intentSpans.push({
+      actorId: event.actorId,
+      aimYaw: intent.aimYaw,
+      startsAt: intent.startsAt,
+      impactAt: intent.impactAt,
+    });
+  }
+  let pinchTicks = 0;
+  if (intentSpans.length > 0) {
+    const lastImpact = intentSpans.reduce((max, span) => Math.max(max, span.impactAt), 0);
+    for (let t = 0; t <= lastImpact; t += 1) {
+      const active = intentSpans.filter((span) => span.startsAt <= t && t < span.impactAt);
+      const actors = new Set(active.map((span) => span.actorId));
+      if (actors.size < 2) continue;
+      let pinched = false;
+      for (let i = 0; i < active.length && !pinched; i += 1) {
+        for (let j = i + 1; j < active.length && !pinched; j += 1) {
+          if (
+            active[i].actorId !== active[j].actorId &&
+            angleGap(active[i].aimYaw, active[j].aimYaw) >= Math.PI / 2
+          ) {
+            pinched = true;
+          }
+        }
+      }
+      if (pinched) pinchTicks += 1;
+    }
+  }
+
   if (trace === undefined) {
     notes.push("没有逐步快照：交手距离与受伤当步的阶段返回 null，不拿终点坐标冒充当步位置。");
   }
@@ -301,6 +343,8 @@ export function computeMetrics(input: MetricsInput): BattleMetrics {
     hurtLog,
     dangerSources,
     reach,
+    tacticCounts,
+    pinchTicks,
     notes,
   };
 }

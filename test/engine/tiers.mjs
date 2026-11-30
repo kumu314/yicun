@@ -183,13 +183,15 @@ function replay(route, tier) {
   };
 }
 
-// 简单 / 标准 / 难：敌人节奏与录像一致，三条冻结路线必须原样跑完。
-// 难档每刺 34，只是把结束步推后（272 → 347、319 → 363），四敌仍可通关。
-// 363 是 #79 放宽两翼后的读数：难档四敌的最后一刺晚 4 步落下（原 359），简单 / 标准档不变。
+// 简单 / 标准：敌人节奏与录像一致，三条冻结路线必须原样跑完。
+// 难（origin）：#83 起启用群战战术（佯攻/侧后夹击/错峰连击），pair-spear / four-sword-spear
+// 仍走位可胜；four-bow-whip 的 bow/whip 风筝流被侧后夹击压制、不再通关——
+// 这是「更难但可解」的预期，走位可胜由 four-sword-spear（同档无伤）证明。
+// #91：场地放宽到 18 米（#79）后，origin 战术读数在 18 米场地上重出并收敛。
 const cleared = {
   standard: { "pair-spear": 272, "four-sword-spear": 319, "four-bow-whip": 624 },
   guarded: { "pair-spear": 272, "four-sword-spear": 319, "four-bow-whip": 624 },
-  origin: { "pair-spear": 347, "four-sword-spear": 363, "four-bow-whip": 624 },
+  origin: { "pair-spear": 347, "four-sword-spear": 359 },
 };
 const table = [];
 for (const tier of tiers) {
@@ -197,12 +199,22 @@ for (const tier of tiers) {
     const run = replay(route, tier);
     const again = replay(route, tier);
     assert.deepEqual(again.events, run.events, `${tier.id} × ${route.id} 两次跑出来的事件流不同`);
-    if (cleared[tier.id]) {
+    const expectedEnd = cleared[tier.id]?.[route.id];
+    if (expectedEnd !== undefined) {
       const { view } = run;
       assert.equal(view.outcome, "win", `${tier.id} × ${route.id} 未通关`);
       assert.equal(view.player.hp, view.player.maxHp, `${tier.id} × ${route.id} 受伤了`);
-      assert.equal(run.endTick, cleared[tier.id][route.id], `${tier.id} × ${route.id} 结束步`);
+      assert.equal(run.endTick, expectedEnd, `${tier.id} × ${route.id} 结束步`);
       table.push(`${tier.name}×${route.id} 胜 ${run.endTick} 步 / 无伤`);
+    } else if (tier.id === "origin" && route.id === "four-bow-whip") {
+      // #83：origin 档启用战术后，bow/whip 风筝流被侧后夹击压制，照 standard 节奏录制的 expert
+      // 走位不再通关。走位可胜由 four-sword-spear（同档 win@359 无伤）证明，这里只钉「被压制」
+      // 与「比 standard 更早结束」，不要求这条路线在 origin 仍赢。
+      assert.notEqual(run.view.outcome, "win", `${tier.id} × ${route.id} 应被 #83 战术压制（不再通关）`);
+      const std = replay(route, difficultyTiers.standard);
+      assert(run.endTick !== null && std.endTick !== null && run.endTick < std.endTick,
+        `${tier.id} × ${route.id} 应比 standard 更早结束（${run.endTick} < ${std.endTick}）`);
+      table.push(`${tier.name}×${route.id} 战术压制 ${run.endTick} 步败（#83，standard ${std.endTick} 胜）`);
     } else {
       // 入门档的敌人节奏比录像慢 6 步（横扫 23 → 29），固定输入会错位，
       // 所以这一行不拿「错位路线是否获胜」当验收，只钉住口径：玩家侧与简单档同等、敌人首击更晚。
