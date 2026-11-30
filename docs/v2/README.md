@@ -59,22 +59,29 @@
 | [#79](https://github.com/kumu314/yicun/issues/79) 场地与走位空间 | `mj-jia` | 场地放大一档，独立测回放，不阻塞 #83 | 无 |
 | [#69](https://github.com/kumu314/yicun/issues/69) 镜头收口 | `2296033235` | B 交完 #84 再做；做不完放弃 | 无 |
 
-### 代办项（有时间才做，不阻塞演示）
+### 等待期现在就做（你 · kumu314）
 
-> 以下四项**不进入明天演示范围，不作为真实任务、不阻塞任何人**：仅当 P0/P1 全部完成且仍有时间时才顺手推进。谁都不必为这些等前置或停手。
+> P0 在 C/B 手上，你不必干等。这两项零依赖，现在就能动手；#23 已解耦，不再等 #71。
+
+| 工单 | 负责人 | 验收点 |
+|---|---|---|
+| [#23](https://github.com/kumu314/yicun/issues/23) 剑枪上手验收 | `kumu314` | 用当前 main 构建把四兵器各打一遍，验手感与反馈（不等 #71）；发现问题直接反馈 C/B，卡在 P0 合入前 |
+| [#55](https://github.com/kumu314/yicun/issues/55) 试玩采集工具链 | `kumu314` | 先搭好 playtest 记录模板 |
+
+### 代办项（本轮冻结，全部收口后再评估）
+
+> 以下三项**本轮先冻结、不做**：不进明天演示、不作为真实任务、不阻塞任何人。等本轮全部收口后，再统一评估何时启动。
 
 | 工单 | 负责人 | 内容 | 状态 |
 |---|---|---|---|
-| [#71](https://github.com/kumu314/yicun/issues/71) 资产构建自检 | `lishuyi6899528-stack` | Blender 复验重建字节一致；人物入口参数化 + 换模型 checklist | PR #76 待合，代办·不阻塞 |
-| [#75](https://github.com/kumu314/yicun/issues/75) 真机性能基线 | `lishuyi6899528-stack` | 首帧/帧时间/四兵器渲染（手机 + 桌面 GPU） | 依赖 #71，代办·不阻塞 |
-| [#49](https://github.com/kumu314/yicun/issues/49) 触控收编 | `2296033235` | 竖横屏 HUD/镜头适配 + 触控布局正式化（自动化回归已在 #86） | 依赖 #69，代办·不阻塞 |
-| [#23](https://github.com/kumu314/yicun/issues/23) 剑枪上手验收 | `kumu314` | 四兵器手感与反馈验收；明天下午有余力做简版 | 依赖 #71，代办·不阻塞 |
+| [#71](https://github.com/kumu314/yicun/issues/71) 资产构建自检 | `lishuyi6899528-stack` | Blender 复验重建字节一致；人物入口参数化 + 换模型 checklist | 冻结·本轮不做 |
+| [#75](https://github.com/kumu314/yicun/issues/75) 真机性能基线 | `lishuyi6899528-stack` | 首帧/帧时间/四兵器渲染（手机 + 桌面 GPU） | 冻结·本轮不做 |
+| [#49](https://github.com/kumu314/yicun/issues/49) 触控收编 | `2296033235` | 竖横屏 HUD/镜头适配 + 触控布局正式化（自动化回归已在 #86） | 冻结·本轮不做 |
 
 ### 收尾（明天下午最后 1 小时）
 
 | 工单 | 负责人 | 内容 |
 |---|---|---|
-| [#55](https://github.com/kumu314/yicun/issues/55) 试玩采集工具链 | `kumu314` | 自动填充 playtest 记录模板 |
 | [#9](https://github.com/kumu314/yicun/issues/9) 首轮验收记录 | `kumu314` | 汇总本轮读数与遗留 |
 
 **合并窗口**：明天 12:00 前所有 PR 必须合并完，下午只留集成 + 演示 + 缓冲。
