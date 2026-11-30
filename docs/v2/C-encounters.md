@@ -83,4 +83,55 @@ const decide = createOpeningAwareOpponents({ spearOpening: true });
 
 测试：`node test/ai/spear-openings.mjs` 现在 14 条断言，新增 4 条覆盖默认档等价、开启档枪手一致、开启档非枪手不变、合并去重。
 
+## 难度曲线读数（#70）
 
+四档 × 四条回放的实战表，由脚本生成，不手抄。档位定义见 `src/ai/difficulty.ts`（#68/#77）。
+
+```bash
+node test/ai/difficulty-report.mjs          # Markdown 表格
+node test/ai/difficulty-report.mjs --json   # 机器可读
+```
+
+| 回放 | 档位 | 结束步 | 结果 | 剩余血量 | 敌人出手 | 玩家被命中 | 首次受击步 | 平均预警 | 平均出手间隔 |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| pair-spear | intro (入门) | 276 | loss | 0% | 6 | 5 | 50 | 45.0 | 45.2 |
+| four-sword-spear | intro (入门) | 225 | loss | 0% | 10 | 4 | 119 | 39.7 | 23.7 |
+| four-bow-whip | intro (入门) | 384 | loss | 0% | 15 | 5 | 263 | 39.3 | 26.6 |
+| duel-standstill | intro (入门) | 87 | loss | 0% | 2 | 2 | 40 | 34.5 | 58.0 |
+| pair-spear | standard (简单) | 272 | win | 100% | 8 | 0 | — | 34.9 | 33.1 |
+| four-sword-spear | standard (简单) | 319 | win | 100% | 10 | 0 | — | 33.4 | 25.8 |
+| four-bow-whip | standard (简单) | 624 | win | 100% | 20 | 0 | — | 33.9 | 32.5 |
+| duel-standstill | standard (简单) | 71 | loss | 0% | 2 | 2 | 32 | 27.5 | 48.0 |
+| pair-spear | guarded (标准) | 272 | win | 100% | 8 | 0 | — | 34.9 | 33.1 |
+| four-sword-spear | guarded (标准) | 319 | win | 100% | 10 | 0 | — | 33.4 | 25.8 |
+| four-bow-whip | guarded (标准) | 624 | win | 100% | 20 | 0 | — | 33.9 | 32.5 |
+| duel-standstill | guarded (标准) | 71 | loss | 0% | 2 | 2 | 32 | 27.5 | 48.0 |
+| pair-spear | origin (难) | 347 | win | 100% | 12 | 0 | — | 32.5 | 29.1 |
+| four-sword-spear | origin (难) | 359 | win | 100% | 11 | 0 | — | 32.5 | 23.2 |
+| four-bow-whip | origin (难) | 624 | win | 100% | 20 | 0 | — | 33.9 | 32.5 |
+| duel-standstill | origin (难) | 71 | loss | 0% | 2 | 2 | 32 | 27.5 | 48.0 |
+
+节奏对照（只取不受玩家输入影响的部分）：
+- 站桩存活：standard 71 步 → intro 87 步（+22.5%）
+- 平均预警长度（四条平均）：standard 32.4 步 → intro 39.6 步（+22.3%）
+- 注意：intro 下 3 条群战回放变成非胜利，原因是那三条输入照 standard 节奏录制，与档位难度无关；它们的结束步不参与"更缓"的判定。
+
+### 结论
+
+入门档确实更缓，达标：**站桩存活 71 → 87 步（+22.5%）**，全回放**平均预警长度 32.4 → 39.6 步（+22.3%）**，都在 #70 要求的 15% 线上方。standstill 也不是「前 60 步内落败」（87 步）。因此**没有改任何档位参数**：`intro` 四个值、`standard` 四个恒等值都保持 #66 时的样子。
+
+### 口径说明（为什么群战三行在 intro 下是失败）
+
+三条群战的输入是照 **standard 档节奏**录的：闪避按 standard 的命中步起跳、拨枪按 standard 的锁定步按下。换成 intro 后预警拉长 8 步、锁向提前 4 步，同一批输入就落在错的步上，玩家会被打中并落败（`pair-spear` 276 步、`four-sword-spear` 225 步、`four-bow-whip` 384 步）。这是「回放与档位不匹配」，不是「入门档更难」。
+
+所以「更缓」的判定只取不受玩家输入影响的两处读数：站桩（没有玩家动作参与）与平均预警长度（只看 intent 自身）。群战三行仍然留在表里，用来说明同一批输入在各档下的表现，但不参与 15% 判定。
+
+反过来看 `guarded` / `origin`：敌人侧与 `standard` 相同，只有玩家侧倍率不同，所以三条群战仍然零受伤胜利，只是 `origin` 下敌人在场时间更长（`pair-spear` 272 → 347 步、`four-sword-spear` 319 → 359 步）。这正好把「敌人变松」和「玩家变强」两件事分开。
+
+### 复现与一致性
+
+- 表由上面的命令一键重出，同一 main 上逐字节一致（无随机源，`seed` 只作对局标识）
+- #66 的护栏测试仍绿：`node test/ai/difficulty.mjs`（8 条）、`node test/ai/spear-openings.mjs`（15 条）
+- 三条群战仍是零受伤胜利，`node test/ai/encounters.mjs` 的读数 348 / 360 / 625 未变
+
+注意两个「步」不是一回事：`encounters.mjs` 印的 348 / 360 / 625 是**回放长度**（跑到 `throughTick` 为止的总步数），表里的「结束步」是**胜负判定的 tick**（例如 `pair-spear` 在第 272 步就赢了，之后回放继续空转）。难度曲线看后者。
