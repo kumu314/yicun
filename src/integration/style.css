@@ -604,7 +604,11 @@ HEAD
     /* 安全区：避开刘海/圆角/底部指示条 */
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-  body[data-mode="play"] .touch-pad {
+  /* play 与 paused 都要挂：#86 的回归断言「暂停时触控层仍在」靠这条，
+     暂停面板上的「继续对练 / 再战」也要能点（触控层是 pointer-events:none，
+     只有摇杆和按钮吃事件，不会挡住面板按钮）。 */
+  body[data-mode="play"] .touch-pad,
+  body[data-mode="paused"] .touch-pad {
     display: block;
   }
   /* 固定式摇杆：168px 热区，触发快；内缩避开圆角。 */

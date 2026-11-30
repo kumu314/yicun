@@ -111,12 +111,16 @@ export function mountTouch(
 
   pad.querySelectorAll<HTMLButtonElement>(".touch-actions button").forEach((btn) => {
     btn.addEventListener("pointerdown", (event) => {
-      if (event.pointerType !== "touch" || !bridge.playing()) return;
+      if (event.pointerType !== "touch") return;
       event.preventDefault();
       event.stopPropagation();
+      // 重开与暂停是「随时可点」的两个键：暂停面板要靠暂停键恢复，
+      // 结算面板要靠重开键再战。playing() 只能拦「战斗中的操作键」，
+      // 放在这两个之后判断，否则一按暂停就把自己锁死在暂停态。
       const act = btn.dataset.act;
       if (act === "restart") return bridge.restart();
       if (act === "pause") return bridge.togglePause();
+      if (!bridge.playing()) return;
       switch (act) {
         case "attack": return bridge.pushEdge({ kind: "attack" });
         case "dodge": return bridge.pushEdge({ kind: "dodge" });

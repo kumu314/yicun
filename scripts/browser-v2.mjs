@@ -90,6 +90,20 @@ try {
   const distance = async () => Number((await trace()).match(/镜头距 (\d+\.\d+)/)[1]);
   const cameraPose = async () => (await trace()).split("\n")
     .filter((line) => /^镜头坐标 |^镜头俯仰 /.test(line));
+  // 相机换位的过渡是 200ms（camera.ts 的 transitionMs），渲染循环按真实时钟求 blend。
+  // 原来只等 runFor(220) —— 只剩 20ms 余量，CI 慢帧下会抓到过渡中间态（实测 14.949/-10.974），
+  // 与「入场后不再移动」的终态（15.000/-11.000）对不上而误红。这里等到姿态真的不再变化为止，
+  // 既不动被测代码，也不再依赖「渲染帧一定赶得上」的假设。
+  const settleCamera = async (rounds = 12) => {
+    let previous = (await cameraPose()).join("|");
+    for (let attempt = 0; attempt < rounds; attempt++) {
+      await page.clock.runFor(120);
+      const current = (await cameraPose()).join("|");
+      if (current === previous) return current;
+      previous = current;
+    }
+    return previous;
+  };
   await click("debug");
   await next(60);
   assert.match(await trace(), /固定步 0/);
@@ -318,7 +332,7 @@ try {
   console.log(`Third-person pillar PASS hold ${heldDistance} → ${afterClear} @${holdMs}ms, intermediate ${easing.join(", ")} → ${settled} m`);
 
   await click("fixed-view");
-  await page.clock.runFor(220);
+  await settleCamera();
   const fixedPose = await cameraPose();
   assert.match(await trace(), /镜头 固定全景/);
   assert.equal(await page.locator("#fixed-view").getAttribute("aria-pressed"), "true");
