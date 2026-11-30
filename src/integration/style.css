@@ -128,7 +128,9 @@ footer {
 }
 header {
   top: 0;
-  background: linear-gradient(#1b282bc9, transparent);
+  /* 顶栏不再是一块「深绿横条」，而是一道由墨到透明的压边，让画面顶部的
+     山影自己发光；身份与工具各自浮在上面。 */
+  background: linear-gradient(180deg, #121a17a6 0%, #121a1733 62%, transparent 100%);
   align-items: flex-start;
 }
 button {
@@ -136,7 +138,7 @@ button {
   cursor: pointer;
 }
 button:focus-visible {
-  outline: 3px solid #e5b55b;
+  outline: 3px solid var(--yc-gold);
   outline-offset: 3px;
 }
 .identity {
@@ -144,68 +146,108 @@ button:focus-visible {
   align-items: center;
   gap: 12px;
 }
+/* 印章：白文方印的意象——朱砂底、纸色字、内收双线，右下角一点压痕。 */
 .seal {
   display: grid;
   place-items: center;
   width: 35px;
   height: 43px;
-  border: 1px solid #e6b29b;
-  background: #984a39;
-  color: white;
-  font: 26px serif;
+  color: #fff3e6;
+  font: 24px/1 var(--yc-font-kai);
+  background:
+    linear-gradient(155deg, #b8442f 0%, var(--yc-seal) 46%, #8f2f20 100%);
+  border: 1px solid #e6b29b66;
+  border-radius: var(--yc-r-xs);
+  box-shadow:
+    inset 0 0 0 3px #fff3e61c,
+    0 4px 12px #6d1d1433;
+  text-shadow: 0 1px 0 #6d1d14;
 }
 .identity h1 {
-  font:
-    600 30px/1.05 "STKaiti",
-    "KaiTi",
-    serif;
-  letter-spacing: 0.15em;
+  font: var(--yc-fw-strong) 30px/1.05 var(--yc-font-kai);
+  letter-spacing: var(--yc-track);
   margin: 0;
+  color: var(--yc-paper);
+  text-shadow: 0 2px 10px #0b121066;
+}
+.identity small {
+  color: #e8e0cb;
+  opacity: 0.82;
+  letter-spacing: var(--yc-track);
 }
 .identity small,
 footer small,
 #panel small,
 .overline {
-  font-size: 11px;
-  letter-spacing: 0.16em;
+  font-size: var(--yc-fs-micro);
+  letter-spacing: var(--yc-track);
 }
 .tools {
   display: flex;
   gap: 8px;
   pointer-events: auto;
 }
+/* 工具按钮：深玻璃底 + 一条极细纸色描边，比原来那排生硬的灰框克制。 */
 .tools button {
-  background: #25342fdd;
-  border: 1px solid #a6b0a2;
-  color: #fbf5e6;
+  background: var(--yc-glass-soft);
+  border: var(--yc-bw-hair) solid var(--yc-glass-edge);
+  color: var(--yc-paper);
   padding: 8px 13px;
-  border-radius: 2px;
+  border-radius: var(--yc-r-sm);
+  font-size: var(--yc-fs-small);
+  letter-spacing: var(--yc-track-tight);
+  box-shadow: 0 4px 14px #0b121024;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.tools button:hover {
+  border-color: var(--yc-glass-edge-strong);
+  background: var(--yc-glass);
 }
 #sound[aria-pressed="false"] {
-  opacity: 0.65;
+  opacity: 0.55;
   text-decoration: line-through;
 }
 #fixed-view[aria-pressed="true"] {
-  background: #f0ecda;
-  color: #25342f;
-  border-color: #f0ecda;
+  background: var(--yc-paper-raised);
+  color: var(--yc-ink-800);
+  border-color: var(--yc-paper-edge);
 }
 kbd {
-  font: 11px monospace;
-  opacity: 0.72;
+  font: var(--yc-fs-micro) var(--yc-font-num);
+  letter-spacing: 0.04em;
+  opacity: 0.66;
 }
 .vitals {
   top: 91px;
   left: clamp(16px, 3.8vw, 62px);
   width: min(155px, 27vw);
-  color: #293731;
+  color: var(--yc-ink-700);
 }
+/* 气血卡：和准备面板同一张纸，左侧一道竖向墨线把「名字」与「数值」分开，
+   气血条压成 3px 的实线——像宣纸上划的一道墨，不做通用游戏的发光条。 */
 .vitals div,
 #enemies li {
-  background: #f0ecdadc;
-  padding: 6px 10px;
+  position: relative;
+  background: var(--yc-paper);
+  padding: 6px 10px 6px 12px;
   margin-bottom: 3px;
-  font: 12px sans-serif;
+  font: var(--yc-fs-small) / 1.4 var(--yc-font-sans);
+  border-radius: var(--yc-r-xs);
+  box-shadow: 0 4px 14px #0f18141a;
+}
+.vitals div::before,
+#enemies li::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--yc-ink-600);
+}
+#enemies li::before {
+  background: var(--yc-cinnabar);
 }
 #enemies {
   margin: 0;
@@ -214,27 +256,33 @@ kbd {
 }
 .vitals b {
   float: right;
+  font: var(--yc-fw-strong) var(--yc-fs-small) / 1.4 var(--yc-font-num);
   font-variant-numeric: tabular-nums;
+  color: var(--yc-ink-900);
 }
 meter {
   appearance: none;
   display: block;
   width: 100%;
-  height: 4px;
+  height: 3px;
   margin-top: 4px;
-  background: #c5c8b7;
+  background: var(--yc-paper-shade);
+  border-radius: 2px;
+  overflow: hidden;
 }
 meter::-webkit-meter-bar {
-  height: 4px;
-  background: #c5c8b7;
+  height: 3px;
+  background: var(--yc-paper-shade);
   border: 0;
-  border-radius: 0;
+  border-radius: 2px;
 }
 meter::-webkit-meter-optimum-value {
-  background: #4b665a;
+  background: var(--yc-ink-600);
+  border-radius: 2px;
+  transition: width 160ms ease;
 }
 #enemies meter::-webkit-meter-optimum-value {
-  background: #a34d3e;
+  background: var(--yc-cinnabar);
 }
 #panel {
   /* 页脚在 DOM 里排在面板之后，会连渐变一起盖住面板底部；短屏横屏时
@@ -245,51 +293,86 @@ meter::-webkit-meter-optimum-value {
   transform: translateY(-26%);
   max-width: min(355px, 80vw);
   padding: 22px 25px 20px;
-  background: #f4efdfef;
-  color: #263730;
-  border-top: 3px solid #9e4536;
-  box-shadow: 0 10px 34px #19291f22;
+  color: var(--yc-ink-700);
+  /* 宣纸：暖白底 + 极淡的纤维纹理（纯 CSS 重复渐变，不加载图片），
+     顶部一道朱砂压边表示「这是一张题签」，左下压一层柔影让它离画面一寸。 */
+  background:
+    repeating-linear-gradient(96deg, #00000000 0 7px, #6b5a3a07 7px 8px, #00000000 8px 15px),
+    repeating-linear-gradient(4deg, #00000000 0 11px, #6b5a3a05 11px 12px, #00000000 12px 21px),
+    linear-gradient(178deg, var(--yc-paper) 0%, #eee6d2 100%);
+  border: 0;
+  border-top: var(--yc-bw-rule) solid var(--yc-cinnabar);
+  border-radius: 0 0 var(--yc-r-sm) var(--yc-r-sm);
+  box-shadow: var(--yc-shadow-paper), 0 0 0 1px #cfc2a055;
+}
+/* 题签右侧的竖排墨线：一寸之「一」，极细，不抢标题。 */
+#panel::after {
+  content: "";
+  position: absolute;
+  top: 22px;
+  right: 18px;
+  width: 1px;
+  height: 44px;
+  background: linear-gradient(#9c3a2b00, #9c3a2b4d 22%, #9c3a2b4d 78%, #9c3a2b00);
 }
 #panel h2 {
-  margin: 8px 0 10px;
-  font:
-    600 clamp(32px, 4vw, 55px) / 1.05 "STKaiti",
-    "KaiTi",
-    serif;
-  letter-spacing: 0.08em;
+  margin: var(--yc-s2) 0 10px;
+  font: var(--yc-fw-strong) var(--yc-fs-hero) / 1.05 var(--yc-font-kai);
+  letter-spacing: var(--yc-track-tight);
+  color: var(--yc-ink-900);
 }
 .overline {
   margin: 0;
-  color: #805142;
+  color: var(--yc-cinnabar);
+  font-size: var(--yc-fs-micro);
+  font-weight: var(--yc-fw-strong);
+  letter-spacing: var(--yc-track);
+  text-transform: none;
 }
 #copy {
-  line-height: 1.75;
-  font-size: 14px;
-  margin: 0 0 17px;
+  line-height: 1.8;
+  font-size: var(--yc-fs-body);
+  margin: 0 0 18px;
+  color: var(--yc-ink-600);
 }
 #preparation, #recap {
   margin-bottom: 15px;
   font-size: 13px;
 }
+/* 下拉与复选统一成「纸面小签」：细描边、无渐变、圆角 3px。 */
 #challenge {
-  border: 1px solid #b1aa92;
-  background: #f4efdf;
-  color: #263730;
+  border: var(--yc-bw-hair) solid var(--yc-paper-edge);
+  background: var(--yc-paper-raised);
+  color: var(--yc-ink-700);
   font: inherit;
   padding: 5px 8px;
   margin-left: 8px;
+  border-radius: var(--yc-r-sm);
 }
 #loadout {
   margin: 10px 0 0;
   padding: 8px;
-  border: 1px solid #b1aa92;
+  border: var(--yc-bw-hair) solid var(--yc-paper-edge);
+  border-radius: var(--yc-r-sm);
+  background: #ffffff2e;
   display: flex;
   flex-wrap: wrap;
   gap: 6px 10px;
 }
+#loadout legend {
+  padding: 0 6px;
+  color: var(--yc-ink-400);
+  font-size: var(--yc-fs-small);
+  letter-spacing: var(--yc-track);
+}
 #loadout input {
   margin: 0 3px 0 0;
-  accent-color: #924532;
+  accent-color: var(--yc-cinnabar);
+}
+#recap summary {
+  color: var(--yc-cinnabar);
+  letter-spacing: var(--yc-track-tight);
+  cursor: pointer;
 }
 #recap ol {
   max-height: 9em;
@@ -297,12 +380,24 @@ meter::-webkit-meter-optimum-value {
   padding-left: 22px;
   margin: 6px 0 0;
   line-height: 1.6;
+  color: var(--yc-ink-600);
 }
+/* 主行动：朱砂实心 + 金色细边，hover 时只提亮一档，不做缩放。 */
 .primary {
-  border: none;
-  background: #924532;
-  color: #fff5df;
+  border: 1px solid #7c2c20;
+  border-radius: var(--yc-r-sm);
+  background: linear-gradient(180deg, #a8432f 0%, var(--yc-cinnabar) 55%, var(--yc-cinnabar-dark) 100%);
+  color: #fff5e4;
   padding: 10px 18px;
+  font-weight: var(--yc-fw-strong);
+  letter-spacing: var(--yc-track-tight);
+  box-shadow:
+    inset 0 0 0 1px #ffffff26,
+    0 6px 16px #6d1d1440;
+  transition: filter 140ms ease;
+}
+.primary:hover {
+  filter: brightness(1.07);
 }
 .primary span {
   margin-left: 12px;
@@ -310,7 +405,8 @@ meter::-webkit-meter-optimum-value {
 footer {
   bottom: 0;
   align-items: flex-end;
-  background: linear-gradient(transparent, #142423df);
+  /* 底部压边同样改成一寸墨：越往下越实，托住一整排 HUD。 */
+  background: linear-gradient(0deg, #0f1714e0 0%, #0f171499 55%, transparent 100%);
   padding-top: 42px;
 }
 .lower-hud {
@@ -320,15 +416,30 @@ footer {
 .combat-state {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px 13px;
-  color: #f3edda;
-  font-size: 12px;
-  text-shadow: 0 1px 3px #10201a;
+  align-items: center;
+  gap: 0 3px;
+  color: var(--yc-paper);
+  font-size: var(--yc-fs-small);
+  letter-spacing: var(--yc-track-tight);
+  text-shadow: 0 1px 3px #0b1210;
+}
+/* 状态之间用一点朱砂小墨点分隔，不再是一串空格堆着的字。 */
+.combat-state span + span::before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  margin: 0 9px 2px 6px;
+  border-radius: 50%;
+  background: var(--yc-gold-deep);
+  opacity: 0.7;
+  vertical-align: middle;
 }
 .combat-state [data-locked="true"] {
-  color: #ffe2a2;
+  color: var(--yc-gold);
 }
 #combat-range {
+  font-family: var(--yc-font-num);
   font-variant-numeric: tabular-nums;
 }
 .equipment {
@@ -337,22 +448,50 @@ footer {
   gap: 6px;
   white-space: nowrap;
 }
+/* 兵器槽：未选中是纸色描边的空心签，选中翻成纸底墨字并加一条金色下划——
+   一眼看出「已换上的」与「正在挥的」是同一把。 */
+/* 兵器槽：数字键做成小方块键帽，兵器名用楷体——键帽是「键」，名字是「兵器」。
+   注意：span / kbd 的内边距不参与触控热区（数字键换兵器只在桌面生效），
+   手机端整条兵器条尺寸与原来一致。 */
 .equipment span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 7px 11px;
-  background: #1d2f2bcc;
-  border: 1px solid #bcc8b691;
+  background: var(--yc-glass-soft);
+  border: var(--yc-bw-hair) solid var(--yc-glass-edge);
+  border-radius: var(--yc-r-sm);
+  color: var(--yc-paper);
+  font: var(--yc-fs-small) / 1 var(--yc-font-kai);
+  letter-spacing: var(--yc-track-tight);
 }
 .equipment kbd {
-  margin-right: 4px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  border-radius: var(--yc-r-xs);
+  font: var(--yc-fs-micro) / 1 var(--yc-font-num);
+  opacity: 0.55;
 }
 .equipment .selected {
-  background: #f5e9d4;
-  color: #3c4135;
-  border-color: #f7ebd5;
+  background: var(--yc-paper-raised);
+  color: var(--yc-ink-800);
+  border-color: var(--yc-paper-edge);
+  font-weight: var(--yc-fw-strong);
+  box-shadow: inset 0 -2px 0 var(--yc-gold);
+}
+.equipment .selected kbd {
+  opacity: 0.72;
 }
 footer p {
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: var(--yc-fs-micro);
+  line-height: 1.7;
+  letter-spacing: 0.02em;
+  color: #e9e2cdc2;
   margin: 0;
   text-align: right;
 }
@@ -363,11 +502,15 @@ footer p {
   pointer-events: none;
   width: max-content;
   max-width: 88vw;
-  padding: 6px 12px;
-  border-left: 3px solid #a34d3e;
-  background: #f0ecdaef;
+  padding: 7px 14px;
+  border-left: 3px solid var(--yc-cinnabar);
+  border-radius: 0 var(--yc-r-sm) var(--yc-r-sm) 0;
+  background: var(--yc-paper);
   color: #74392c;
-  font-size: 14px;
+  font-size: var(--yc-fs-body);
+  font-weight: var(--yc-fw-strong);
+  letter-spacing: var(--yc-track-tight);
+  box-shadow: 0 8px 24px #0f18142e;
 }
 #danger:empty {
   display: none;
@@ -377,30 +520,34 @@ footer p {
   top: 50%;
   width: 6px;
   height: 6px;
-  border: 1px solid #f3edda;
-  box-shadow: 0 0 0 1px #263730;
+  border: 1px solid var(--yc-paper);
+  box-shadow: 0 0 0 1px var(--yc-ink-800);
   transform: translate(-50%, -50%) rotate(45deg);
   pointer-events: none;
 }
 #danger, #feedback {
   white-space: pre-line;
 }
+/* 战斗反馈（中招 52 / 命中 / 未命中）：楷体 + 极轻的墨影，不用纯白粗体。 */
 #feedback {
   pointer-events: none;
   bottom: 16%;
   width: 100%;
   text-align: center;
-  color: white;
-  text-shadow: 0 1px 4px #000;
-  font-size: 16px;
+  color: var(--yc-paper-raised);
+  font: var(--yc-fw-strong) 17px/1.4 var(--yc-font-kai);
+  letter-spacing: var(--yc-track);
+  text-shadow: 0 1px 3px #000000b3, 0 0 14px #00000059;
 }
 #trace {
   right: 3vw;
   top: 75px;
-  background: #172521e8;
-  color: #f2eedb;
+  background: var(--yc-glass);
+  color: var(--yc-paper);
   padding: 12px;
-  font: 12px/1.6 monospace;
+  font: var(--yc-fs-small) / 1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  border: var(--yc-bw-hair) solid var(--yc-glass-edge);
+  border-radius: var(--yc-r-sm);
   pointer-events: none;
 }
 [hidden] {
@@ -467,7 +614,9 @@ footer p {
     position: absolute;
     inset: 26px;
     border-radius: 50%;
-    border: 2px solid #f2eedb55;
+    /* 一道纸色细线 + 内压墨晕：不做实心圆盘，视野让出来。 */
+    border: 1px solid var(--yc-glass-edge-strong);
+    box-shadow: inset 0 0 22px #0f17142e;
     pointer-events: none;
   }
   .touch-pad .touch-stick-knob {
@@ -478,14 +627,15 @@ footer p {
     height: 60px;
     margin: -30px 0 0 -30px;
     border-radius: 50%;
-    background: #9db3a8d9;
-    border: 2px solid #f2eedb99;
-    box-shadow: 0 2px 10px #0006;
+    /* 摇杆头做成一小片宣纸：纸底墨边，和 HUD 的纸面遥相呼应。 */
+    background: radial-gradient(circle at 50% 38%, var(--yc-paper-raised) 0%, var(--yc-paper) 70%, var(--yc-paper-shade) 100%);
+    border: 2px solid #f2eedbb3;
+    box-shadow: 0 4px 12px #0b12104d;
     pointer-events: none;
     transition: box-shadow 80ms ease;
   }
   .touch-pad .touch-stick.pressed .touch-stick-knob {
-    box-shadow: 0 0 0 6px #f2eedb33, 0 2px 10px #0006;
+    box-shadow: 0 0 0 6px #f2eedb33, 0 4px 12px #0b12104d;
   }
   /* 按钮区：高频键放大置拇指黄金区，次要键缩小置顶降透明度。 */
   .touch-pad .touch-actions {
@@ -514,10 +664,14 @@ footer p {
   }
   .touch-pad .touch-actions button {
     border-radius: 50%;
-    border: 2px solid #f2eedb99;
-    background: #25322ecc;
-    color: #f2eedb;
-    font-family: inherit;
+    /* 只换配色与外描边：深玻璃 + 纸色细边，与桌面兵器条同一语言。
+       尺寸、间距、定位一律不动（热区由 #86 回归兜底）。 */
+    border: 2px solid var(--yc-glass-edge-strong);
+    background: var(--yc-glass-soft);
+    color: var(--yc-paper);
+    font-family: var(--yc-font-kai);
+    letter-spacing: 0;
+    box-shadow: 0 4px 14px #0b121033;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
     user-select: none;
@@ -527,12 +681,14 @@ footer p {
     height: 68px;
     font-size: 22px;
   }
-  /* 出招键最大，作为视觉与操作的重心。 */
+  /* 出招键最大，作为视觉与操作的重心：朱砂实心 + 金边，和准备面板的主行动同色。 */
   .touch-pad .touch-actions-primary button[data-act="attack"] {
     width: 78px;
     height: 78px;
-    border-color: #d9b26a;
-    background: #6b5433e0;
+    border-color: var(--yc-gold);
+    background: radial-gradient(circle at 50% 38%, #b04a35 0%, var(--yc-cinnabar) 58%, var(--yc-cinnabar-dark) 100%);
+    color: #fff5e4;
+    box-shadow: 0 6px 20px #6d1d144d, inset 0 0 0 2px #ffffff1f;
   }
   .touch-pad .touch-actions-primary button[data-act="dodge"] {
     border-color: #7fb2a0;
@@ -541,6 +697,7 @@ footer p {
     width: 48px;
     height: 48px;
     font-size: 16px;
+    color: #f2eedbcf;
   }
   /* 可见按压态：手指盖住也能看到光晕与位移（Apple HIG）。 */
   .touch-pad .touch-actions button:active {
@@ -550,6 +707,26 @@ footer p {
   footer p {
     display: none;
   }
+}
+
+/* 竖屏方向提示（main.ts 只挂 id，样式在这里）：和 HUD 同一套纸面/墨字，
+   原来是写死的内联样式（胶囊 + 纯黑底），既脱离 token 也偏「工具提示」感。 */
+#orient-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 64px;
+  z-index: 9998;
+  display: none;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  pointer-events: none;
+  border-radius: var(--yc-r-sm);
+  border: 1px solid var(--yc-glass-edge);
+  background: var(--yc-glass);
+  color: var(--yc-paper);
+  font: var(--yc-fs-small) / 1.4 var(--yc-font-sans);
+  letter-spacing: var(--yc-track);
+  box-shadow: 0 6px 16px #0b121033;
 }
 
 /* 顶部难度条只在准备与结算时出现：开打后它贴着状态栏，既占纵向空间，
@@ -652,10 +829,23 @@ body[data-mode="paused"] #tier-bar {
   header .identity {
     display: none;
   }
-  /* 390px 宽放不下桌面尺寸的工具按钮，收一档才排得进一行。 */
+  /* 390px 宽放不下桌面尺寸的工具按钮。原来只收字号，四个按钮仍会折成两行、
+     把画面顶部压掉一截；这里改成四等分一行，宽高与点按面积不变（44px 高）。 */
+  header {
+    padding: 12px 10px;
+  }
+  header .tools {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
   header .tools button {
-    padding: 5px 9px;
-    font-size: 12px;
+    padding: 6px 4px;
+    font-size: var(--yc-fs-small);
+    letter-spacing: 0;
+    white-space: nowrap;
   }
   /* 准备界面没有战斗，气血条纯占地，还会和工具行叠在一起，先收起来。 */
   body[data-mode="ready"] .vitals {
