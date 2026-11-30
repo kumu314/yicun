@@ -31,10 +31,7 @@ import encounterReplays from "../../fixtures/v2/encounters.json";
   const tip = document.createElement("div");
   tip.id = "orient-hint";
   tip.textContent = "横过来更好操作";
-  tip.style.cssText =
-    "position:fixed;left:50%;transform:translateX(-50%);bottom:64px;z-index:9998;" +
-    "padding:5px 12px;border-radius:14px;background:rgba(0,0,0,.66);color:#fff;" +
-    "font:12px/1.4 system-ui,sans-serif;display:none;pointer-events:none";
+  // 样式统一走 style.css 的 #orient-hint 规则（视觉 token 同源），这里只留定位所需的 id。
   document.body.appendChild(tip);
   const sync = () => {
     tip.style.display = window.innerHeight > window.innerWidth ? "block" : "none";
