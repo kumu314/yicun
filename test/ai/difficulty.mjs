@@ -128,7 +128,8 @@ const standstill = difficultyRoutes.find((row) => row.id === "duel-standstill");
 assert(standstill, "缺少 fixture：duel-standstill");
 
 // 基线：三条群战回放的结束步，与 #28 记录一致。
-const baselineTicks = { "pair-spear": 348, "four-sword-spear": 360, "four-bow-whip": 625 };
+// #79 两翼放宽到 18 米后 four-sword-spear 的 throughTick 重出为 363（跑满 364 步）。
+const baselineTicks = { "pair-spear": 348, "four-sword-spear": 364, "four-bow-whip": 625 };
 
 // ---------------------------------------------------------------- 零差值
 

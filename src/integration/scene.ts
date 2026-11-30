@@ -13,7 +13,7 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { ActorId, BattleEvent, BattleView, Intent, WeaponId } from "../../contracts/v2/realtime.ts";
 import { makeBattleCamera, type CameraMode } from "../ui/camera";
-import { obstacles, threatShapes, totalTicks } from "../engine/index.ts";
+import { obstacles, threatShapes, totalTicks, yard } from "../engine/index.ts";
 import { bladeShape } from "../engine/weapons.ts";
 import type { Sector } from "../engine/geometry.ts";
 import { sectorMesh } from "./threat";
@@ -50,6 +50,17 @@ export async function makeStage(canvas: HTMLCanvasElement) {
     return mesh;
   });
   blockers.push(...art.station.meshes.filter((mesh) => /^(portico-beam|roof-ridge|tiled_eave)/.test(mesh.name)));
+
+  // 院子地台按碰撞边界拉伸（#79）。站点资产仍按 13.6 × 12.4 导出，
+  // 两翼放宽后地面要跟着长到新墙根，否则玩家会走出土色地台。
+  // 用实模世界包围盒做基准：D 以后按新尺寸重导 station.glb，这里自动退化为 1 倍。
+  const courtyard = art.station.meshes.find((mesh) => mesh.name === "courtyard");
+  if (!courtyard) throw Error("Missing station ground: courtyard");
+  courtyard.computeWorldMatrix(true);
+  const ground = courtyard.getBoundingInfo().boundingBox.extendSizeWorld;
+  courtyard.scaling.x *= (yard.maxX - yard.minX) / (ground.x * 2);
+  courtyard.scaling.z *= (yard.maxZ - yard.minZ) / (ground.z * 2);
+
   const camera = makeBattleCamera(scene, blockers, canvas);
 
   function material(name: string, hex: string) {
