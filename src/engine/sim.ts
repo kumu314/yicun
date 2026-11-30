@@ -120,6 +120,9 @@ export type CombatRules = Readonly<{
   stationaryThrustScale: number;
   /** 玩家直刺的基础伤害倍率；1 = 与兵器表一致（#68 难度档用 34/52）。 */
   playerThrustScale: number;
+  /** 闪步冷却（步）。缺省沿用 tuning.dodgeCooldown；#76 手机档位把它压短，
+      否则 tick 率降到 30 后一次闪要等 1 秒，玩家会觉得「闪不动」。 */
+  dodgeCooldown?: number;
 }>;
 
 export const standardRules: CombatRules = {
@@ -130,6 +133,7 @@ export const standardRules: CombatRules = {
   guardSweepDamage,
   stationaryThrustScale: stationaryThrust.scale,
   playerThrustScale: 1,
+  dodgeCooldown: tuning.dodgeCooldown,
 };
 
 export function createCombatEngine(
@@ -142,6 +146,7 @@ export function createCombatEngine(
   const guardSweep = rules.guardSweepDamage;
   const thrustScale = rules.stationaryThrustScale;
   const playerThrust = rules.playerThrustScale;
+  const dodgeCooldown = rules.dodgeCooldown ?? tuning.dodgeCooldown;
   const stillWindow = stationaryThrust.window;
   const engine: BattleEngine<CombatState> = {
     start(setup: EncounterSetup): CombatState {
@@ -300,7 +305,7 @@ export function createCombatEngine(
             x: idleDodgeSign * Math.sin(input.aimYaw),
             z: idleDodgeSign * Math.cos(input.aimYaw),
           };
-        player.dodgeReadyAt = tick + tuning.dodgeCooldown;
+        player.dodgeReadyAt = tick + dodgeCooldown;
         player.dodgeUntil = tick + tuning.dodgeTicks;
         player.dodgeOrigin = { ...player.position };
         player.position = slideWalk(player.position, {
@@ -459,8 +464,9 @@ export function createCombatEngine(
         bufferedAttackAt = tick + tuning.bufferTicks;
 
       const inHand: WeaponId = strike ? strike.weapon : selectedWeapon;
-      const parry =
-        pressed("parry") && !wantsDodge && !strike && inHand === "sword";
+      // #76：拨不再绑定剑。四种兵器都能拨 —— 否则拿枪/鞭/弓时按「拨」完全无效，
+      // 玩家会误判成「有延迟」。差异改由「能拨掉什么」表达（见结算段）。
+      const parry = pressed("parry") && !wantsDodge && !strike;
       if (parry) player.parryUntil = tick + tuning.parryWindow - 1;
 
       if (!wantsDodge && !parry && !strike && (wantsAttack || tick <= bufferedAttackAt)) {
@@ -521,12 +527,25 @@ export function createCombatEngine(
           !obscured(source.position, player.position) &&
           insideSector(source.position, player.position, intent.aimYaw, shape);
         // 先判枪刺确实进了玩家，才允许拨；刺空时按 F 仍是空刺。
-        const parried =
-          reaches && intent.kind === "thrust" && tick <= player.parryUntil && frontal;
+        // #76：拨的覆盖从「只有枪刺」扩到「刺与横扫」。
+        //   刺：完全消解、不掉血（原语义，回放事件流不变）；
+        //   横扫：能挡但仍吃四成残伤 —— 挡住不等于白嫖，一打多时靠挡换位而不是靠挡免伤。
+        const parried = reaches && tick <= player.parryUntil && frontal;
         if (parried) {
-          // 一次拨枪只消解一次进入枪路的刺击。
           player.parryUntil = -1;
+          if (intent.kind === "thrust") {
+            emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
+            continue;
+          }
+          const parryPower =
+            intent.kind === "sweep" && source.archetype === "spear-guard"
+              ? guardSweep
+              : threat[intent.kind];
+          const chip = Math.max(1, Math.round(parryPower * 0.4));
+          const chipDamage = Math.min(chip, player.hp);
+          player.hp -= chipDamage;
           emit("player", { kind: "parry", attackId: intent.id, targetId: source.id });
+          emit(source.id, { kind: "hit", attackId: intent.id, targetId: "player", damage: chipDamage });
           continue;
         }
         if (!reaches) {

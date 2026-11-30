@@ -6,6 +6,7 @@ import type {
 } from "../../contracts/v2/realtime.ts";
 import { gap } from "../engine/geometry.ts";
 import { weapons } from "../engine/weapons.ts";
+import { TICKS_PER_SECOND } from "../../contracts/v2/realtime.ts";
 import { buildTimeline, type TickSample, type Timeline } from "./timeline.ts";
 
 // 战斗指标。口径按 #28 的约束固定下来：
@@ -273,7 +274,7 @@ export function computeMetrics(input: MetricsInput): BattleMetrics {
 
   return {
     ticks: view.tick,
-    seconds: view.tick / 60,
+    seconds: view.tick / TICKS_PER_SECOND,
     outcome: view.outcome,
     attacks,
     hits,

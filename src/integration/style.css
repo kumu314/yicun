@@ -154,6 +154,9 @@ meter::-webkit-meter-optimum-value {
   background: #a34d3e;
 }
 #panel {
+  /* 页脚在 DOM 里排在面板之后，会连渐变一起盖住面板底部；短屏横屏时
+     「入场试兵」正好落在那一带，看起来就是按钮点了没反应。 */
+  z-index: 5;
   left: clamp(16px, 6vw, 100px);
   top: 46%;
   transform: translateY(-26%);
@@ -348,9 +351,11 @@ footer p {
 .touch-pad {
   display: none;
 }
+/* 只在真打的时候挂触控层：#76 真机试玩里「入场试兵点不动」，就是这层 inset:0 的
+   摇杆/按钮盖住了准备面板的按钮。准备、结算这些非战斗界面一律不挂。 */
 @media (pointer: coarse) {
   .touch-pad {
-    /* 只在 mode === "play" 时显示：准备/暂停/结算界面不能有任何热区盖住面板按钮。 */
+    /* 只在真打（play/paused）时挂载：准备/结算界面不能有任何热区盖住面板按钮。 */
     display: none;
     position: fixed;
     inset: 0;
@@ -359,7 +364,8 @@ footer p {
     /* 安全区：避开刘海/圆角/底部指示条 */
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-  body[data-mode="play"] .touch-pad {
+  body[data-mode="play"] .touch-pad,
+  body[data-mode="paused"] .touch-pad {
     display: block;
   }
   /* 固定式摇杆：168px 热区，触发快；内缩避开圆角。 */
@@ -459,6 +465,117 @@ footer p {
     box-shadow: 0 0 0 8px #f2eedb44, 0 0 18px #f2eedb66;
   }
   footer p {
+    display: none;
+  }
+}
+
+/* 顶部难度条只在准备与结算时出现：开打后它贴着状态栏，既占纵向空间，
+   也容易被当成页面的一部分去点。 */
+body[data-mode="play"] #tier-bar,
+body[data-mode="paused"] #tier-bar {
+  display: none !important;
+}
+
+/* 触屏：键位提示（WASD / Shift…）对手机没有任何意义，还正好压在底部
+   兵器条与「横过来更好操作」上，一律不显示。 */
+@media (pointer: coarse) {
+  footer > p {
+    display: none;
+  }
+  body[data-mode="play"] #orient-hint,
+  body[data-mode="paused"] #orient-hint {
+    display: none !important;
+  }
+}
+
+/* 横屏手机高度只有 360–430px，准备面板原来按桌面高度排，底部的
+   「入场试兵」会被切出屏幕——真机上就是「点了没反应」。短屏改成
+   贴底、可滚动的紧凑版，按钮始终够得着。 */
+@media (pointer: coarse) and (max-height: 540px) {
+  #panel {
+    top: auto;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    transform: none;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 14px 18px 16px;
+    /* 短屏时面板会压住页脚 HUD，半透明背景会把下面的字透上来，改成实色。 */
+    background: #f4efdf;
+  }
+  #panel h2 {
+    font-size: 27px;
+    margin: 4px 0 6px;
+  }
+  #copy {
+    font-size: 13px;
+    line-height: 1.55;
+    margin-bottom: 10px;
+  }
+  /* 按钮吸在面板底部：内容再长也够得着，不用先滚一屏。 */
+  #panel .primary {
+    position: sticky;
+    bottom: 0;
+    margin-top: 8px;
+    padding: 11px 18px;
+  }
+}
+
+/* 竖屏：宽度只有 390px 上下，68px 的主键 + 78px 出招键会把对手整个盖住。
+   竖屏一律收到 56/64px，摇杆也缩到 132px，视野让出来；横屏保持原尺寸。 */
+@media (pointer: coarse) and (orientation: portrait) {
+  .touch-pad .touch-stick {
+    width: 132px;
+    height: 132px;
+  }
+  .touch-pad .touch-stick-ring {
+    inset: 20px;
+  }
+  .touch-pad .touch-actions-primary {
+    grid-template-columns: repeat(2, 56px);
+    gap: 8px;
+  }
+  .touch-pad .touch-actions-primary button {
+    width: 56px;
+    height: 56px;
+    font-size: 19px;
+  }
+  .touch-pad .touch-actions-primary button[data-act="attack"] {
+    width: 64px;
+    height: 64px;
+  }
+  .touch-pad .touch-actions-secondary {
+    grid-template-columns: repeat(4, 40px);
+    gap: 8px;
+  }
+  .touch-pad .touch-actions-secondary button {
+    width: 40px;
+    height: 40px;
+    font-size: 14px;
+  }
+}
+
+/* 竖屏顶栏只有一行放得下：难度条的说明文字全收起，只留三个档位按钮；
+   头部整体下移 40px，避免「固定全景 / 声音 / 诊断」被那条压住。 */
+@media (pointer: coarse) and (orientation: portrait) {
+  #tier-bar span {
+    display: none;
+  }
+  header {
+    top: 40px;
+    justify-content: flex-end;
+  }
+  /* 竖屏时「一寸」印章和左上角气血条会叠在一起，手机上去掉印章留气血。 */
+  header .identity {
+    display: none;
+  }
+  /* 390px 宽放不下桌面尺寸的工具按钮，收一档才排得进一行。 */
+  header .tools button {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+  /* 准备界面没有战斗，气血条纯占地，还会和工具行叠在一起，先收起来。 */
+  body[data-mode="ready"] .vitals {
     display: none;
   }
 }

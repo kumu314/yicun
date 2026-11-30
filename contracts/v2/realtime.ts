@@ -1,5 +1,7 @@
 export const RULESET = "yicun-realtime-v2" as const;
-export const TICKS_PER_SECOND = 60;
+// #76：60 → 30。/ 原节奏下一场决斗 72 步就结束（1.2 秒），玩家反应时间 0.25 秒只够
+// 反应一次；降到 30 后同一段逻辑变成 2.4 秒、敌人蓄势 0.77 秒，判定与回放全部不变。
+export const TICKS_PER_SECOND = 30;
 export type WeaponId = "sword" | "spear" | "whip" | "bow";
 export type MoveId = "sword-quick" | "sword-wide" | "spear-quick" | "spear-far";
 export type EncounterId = "duel" | "pair" | "four";

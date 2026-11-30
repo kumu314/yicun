@@ -55,7 +55,11 @@ try {
     return page;
   };
   let page = await freshPage();
-  const gameUrl = process.env.GAME_URL || pathToFileURL(resolve("dist/index.html")).href;
+  // #76 起页面带三档试玩难度（?d=easy|standard|hard，默认 easy）。灰盒断言里的
+  // 交手距离、敌人伤害、决斗步数都是标准档的读数，所以验收固定走 standard，
+  // 否则手机默认的宽松档会把一整套数字全打偏。
+  const standardUrl = pathToFileURL(resolve("dist/index.html")).href + "?d=standard";
+  const gameUrl = process.env.GAME_URL || standardUrl;
   const openGame = async (url) => {
     await page.goto(url);
     await page.locator("#stage[data-ready=true]").waitFor({ timeout: 15000 }).catch(async (error) => {
@@ -78,15 +82,24 @@ try {
   };
   await openGame(gameUrl);
   const click = (id) => page.locator("#" + id).click({ force: true });
+  // 下面所有等待值都是按 60 tick/s 掂出来的（34ms ≈ 2 步、120ms ≈ 7 步…#76 把 tick
+  // 率降到 30 后，同样的毫秒只走一半步数，#76 的 CI 就是在「该出招了还是起手」上红的）。
+  // 只在这一个地方换算：脚本继续用 60 tick/s 的写法，跑起来才落到同样的步数。
+  const CLOCK_SCALE = 2;
   const next = async (ms = 34) => {
-    await page.clock.runFor(ms);
+    await page.clock.runFor(ms * CLOCK_SCALE);
   };
   const trace = () => page.locator("#trace").innerText();
   const tick = async () => Number((await trace()).match(/固定步 (\d+)/)[1]);
   const atTick = async (target) => {
     let current = await tick();
-    for (let attempts = 0; current < target && attempts < 20; attempts++) {
-      await next(Math.max(8, Math.floor((target - current - 1) * 1000 / 60)));
+    for (let attempts = 0; current < target && attempts < 240; attempts++) {
+      const remaining = target - current;
+      // 渲染循环的累加器里常驻不到一步的余量，所以最后两步必须半步半步挪：
+      // 按整步跑一旦余量凑够，会一步穿过目标（#76 的 CI 就在 11 !== 10 上红过）。
+      const step = remaining > 2 ? Math.floor((remaining - 1.2) * 1000 / 30) : 17;
+      if (attempts > 0 && attempts % 40 === 0) console.log(`atTick ${target} 停在 ${current}（第 ${attempts} 次推进）`);
+      await page.clock.runFor(Math.max(17, step));
       current = await tick();
     }
     assert.equal(current, target);
@@ -97,6 +110,7 @@ try {
     for (let attempts = 0; attempts < 240; attempts++) {
       if (/^(过关|再会一招)$/.test(await page.locator("#headline").innerText()))
         return tick();
+      if (attempts > 0 && attempts % 60 === 0) console.log(`waitEnded ${label} 第 ${attempts} 轮，tick ${await tick()}`);
       await page.clock.fastForward(250);
     }
     assert.fail(label + " 在 60 秒模拟时间内没有分出胜负");
@@ -302,19 +316,19 @@ try {
     await page.keyboard.up("a");
     assert((await distance()) <= pulledIn + 0.05);
   }
-  // hold 由 camera.ts 的 `holdUntil = now + 120` 决定，窗口是 120ms 虚拟毫秒。
-  // 这里必须让采样落在窗口内：5 tick 在虚拟时钟上合计约 90ms，稳在窗口内；
-  // 原来的 8 tick 约 140ms，已经越过 120ms——玩家若在前几个 tick 就清出遮挡，
-  // 剩下的时间足够摄像机开始伸展，于是同一提交 push / pull_request 两次运行
-  // 一次绿一次红（run 111 红 / run 112 绿，同 sha cae36b2d）。这里额外断言采样
-  // 窗口本身，避免以后有人把 tick 数调大又悄悄踩回边界。
+  // hold 由 camera.ts 的 `holdUntil = now + 240` 决定，窗口是 240ms 虚拟毫秒。
+  // 这里必须让采样落在窗口内：5 tick 在虚拟时钟上合计约 167ms，稳在窗口内；
+  // 原来 hold 是 120ms、采样 5 tick 约 90ms，正好卡在窗口内侧。后来 tick 率
+  // 从 60 降到 30（#76），同样的 5 tick 变成 167ms，hold 也同步放大到 240ms，
+  // 否则同一提交 push / pull_request 两次运行会一次绿一次红（run 111 红 / 112 绿，
+  // 同 sha cae36b2d）。这里额外断言采样窗口本身，避免以后有人把 tick 数调大又踩回边界。
   const holdStart = await page.evaluate(() => Date.now());
   await page.keyboard.down("d");
   await atTick((await tick()) + 5);
   await page.keyboard.up("d");
   const afterClear = await distance();
   const holdMs = (await page.evaluate(() => Date.now())) - holdStart;
-  assert(holdMs < 115, `hold sample must stay inside the 120ms window (was ${holdMs}ms)`);
+  assert(holdMs < 235, `hold sample must stay inside the 240ms window (was ${holdMs}ms)`);
   assert(afterClear <= pulledIn + 0.05, "camera holds at the obstruction edge");
   await next(180);
   const easing = await distance();
@@ -492,6 +506,7 @@ try {
       // 检查点落在战斗结束前：#48 后 pair-spear 第 272 步就打完，原 345 的检查点已不可达。
       for (const checkpoint of [18, 72, 127, 190, 250, 270]) {
         if (switching) await page.keyboard.press("v");
+        console.log(`${route.id} 检查点 ${checkpoint}`);
         await advanceReplay(checkpoint);
         const lines = (await trace()).split("\n");
         cameras.add(lines.find((line) => line.startsWith("镜头 ")));

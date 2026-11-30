@@ -17,10 +17,56 @@ import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
 import { createCombatEngine } from "../engine/index.ts";
 import { gap, yawTo } from "../engine/geometry.ts";
+import { weapons } from "../engine/weapons.ts";
+import { blocksLine } from "../engine/index.ts";
 import { createOpponents } from "../ai/opponents.ts";
 import { rulesFor, tierOf, type DifficultyId } from "../ai/difficulty.ts";
 import { recapBattle } from "../report/recap.ts";
 import encounterReplays from "../../fixtures/v2/encounters.json";
+
+// 方向提示：不遮挡画面、不拦操作。竖屏时在底部出现一条小字，横过来自动消失。
+// 不用 media query 判方向——部分手机浏览器旋转后不重新求值，用宽高比更可靠。
+(function mountOrientationHint() {
+  if (typeof matchMedia !== "function" || !matchMedia("(pointer: coarse)").matches) return;
+  const tip = document.createElement("div");
+  tip.id = "orient-hint";
+  tip.textContent = "横过来更好操作";
+  tip.style.cssText =
+    "position:fixed;left:50%;transform:translateX(-50%);bottom:64px;z-index:9998;" +
+    "padding:5px 12px;border-radius:14px;background:rgba(0,0,0,.66);color:#fff;" +
+    "font:12px/1.4 system-ui,sans-serif;display:none;pointer-events:none";
+  document.body.appendChild(tip);
+  const sync = () => {
+    tip.style.display = window.innerHeight > window.innerWidth ? "block" : "none";
+  };
+  window.addEventListener("resize", sync);
+  window.addEventListener("orientationchange", () => setTimeout(sync, 150));
+  sync();
+})();
+
+// 启动失败时把原因摆到屏幕上，别让它静默白屏（真机调试只能靠这行字）。
+function showFatal(title: string, error?: unknown) {
+  const probe = document.createElement("canvas");
+  const gl = probe.getContext("webgl2") || probe.getContext("webgl");
+  const box = document.createElement("pre");
+  box.textContent = [
+    title,
+    "",
+    error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? ""),
+    (error instanceof Error && error.stack ? error.stack.split("\n").slice(1, 4).join("\n") : ""),
+    "",
+    `WebGL: ${gl ? "ok" : "none"}`,
+    `UA: ${navigator.userAgent}`,
+    `viewport: ${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`,
+  ].join("\n");
+  box.style.cssText =
+    "position:fixed;inset:0;z-index:10002;margin:0;padding:16px;background:#12100e;" +
+    "color:#ffb4a2;font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow:auto";
+  document.body.appendChild(box);
+}
+window.addEventListener("unhandledrejection", (event) => {
+  showFatal("启动失败（未捕获的 Promise）", event.reason);
+});
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -49,10 +95,23 @@ function setText(node: HTMLElement, value: string) {
   if (node.textContent !== value) node.textContent = value;
 }
 async function boot() {
-  const stage = await makeStage(canvas);
+  let stage: Awaited<ReturnType<typeof makeStage>>;
+  try {
+    stage = await makeStage(canvas);
+  } catch (error) {
+    showFatal("引擎启动失败", error);
+    throw error;
+  }
   const sound = battleSound();
   const challenge = el<HTMLSelectElement>("challenge");
   const difficulty = el<HTMLSelectElement>("difficulty");
+  // 兼容试玩链接与灰盒验收：?d=intro|standard|guarded|origin 覆盖准备面板的默认档。
+  // 没有参数时沿用 index.html 的默认（guarded 标准）。切档仍以面板下拉为准。
+  const requestedTier = new URLSearchParams(location.search).get("d");
+  const tierAllowed = requestedTier && Array.from({ length: difficulty.options.length }, (_, i) =>
+    difficulty.options[i].value,
+  ).includes(requestedTier);
+  if (requestedTier && tierAllowed) difficulty.value = requestedTier;
   const loadout = el("loadout");
   const trace = el("trace");
   const fixedButton = el<HTMLButtonElement>("fixed-view");
@@ -261,6 +320,13 @@ async function boot() {
     const v = engine.view(state);
     const { cameraYaw, aim } = headings(v);
     let frame = input.consume(v.tick, cameraYaw, aim);
+    // #76 自动索敌：按下出招的那一步，把瞄向拉向射程内最近的敌人。
+    // 只修正这一帧的 aimYaw（引擎在起手步冻结朝向），不干预走位方向；
+    // 敌人若在蓄势期间走出射程，这一招照样落空 —— 即「自动瞄准，但能被走位躲掉」。
+    if (!replay && frame.edges.some((edge) => edge.kind === "attack")) {
+      const auto = autoAimTarget(v, lockId);
+      if (auto) frame = { ...frame, aimYaw: yawTo(v.player.position, auto.position) };
+    }
     if (replay) {
       if (replay.inputs[replayCursor]?.tick === v.tick) replayCursor++;
       const recorded = replay.inputs[replayCursor - 1];
@@ -311,7 +377,7 @@ async function boot() {
       panel(
         view.outcome === "win" ? "过关" : "再会一招",
         `${recap.noHit ? "无伤　" : ""}${recap.seconds.toFixed(1)} 秒，伤害 ${recap.dealt}，受伤 ${recap.taken}。` +
-          `闪避 ${recap.dodges} 次，拨枪 ${recap.parries} 次，换兵器 ${recap.equips} 次。`,
+          `闪避 ${recap.dodges} 次，拨开 ${recap.parries} 次，换兵器 ${recap.equips} 次。`,
         replay ? "再播一次" : "再试一次",
       );
     }
@@ -408,6 +474,8 @@ async function boot() {
   el<HTMLButtonElement>("enter").disabled = false;
   window.addEventListener("resize", stage.resize);
   stage.loop(() => {
+    // 让触控层只在战斗态出现（准备界面不给摇杆挡按钮的机会）。
+    if (document.body.dataset.mode !== mode) document.body.dataset.mode = mode;
     const now = performance.now();
     if (mode === "play") {
       if (previousTime) bank += Math.min(0.2, (now - previousTime) / 1000);
@@ -419,6 +487,28 @@ async function boot() {
     }
     render();
   });
+}
+
+// #76：射程内最近、视线不遮挡的敌人。锁定目标优先，其次按距离。
+function autoAimTarget(view: BattleView, lockId: ActorId | null) {
+  const spec = weapons[view.shownWeapon];
+  const locked = view.enemies.find((enemy) => enemy.id === lockId && enemy.hp > 0);
+  const within = (enemy: BattleView["enemies"][number]) => {
+    const d = gap(view.player.position, enemy.position);
+    return d >= spec.min && d <= spec.max && !blocksLine(view.player.position, enemy.position);
+  };
+  if (locked && within(locked)) return locked;
+  let best: BattleView["enemies"][number] | undefined;
+  let bestGap = Infinity;
+  for (const enemy of view.enemies) {
+    if (enemy.hp <= 0 || !within(enemy)) continue;
+    const d = gap(view.player.position, enemy.position);
+    if (d < bestGap) {
+      bestGap = d;
+      best = enemy;
+    }
+  }
+  return best;
 }
 
 function nearestEnemy(view: BattleView) {
