@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createOpponents } from "../../src/ai/opponents.ts";
 import { difficultyList, rulesFor } from "../../src/ai/difficulty.ts";
 import { createCombatEngine } from "../../src/engine/sim.ts";
+import { computeMetrics } from "../../src/report/metrics.ts";
 
 // #70：难度曲线的实战读数。一键重出四档 × 四条回放的对照表，
 // 不手抄、不改任何档位参数；要调档时改 src/ai/difficulty.ts 再跑一遍。
@@ -51,6 +52,8 @@ function measure(route, tier) {
   }
   const mean = (list) =>
     list.length === 0 ? null : list.reduce((sum, value) => sum + value, 0) / list.length;
+  // #83：战术归因复用 metrics 的口径，保证出表与战报一致。
+  const metrics = computeMetrics({ view, events });
   return {
     route: route.label,
     tier: tier.id,
@@ -63,6 +66,10 @@ function measure(route, tier) {
     firstHitTick: playerHits.length > 0 ? playerHits[0].tick : null,
     meanWarning: mean(warnings),
     meanGap: mean(gaps),
+    feint: metrics.tacticCounts.feint,
+    flank: metrics.tacticCounts.flank,
+    press: metrics.tacticCounts.press,
+    pinchTicks: metrics.pinchTicks,
   };
 }
 
@@ -77,14 +84,15 @@ if (process.argv.includes("--json")) {
 }
 
 const cell = (value) => (value === null ? "—" : String(value));
-console.log("| 回放 | 档位 | 结束步 | 结果 | 剩余血量 | 敌人出手 | 玩家被命中 | 首次受击步 | 平均预警 | 平均出手间隔 |");
-console.log("| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+console.log("| 回放 | 档位 | 结束步 | 结果 | 剩余血量 | 敌人出手 | 玩家被命中 | 首次受击步 | 平均预警 | 平均出手间隔 | 佯攻 | 夹击 | 连击 | 被夹击步 |");
+console.log("| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
 for (const row of rows) {
   console.log(
     `| ${row.route} | ${row.tier} (${row.tierName}) | ${cell(row.endTick)} | ${row.outcome} | ` +
       `${row.hpPercent}% | ${row.enemyAttacks} | ${row.playerHits} | ${cell(row.firstHitTick)} | ` +
       `${row.meanWarning === null ? "—" : row.meanWarning.toFixed(1)} | ` +
-      `${row.meanGap === null ? "—" : row.meanGap.toFixed(1)} |`,
+      `${row.meanGap === null ? "—" : row.meanGap.toFixed(1)} | ` +
+      `${row.feint} | ${row.flank} | ${row.press} | ${row.pinchTicks} |`,
   );
 }
 

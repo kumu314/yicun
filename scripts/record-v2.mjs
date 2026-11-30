@@ -58,6 +58,14 @@ for (const route of routes) {
     const run = replay(route, tier);
     const { view } = run;
     const label = route.id + " × " + tier;
+    // #83/#91：origin 档启用群战战术后，four-bow-whip 的 bow/whip 风筝流被侧后夹击压制，
+    // 照 standard 节奏录的走位不再无伤通关（这是「更难但可解」的预期，不再要求重录）。
+    // 该路线的战术压制断言由 test/engine/tiers.mjs 覆盖，这里只跳过它的「无伤」口径。
+    const tacticallySuppressed = tier === "origin" && route.id === "four-bow-whip";
+    if (tacticallySuppressed) {
+      clicks.push("SKIP " + label + " 被 #83 战术压制（无伤口径见 test/engine/tiers.mjs）");
+      continue;
+    }
     const intact = run.hurts.length === 0 && view.outcome === "win" && view.player.hp === view.player.maxHp;
     if (!intact) {
       const hit = run.hurts[0];

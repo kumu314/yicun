@@ -135,3 +135,54 @@ node test/ai/difficulty-report.mjs --json   # 机器可读
 - 三条群战仍是零受伤胜利，`node test/ai/encounters.mjs` 的读数 348 / 360 / 625 未变
 
 注意两个「步」不是一回事：`encounters.mjs` 印的 348 / 360 / 625 是**回放长度**（跑到 `throughTick` 为止的总步数），表里的「结束步」是**胜负判定的 tick**（例如 `pair-spear` 在第 272 步就赢了，之后回放继续空转）。难度曲线看后者。
+
+## 群战战术性升级（#83）
+
+#70 证明纯数值调档到天花板——origin 档一打四仍能赢。#83 转向「加行为」：在 origin 档给多敌局引入三类战术行为，让一打四从「四个一样的人围着打」变成有配合的围攻。三类行为都只挂在 C 的决策层（`src/ai/tactics.ts` + `src/ai/opponents.ts`），引擎结算语义不变，靠 `intent.tactic` 标记供战报归因。
+
+| 战术 | 标记 | 行为 | 读数 |
+| --- | --- | --- | --- |
+| 佯攻 feint | `tactic:"feint"` | thrust 偏航 0.55 rad 落在扇面外，预警完整但刺空，诱玩家闪/拨 | `tacticCounts.feint` |
+| 侧后夹击 flank | `tactic:"flank"` | 来源在玩家侧方 ≥45° 时出招的协同突进 | `tacticCounts.flank` |
+| 错峰连击 press | `tactic:"press"` | impact 间隔压到 14 步（standard 15），第二记咬住第一记收尾 | `tacticCounts.press` |
+
+被夹击读数 `pinchTicks`：同时有 ≥2 个来自不同敌人、且瞄向夹角 ≥ π/2 的活跃 intent 的步数（`src/report/metrics.ts`）。`difficulty-report.mjs` 的表已新增「佯攻 / 夹击 / 连击 / 被夹击步」四列。
+
+### 平衡点
+
+战术只在 origin 档开启（`difficulty.tactics`，standard/intro/guarded = false），参数调到「站桩必败、走位可胜」：
+
+- `PRESS_MIN_GAP = 14`（比 standard 的 15 略紧一拍，仍留出一次闪步冷却的余量）
+- `FEINT_COOLDOWN = 200`（同一敌人两次佯攻至少间隔 200 步，不泛滥）
+- `FLANK_REAR_BIAS = 0`（不主动改 anchor 评分，flank 只在出招时按位置标记，不破坏 expert 走位节奏）
+- `FLANK_REAR_ANGLE = π/4`（侧方 45° 即算夹击，贴合一打多被围的体感）
+
+### origin 档一打四读数（#83 后）
+
+| 回放 | 结果 | 结束步 | 剩余血量 | feint | flank | press | 被夹击步 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| four-sword-spear | win | 359 | 100% | 1 | 4 | 3 | 9 |
+| four-bow-whip | loss | 326 | 0% | 2 | 3 | 3 | 0 |
+
+- **走位可胜**：`four-sword-spear` 的 expert 走位（sword 为主，sweep 不受 origin 直刺倍率影响）在 origin 档仍无伤通关（win@359），比 standard（319）多 40 步、被夹击 9 > 8。
+- **站桩必败**：origin 档一打四站桩（玩家不动）loss@71，与 standard 站桩（loss@73）同为必败。
+- **更难但可解**：`four-bow-whip` 的 expert 走位在 origin 档从 #70 的 win@624 变成 loss@326——bow/whip 是近身/风筝流，更怕侧后夹击，这套 standard 节奏的输入在 origin 已不够，需要更优走位（留待灰盒/真机）。
+
+### 验收
+
+`node test/ai/tactics.mjs`（5 条，已接进 `npm test`）：
+1. origin 档一打四 expert 走位可胜（win + 无伤）+ feint/flank/press 都出现
+2. standard 档一打四仍可胜 + tactic 全 0（零差值延伸）
+3. origin 档比 standard 更费力（同套走位结束步更长）
+4. origin 档被夹击读数 ≥ standard
+5. origin 档一打四站桩必败
+
+### 不破坏的边界
+
+- standard / intro / guarded 档 `tactics = false`，决策路径与 #28 起的回放逐 tick 一致：`node test/ai/difficulty.mjs`（8 条）零差值仍绿，三条群战无伤回放（348 / 360 / 625）不变。
+- `intent.tactic` 是可选字段，standard 档通过条件展开保证 intent 对象上不出现该字段，事件流与 legacy 逐字节一致。
+- 引擎结算（伤害、扇面、可躲窗口）未改，tactics 只决定「敌人什么时候、朝哪个方向、以什么节奏提 intent」。
+
+### 与 A 的 #79 接口
+
+#79（场地放大）合入后，更大的场地给夹击/佯攻留出走位空间。本 PR 基于 main（13.6 × 12.4）开发，tactics 不依赖场地尺寸；#79 合入时四条无伤回放会按 #79 的迁移脚本重录，origin 档的 tactics 读数表同步刷新。C 每个 encounter × tier 仍按 #79 约定交 `firstImpact / peakSimultaneousThreats / escapeBearingsMin / meanNearestGap / hurtTicks`，本 PR 的 `pinchTicks` 与 `peakSimultaneousThreats` 口径一致（同时威胁 ≥2 且方向分离）。

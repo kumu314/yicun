@@ -47,3 +47,21 @@ python scripts/build-traveller-offline.py \
 ## 未覆盖
 
 本包不替 D 做逐帧动作视觉验收、剑枪挂点武器脱手检查、滑步检查或场景建模。Blender 可编辑 `.blend` 文件需在安装 Blender 的环境执行 `node scripts/build-art.mjs <blender-executable>` 后生成。
+
+## 换模型 checklist（#71）
+
+替换人物模型（E 后续出新模型时）只动一个入口，两种方式：
+
+- **几何源替换**：`YICUN_TRAVELLER_MODEL=art/<新模型>.py node scripts/build-art.mjs <blender>`——新 `.py` 必须导出同签名的 `build_traveller(body_art, rig, mesh, skin, pigment, coat, fold, ink, cloth, cinnabar)`，参考占位样例 `art/traveller_placeholder.py`；
+- **GLB 直通**：`YICUN_TRAVELLER_MODEL=<路径>/<新模型>.glb node scripts/build-art.mjs <blender>`——Blender 构建其余资产后，用该 GLB 覆盖 `public/assets/v2/traveller.glb`。
+
+替换前后逐项核对（任一不符浏览器接入会挂）：
+
+1. **骨骼名**：`root` `hips` `spine` `head` `upper/fore/hand.L/R` `thigh/shin.L/R` 共 14 根，层级与基线一致（骨架由 `build_assets.py` 主体创建，几何源只提供网格）。
+2. **挂点**：`weapon_socket_l` / `weapon_socket_r` 挂 `hand.L` / `hand.R` 骨，位置约 `(±0.29, -0.255, 1.037)`、随骨动画跟随（`mountFigure().socket` 即右手挂点）。
+3. **动作名**：`idle` `step` `spear_thrust` `sword_cut` `sword_parry` `whip_cast` `bow_draw` `hit`，帧段见 `art/README.md` 动作表；NLA 轨道导出（`export_animation_mode="NLA_TRACKS"`）。
+4. **缩放与原点**：世界单位米；原点在双脚之间；站立高度 ≈1.68 米（±0.1）；Y 向上、+Z 向前（Blender 内面向 -Y）。
+5. **导出参数**：按材质合批、纯色 PBR 材质、贴图 0 张、`export_yup=true`、`export_apply=false`。
+6. **回归**：`npm run build` 后 `CHROME_PATH=<chromium> node scripts/browser-v2.mjs` 至少决斗路线跑完（占位方块人已验证全绿）；`art/acceptance.html` 复跑挂点/滑步读数（`window.__VERDICT`）。
+
+构建产物基线（2026-11-29 复验，#71）：`arms.glb` sha256 `a94850551e2a1e68…` 与仓库**字节一致**；`traveller.glb` 两条管线并存——仓库现行文件来自 `build-traveller-offline.py`（含 `unused-*` 占位节点），Blender 直出管线（`build-art.mjs`）同源同结构但 generator 字符串随 Blender 版本（5.2.42 vs 5.3.43）不同，字节级比对以「同管线」为前提。

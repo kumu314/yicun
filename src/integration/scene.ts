@@ -298,6 +298,7 @@ export async function makeStage(canvas: HTMLCanvasElement) {
   }
 
   return {
+    scene,
     render,
     groundPoint: camera.groundPoint,
     cameraPose: camera.pose,
