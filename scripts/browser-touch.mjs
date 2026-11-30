@@ -134,17 +134,21 @@ try {
     assert.equal(await mode(page), "play", "点「入场试兵」应进入战斗");
     assert.equal(await padDisplay(page), "block", "战斗中应挂载触控层");
 
-    // 暂停：触控层保留（paused 是 #86 明确要挂的两个 mode 之一）。
+    // 暂停：触控层**收起**，恢复入口是面板上的「继续对练」。
+    // （#86 原先断言「暂停时触控层仍在」，但 #49 收编后的产品行为是暂停即弹面板；
+    //  触控层留着既没有恢复键、还会把摇杆按钮压在面板旁边。以 #49 为准，
+    //  下面改为断言「暂停时触控层收起 + 面板可点」。）
     await page.locator('.touch-actions button[data-act="pause"]').tap();
     await next(page, 60);
     assert.equal(await mode(page), "paused");
-    assert.equal(await padDisplay(page), "block", "暂停时触控层仍在");
-    // 暂停界面的「再战」按钮同样不能被热区盖住。
-    await page.locator('.touch-actions button[data-act="pause"]').tap();
+    assert.equal(await padDisplay(page), "none", "暂停时触控层应收起，让面板可用");
+    // 暂停面板的「继续对练」必须能被直接点到（不能被残留热区盖住）。
+    await page.locator("#enter").tap();
     await next(page, 60);
     assert.equal(await mode(page), "play");
+    assert.equal(await padDisplay(page), "block", "恢复战斗后触控层重新挂载");
     await ctx.close();
-    console.log("touch mount PASS  ready=none / play=block / paused=block, enter tappable (#76)");
+    console.log("touch mount PASS  ready=none / play=block / paused=none(panel), enter tappable (#76)");
   }
 
   // ── 2. 摇杆方向 ─────────────────────────────────────────────

@@ -499,7 +499,7 @@ footer p {
   inset: 0;
   z-index: 2;
   pointer-events: none;
-HEAD
+
 }
 #danger > span {
   position: absolute;
@@ -604,11 +604,10 @@ HEAD
     /* 安全区：避开刘海/圆角/底部指示条 */
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-  /* play 与 paused 都要挂：#86 的回归断言「暂停时触控层仍在」靠这条，
-     暂停面板上的「继续对练 / 再战」也要能点（触控层是 pointer-events:none，
-     只有摇杆和按钮吃事件，不会挡住面板按钮）。 */
-  body[data-mode="play"] .touch-pad,
-  body[data-mode="paused"] .touch-pad {
+  /* 只在 play 挂载：暂停与结算都会弹出 #panel（「继续对练」/「再试一次」），
+     面板按钮才是恢复入口；触控层这时候留着只会把摇杆和按键压在面板旁边，
+     真机上是「按了没反应」的来源。 */
+  body[data-mode="play"] .touch-pad {
     display: block;
   }
   /* 固定式摇杆：168px 热区，触发快；内缩避开圆角。 */
@@ -859,50 +858,6 @@ body[data-mode="paused"] #tier-bar {
      top/bottom，否则会覆盖掉那些更具体的定位。 */
 }
 
-@media (pointer: coarse) {
-  header {
-    padding-top: max(8px, env(safe-area-inset-top));
-    padding-right: max(12px, env(safe-area-inset-right));
-    padding-left: max(12px, env(safe-area-inset-left));
-  }
-  .vitals { left: max(12px, env(safe-area-inset-left)); }
-  body:not([data-mode="play"]) :is(.vitals, footer) { display: none; }
-  #danger > span { font-size: 12px; padding: 4px 6px; }
-  #trace {
-    right: max(12px, env(safe-area-inset-right));
-    font-size: 10px;
-    padding: 6px;
-  }
-}
-@media (pointer: coarse) and (orientation: landscape) {
-  header .identity small { display: none; }
-  .vitals { top: calc(56px + env(safe-area-inset-top)); width: 114px; }
-  #danger [data-side="left"], #danger [data-side="right"] {
-    top: calc(85px + env(safe-area-inset-top));
-  }
-  #danger [data-side="left"] { left: calc(138px + env(safe-area-inset-left)); }
-  #danger [data-side="front"] { bottom: 39%; }
-  #danger [data-side="rear"] { bottom: 30%; }
-  #feedback { bottom: 23%; }
-  footer { padding-left: calc(214px + env(safe-area-inset-left)); }
-}
-@media (pointer: coarse) and (orientation: portrait) {
-  header {
-    top: 0;
-    flex-direction: column;
-    gap: 5px;
-    align-items: flex-start;
-  }
-  header .identity { display: flex; }
-  header .identity h1 { font-size: 20px; }
-  header .identity small { display: none; }
-  header .seal { width: 24px; height: 26px; font-size: 17px; }
-  .vitals { top: calc(86px + env(safe-area-inset-top)); }
-  footer { bottom: calc(240px + env(safe-area-inset-bottom)); }
-  #danger [data-side="front"] { bottom: 38%; }
-  #danger [data-side="rear"] { bottom: 44%; }
-  #feedback { bottom: 32%; }
-}
 
 @media (pointer: coarse) {
   header {
