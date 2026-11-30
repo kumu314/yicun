@@ -24,26 +24,6 @@ import { rulesFor, tierOf, type DifficultyId } from "../ai/difficulty.ts";
 import { recapBattle } from "../report/recap.ts";
 import encounterReplays from "../../fixtures/v2/encounters.json";
 
-// 方向提示：不遮挡画面、不拦操作。竖屏时在底部出现一条小字，横过来自动消失。
-// 不用 media query 判方向——部分手机浏览器旋转后不重新求值，用宽高比更可靠。
-(function mountOrientationHint() {
-  if (typeof matchMedia !== "function" || !matchMedia("(pointer: coarse)").matches) return;
-  const tip = document.createElement("div");
-  tip.id = "orient-hint";
-  tip.textContent = "横过来更好操作";
-  tip.style.cssText =
-    "position:fixed;left:50%;transform:translateX(-50%);bottom:64px;z-index:9998;" +
-    "padding:5px 12px;border-radius:14px;background:rgba(0,0,0,.66);color:#fff;" +
-    "font:12px/1.4 system-ui,sans-serif;display:none;pointer-events:none";
-  document.body.appendChild(tip);
-  const sync = () => {
-    tip.style.display = window.innerHeight > window.innerWidth ? "block" : "none";
-  };
-  window.addEventListener("resize", sync);
-  window.addEventListener("orientationchange", () => setTimeout(sync, 150));
-  sync();
-})();
-
 // 启动失败时把原因摆到屏幕上，别让它静默白屏（真机调试只能靠这行字）。
 function showFatal(title: string, error?: unknown) {
   const probe = document.createElement("canvas");
@@ -156,6 +136,7 @@ async function boot() {
   function clear() {
     if (groundAim) input.aimAt(manualAim(engine.view(state)));
     groundAim = null;
+    releaseTouch?.();
     input.clear();
     bank = 0;
     previousTime = 0;
@@ -239,7 +220,7 @@ async function boot() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pause();
   });
-  const input = bindControls(canvas, () => setup.weapons, {
+  const actions = {
     playing: () => mode === "play",
     restart: reset,
     pause,
@@ -254,7 +235,7 @@ async function boot() {
       else if (cameraMode === "first" && setup.encounterId !== "duel") cameraMode = "high";
       else cameraMode = "rear";
     },
-    pointAt(x, y) {
+    pointAt(x: number, y: number) {
       if (!fixedView || replay) return false;
       const point = stage.groundPoint(x, y);
       if (point) groundAim = point;
@@ -264,31 +245,14 @@ async function boot() {
       const v = engine.view(state);
       lockId = lockedTarget(v) ? null : nearestEnemy(v)?.id ?? null;
     },
-  });
-  // 移动端触控层：仅粗指针设备挂载，桌面键鼠路径完全不变。
-  mountTouch(document.body, canvas, {
-    playing: () => mode === "play",
-    setVirtualMove: (x, z) => input.setVirtualMove(x, z),
-    pushEdge: (edge) => input.pushEdge(edge),
-    rotateAim: (delta) => input.rotateAim(delta),
+  };
+  const input = bindControls(canvas, () => setup.weapons, actions);
+  const releaseTouch = mountTouch(document.body, canvas, {
+    ...actions,
+    setVirtualMove: input.setVirtualMove,
+    pushEdge: input.pushEdge,
+    rotateAim: input.rotateAim,
     carriedWeapons: () => setup.weapons,
-    selectedWeapon: () => engine.view(state).selectedWeapon,
-    restart: reset,
-    pause,
-    togglePause() {
-      if (mode === "paused") begin();
-      else pause();
-    },
-    toggleLock() {
-      const v = engine.view(state);
-      lockId = lockedTarget(v) ? null : nearestEnemy(v)?.id ?? null;
-    },
-    switchCamera() {
-      if (fixedView) selectFixedView(false);
-      else if (cameraMode === "rear") cameraMode = "first";
-      else if (cameraMode === "first" && setup.encounterId !== "duel") cameraMode = "high";
-      else cameraMode = "rear";
-    },
   });
   function selectFixedView(selected: boolean) {
     if (!selected) input.aimAt(manualAim(engine.view(state)));
@@ -480,8 +444,6 @@ async function boot() {
   el<HTMLButtonElement>("enter").disabled = false;
   window.addEventListener("resize", stage.resize);
   stage.loop(() => {
-    // 让触控层只在战斗态出现（准备界面不给摇杆挡按钮的机会）。
-    if (document.body.dataset.mode !== mode) document.body.dataset.mode = mode;
     const now = performance.now();
     if (mode === "play") {
       if (previousTime) bank += Math.min(0.2, (now - previousTime) / 1000);

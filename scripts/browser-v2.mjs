@@ -1,42 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { chromium } from "playwright-core";
+import { launchGameBrowser } from "./browser-support.mjs";
 
-// 默认用 playwright-core 自带的 Chromium：版本与 lock 的 1.56.1 精确匹配，
-// 且随包分发 SwiftShader，不依赖 runner 上会自动升级的系统 google-chrome。
-// 之前固定取系统 Chrome，runner 升到 144 后 headless 下拿不到 WebGL，
-// 页面 boot 中断，整条灰盒测试变红，失败信息只剩一句 waitFor 超时。
-// 本地开发可用 CHROME_PATH 指定，或在本机没装 bundled 时自动回落到系统 Chrome。
-const args = process.env.GAME_HARDWARE === "1"
-  ? []
-  : [
-      "--no-sandbox",
-      "--disable-dev-shm-usage",
-      "--use-angle=swiftshader",
-      "--enable-unsafe-swiftshader",
-    ];
-const launch = (path) =>
-  chromium.launch({
-    ...(path ? { executablePath: path } : {}),
-    headless: true,
-    args,
-  });
-let browser;
-try {
-  browser = await launch(process.env.CHROME_PATH || undefined);
-} catch (error) {
-  // bundled 未下载时回落到系统浏览器：CI 会先装 bundled，本地则常见于未装。
-  const fallback = [
-    "C:/Program Files/Google/Chrome/Application/chrome.exe",
-    "/usr/bin/google-chrome",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  ].find(existsSync);
-  if (!fallback) throw error;
-  console.log("bundled chromium unavailable, falling back to " + fallback);
-  browser = await launch(fallback);
-}
+const browser = await launchGameBrowser();
 console.log(`browser ${browser.version()}`);
 try {
   const errors = [];

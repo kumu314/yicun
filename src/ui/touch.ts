@@ -8,18 +8,15 @@ export interface TouchBridge {
   setVirtualMove(x: number, z: number): void;
   pushEdge(edge: { kind: "attack" | "dodge" | "parry" } | { kind: "equip"; weapon: WeaponId }): void;
   rotateAim(delta: number): void;
+  pointAt(x: number, y: number): boolean;
   carriedWeapons(): readonly WeaponId[];
   selectedWeapon(): WeaponId;
   restart(): void;
-  pause(): void;
   togglePause(): void;
   toggleLock(): void;
   switchCamera(): void;
 }
 
-// 摇杆热区 168px（调研：合理尺寸 160–280px），实际位移半径 58px。
-// 固定式摇杆触发快，符合本项目"向前操作多、需要快速反应"的动作玩法。
-const STICK_RADIUS = 58;
 const AIM_SENSITIVITY = 0.008; // 与 controls.ts 右键拖动一致
 
 /** 仅粗指针设备安装触控 UI；桌面端完全不挂 DOM 监听器。 */
@@ -27,7 +24,7 @@ export function mountTouch(
   root: HTMLElement,
   canvas: HTMLCanvasElement,
   bridge: TouchBridge,
-): void {
+): (() => void) | undefined {
   // 设备门控：不是粗指针就不安装任何东西。
   if (typeof matchMedia === "function" && !matchMedia("(pointer: coarse)").matches) return;
 
@@ -60,25 +57,23 @@ export function mountTouch(
 
   function updateStick(clientX: number, clientY: number) {
     const rect = stick.getBoundingClientRect();
+    const radius = rect.width * 0.345;
     const dx = clientX - (rect.left + rect.width / 2);
     const dy = clientY - (rect.top + rect.height / 2);
-    const move = stickToMove(dx, dy, STICK_RADIUS);
+    const move = stickToMove(dx, dy, radius);
     bridge.setVirtualMove(move.x, move.z);
-    knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    // 把 knob 视觉半径也夹在 STICK_RADIUS 内。
-    const d = Math.hypot(dx, dy);
-    if (d > STICK_RADIUS) {
-      knob.style.transform = `translate(${(dx / d) * STICK_RADIUS}px, ${(dy / d) * STICK_RADIUS}px)`;
-    }
+    knob.style.transform = `translate(${move.x * radius}px, ${-move.z * radius}px)`;
   }
   function releaseStick() {
+    const pointer = stickPointer;
     stickPointer = null;
+    if (pointer !== null && stick.hasPointerCapture(pointer)) stick.releasePointerCapture(pointer);
     bridge.setVirtualMove(0, 0);
     knob.style.transform = "";
     stick.classList.remove("pressed");
   }
   stick.addEventListener("pointerdown", (event) => {
-    if (!bridge.playing() || stickPointer !== null) return;
+    if (event.pointerType !== "touch" || !bridge.playing() || stickPointer !== null) return;
     event.preventDefault();
     stickPointer = event.pointerId;
     stick.setPointerCapture(event.pointerId);
@@ -97,15 +92,14 @@ export function mountTouch(
   stick.addEventListener("pointercancel", endStick);
   stick.addEventListener("lostpointercapture", endStick);
 
-  // 屏幕按钮：pointAction 返回 true 表示该按钮已处理。
   pad.querySelectorAll<HTMLButtonElement>(".touch-actions button").forEach((btn) => {
     btn.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "touch" || !bridge.playing()) return;
       event.preventDefault();
       event.stopPropagation();
       const act = btn.dataset.act;
       if (act === "restart") return bridge.restart();
       if (act === "pause") return bridge.togglePause();
-      if (!bridge.playing()) return;
       switch (act) {
         case "attack": return bridge.pushEdge({ kind: "attack" });
         case "dodge": return bridge.pushEdge({ kind: "dodge" });
@@ -131,15 +125,32 @@ export function mountTouch(
     if (aimPointer !== null) return;
     aimPointer = event.pointerId;
     aimLastX = event.clientX;
+    canvas.setPointerCapture(event.pointerId);
+    bridge.pointAt(event.clientX, event.clientY);
   });
   canvas.addEventListener("pointermove", (event) => {
     if (event.pointerId !== aimPointer) return;
-    bridge.rotateAim((event.clientX - aimLastX) * AIM_SENSITIVITY);
+    if (!bridge.pointAt(event.clientX, event.clientY)) {
+      bridge.rotateAim((event.clientX - aimLastX) * AIM_SENSITIVITY);
+    }
     aimLastX = event.clientX;
   });
+  function releaseAim() {
+    const pointer = aimPointer;
+    aimPointer = null;
+    if (pointer !== null && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+  }
   const endAim = (event: PointerEvent) => {
-    if (event.pointerId === aimPointer) aimPointer = null;
+    if (event.pointerId === aimPointer) releaseAim();
   };
   canvas.addEventListener("pointerup", endAim);
   canvas.addEventListener("pointercancel", endAim);
+  canvas.addEventListener("lostpointercapture", endAim);
+
+  function release() {
+    releaseStick();
+    releaseAim();
+  }
+  window.addEventListener("resize", release);
+  return release;
 }
