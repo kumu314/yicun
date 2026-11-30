@@ -184,11 +184,12 @@ function replay(route, tier) {
 }
 
 // 简单 / 标准 / 难：敌人节奏与录像一致，三条冻结路线必须原样跑完。
-// 难档每刺 34，只是把结束步推后（272 → 347、319 → 359），四敌仍可通关。
+// 难档每刺 34，只是把结束步推后（272 → 347、319 → 363），四敌仍可通关。
+// 363 是 #79 放宽两翼后的读数：难档四敌的最后一刺晚 4 步落下（原 359），简单 / 标准档不变。
 const cleared = {
   standard: { "pair-spear": 272, "four-sword-spear": 319, "four-bow-whip": 624 },
   guarded: { "pair-spear": 272, "four-sword-spear": 319, "four-bow-whip": 624 },
-  origin: { "pair-spear": 347, "four-sword-spear": 359, "four-bow-whip": 624 },
+  origin: { "pair-spear": 347, "four-sword-spear": 363, "four-bow-whip": 624 },
 };
 const table = [];
 for (const tier of tiers) {

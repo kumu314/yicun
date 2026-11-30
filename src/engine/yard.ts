@@ -1,7 +1,16 @@
 import type { VecXZ } from "../../contracts/v2/realtime.ts";
 
 // 米制，+Z 指向山道。A 的地图与碰撞是唯一依据，渲染层只做呈现。
-export const yard = { halfWidth: 6.8, halfDepth: 6.2, bodyRadius: 0.28 } as const;
+// 四边分别给值：两翼可单独放宽，正面（+Z 柱廊）与身后（-Z）保持不变。
+// #79 实测的敏感轴是深度——哪怕只把 -Z 放宽 1 米，four-bow-whip 也会在
+// 第 301 步被 bandit-b 打中；只放宽 ±X 则三条无伤路线全部保持零受伤。
+export const yard = {
+  minX: -9,
+  maxX: 9,
+  minZ: -6.2,
+  maxZ: 6.2,
+  bodyRadius: 0.28,
+} as const;
 
 export type Box = Readonly<{
   id: string;
@@ -23,8 +32,10 @@ export const sightHeight = 1.2;
 
 export function freeAt(point: VecXZ, radius = yard.bodyRadius): boolean {
   if (
-    Math.abs(point.x) > yard.halfWidth - radius ||
-    Math.abs(point.z) > yard.halfDepth - radius
+    point.x < yard.minX + radius ||
+    point.x > yard.maxX - radius ||
+    point.z < yard.minZ + radius ||
+    point.z > yard.maxZ - radius
   )
     return false;
   return obstacles.every(

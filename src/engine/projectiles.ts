@@ -41,7 +41,7 @@ export function advanceArrow(arrow: Arrow, targets: readonly { id: ActorId; posi
   }
   if (hitId) return { kind: "hit", targetId: hitId } as const;
   if (obstruction <= step || arrow.remaining <= step ||
-      Math.abs(to.x) > yard.halfWidth || Math.abs(to.z) > yard.halfDepth) {
+      to.x < yard.minX || to.x > yard.maxX || to.z < yard.minZ || to.z > yard.maxZ) {
     return { kind: "miss" } as const;
   }
   return { kind: "fly", arrow: { ...arrow, position: to, remaining: arrow.remaining - step } } as const;

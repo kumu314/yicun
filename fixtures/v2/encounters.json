@@ -102,7 +102,7 @@
   {
     "id": "four-sword-spear",
     "setup": {"encounterId":"four","seed":1504,"weapons":["sword","spear"]},
-    "throughTick": 359,
+    "throughTick": 363,
     "inputs": [
       {"tick":0,"move":{"x":0.707107,"z":-0.707107},"aimYaw":0.586043,"edges":[{"kind":"equip","weapon":"spear"},{"kind":"attack"}]},
       {"tick":4,"move":{"x":0.92388,"z":-0.382683},"aimYaw":0.808344,"edges":[]},
