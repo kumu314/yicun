@@ -38,7 +38,7 @@
 
 ## 下一轮（按负责人）
 
-上一轮已完成：#68 难度分级（四档随 #77 合入）、#72 发布包自包含（#73 合入）、#78 手机试玩整改、#70 难度曲线校准（#80/#81 合入）。
+上一轮已完成：#68 难度分级（四档随 #77 合入）、#72 发布包自包含（#73 合入）、#78 手机试玩整改、#70 难度曲线校准（#80/#81 合入）、#86 触控自动化回归（PR #88）。
 
 **用户 2026-11-30 定调**：难度数值已够，重点是「动作更多元、更优化」与「UI 更高端、专业、美观」——本轮由此转向体验与质感。
 
@@ -51,7 +51,7 @@
 | [#71](https://github.com/kumu314/yicun/issues/71) 资产构建自检 | `lishuyi6899528-stack` | Blender 复验重建字节一致；人物入口参数化 + 换模型 checklist | 无（PR #76 待合） |
 | [#75](https://github.com/kumu314/yicun/issues/75) 真机性能基线 | `lishuyi6899528-stack` | 首帧、帧时间与四兵器渲染（手机 + 桌面 GPU） | #71 合入后 |
 | [#49](https://github.com/kumu314/yicun/issues/49) 触控收编 | `2296033235` | 竖横屏 HUD/镜头适配 + 触控热区/布局正式化（自动化回归已拆到 #86） | #69 的 HUD 结论 |
-| [#86](https://github.com/kumu314/yicun/issues/86) 触控自动化回归 | `kumu314` | 触控交互写进 `npm test`：挂载时机、摇杆/按键连段、竖屏热区（从 #49 拆出，零依赖） | 无 |
+| ~~[#86](https://github.com/kumu314/yicun/issues/86) 触控自动化回归~~ 已完成 | `kumu314` | 触控交互自动化回归（PR #88）：`scripts/browser-touch.mjs`，挂载时机/摇杆/副键连段/竖屏热区，纳入 CI graybox | 无 |
 | [#23](https://github.com/kumu314/yicun/issues/23) 剑枪上手验收 | `kumu314` | 四兵器上手与战斗反馈的正式验收 | #71 |
 | [#55](https://github.com/kumu314/yicun/issues/55) 试玩采集工具链 | `kumu314` | 自动填充 playtest 记录模板 | 试玩开始后 |
 | [#9](https://github.com/kumu314/yicun/issues/9) 首轮验收记录 | `kumu314` | 汇总本轮读数与遗留 | 本轮收口 |
