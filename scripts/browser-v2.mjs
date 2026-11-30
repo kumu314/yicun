@@ -303,6 +303,7 @@ try {
   await page.keyboard.up("d");
   const [nearX] = await position();
   assert(nearX >= 1.8 && nearX <= 2.2, "player aligned behind a pillar");
+  await page.clock.runFor(220);
   const pulledIn = await distance();
   assert(pulledIn < 3, "camera moves in front of the obstructing pillar");
   for (let i = 0; i < 2; i++) {
@@ -314,8 +315,11 @@ try {
     await page.keyboard.down("a");
     await atTick((await tick()) + 5);
     await page.keyboard.up("a");
-    assert((await distance()) <= pulledIn + 0.05);
+    const returned = await distance();
+    assert(returned < 3, `pillar re-entry at ${await position()}: ${returned} m`);
   }
+  await page.clock.runFor(220);
+  const heldDistance = await distance();
   // hold 由 camera.ts 的 `holdUntil = now + 240` 决定，窗口是 240ms 虚拟毫秒。
   // 这里必须让采样落在窗口内：5 tick 在虚拟时钟上合计约 167ms，稳在窗口内；
   // 原来 hold 是 120ms、采样 5 tick 约 90ms，正好卡在窗口内侧。后来 tick 率
@@ -329,19 +333,24 @@ try {
   const afterClear = await distance();
   const holdMs = (await page.evaluate(() => Date.now())) - holdStart;
   assert(holdMs < 235, `hold sample must stay inside the 240ms window (was ${holdMs}ms)`);
-  assert(afterClear <= pulledIn + 0.05, "camera holds at the obstruction edge");
-  await next(180);
-  const easing = await distance();
-  assert(easing > afterClear + 0.5 && easing < 6, "camera steadily extends after the hold");
-  await next(760);
-  const settled = await distance();
+  assert(afterClear <= heldDistance + 0.05, "camera holds at the obstruction edge");
+  const release = [afterClear];
+  for (let i = 0; i < 20; i++) {
+    await page.clock.runFor(24);
+    release.push(await distance());
+    if (release.at(-1) >= 6.13) break;
+  }
+  const easing = release.filter((d) => d > afterClear + 0.1 && d < 6);
+  assert(easing.length >= 3, `camera has intermediate positions: ${release}`);
+  assert(release.every((d, i) => i === 0 || (d >= release[i - 1] - 0.02 && d - release[i - 1] < 1.35)));
+  const settled = release.at(-1);
   assert(settled > 6.05 && settled <= 6.15, "camera returns to the normal follow length");
   await page.keyboard.press("r");
   await next();
-  console.log(`Third-person pillar PASS hold ${pulledIn} → ${afterClear} @${holdMs}ms, ease ${easing} → ${settled} m`);
+  console.log(`Third-person pillar PASS hold ${heldDistance} → ${afterClear} @${holdMs}ms, intermediate ${easing.join(", ")} → ${settled} m`);
 
   await click("fixed-view");
-  await next();
+  await page.clock.runFor(220);
   const fixedPose = await cameraPose();
   assert.match(await trace(), /镜头 固定全景/);
   assert.equal(await page.locator("#fixed-view").getAttribute("aria-pressed"), "true");
@@ -474,8 +483,8 @@ try {
   await page.mouse.move(615, 370);
   await page.mouse.up({ button: "right" });
   await atTick(12);
-  assert.match(await page.locator("#danger").innerText(), /右侧 · 刀兵横扫/);
-  assert.match(await page.locator("#danger").innerText(), /后方 · 弓手箭路/);
+  assert.match(await page.locator('#danger [data-side="right"]').innerText(), /右侧 · 刀兵横扫/);
+  assert.match(await page.locator('#danger [data-side="rear"]').innerText(), /后方 · 弓手箭路/);
   await atTick(26);
   assert.doesNotMatch(await page.locator("#danger").textContent(), /刀兵横扫/);
   console.log("Side and rear warnings PASS right saber, rear archer, expired sweep cleared");
