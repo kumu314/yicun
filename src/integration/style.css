@@ -824,15 +824,13 @@ body[data-mode="paused"] #tier-bar {
   header {
     top: 40px;
     justify-content: flex-end;
+    /* 390px 宽放不下桌面尺寸的工具按钮。原来只收字号，四个按钮仍会折成两行、
+       把画面顶部压掉一截；这里改成四等分一行，宽高与点按面积不变（44px 高）。 */
+    padding: 12px 10px;
   }
   /* 竖屏时「一寸」印章和左上角气血条会叠在一起，手机上去掉印章留气血。 */
   header .identity {
     display: none;
-  }
-  /* 390px 宽放不下桌面尺寸的工具按钮。原来只收字号，四个按钮仍会折成两行、
-     把画面顶部压掉一截；这里改成四等分一行，宽高与点按面积不变（44px 高）。 */
-  header {
-    padding: 12px 10px;
   }
   header .tools {
     width: 100%;
@@ -850,5 +848,14 @@ body[data-mode="paused"] #tier-bar {
   /* 准备界面没有战斗，气血条纯占地，还会和工具行叠在一起，先收起来。 */
   body[data-mode="ready"] .vitals {
     display: none;
+  }
+  /* 竖屏战斗中：危险提示原来固定在 bottom:22%，390px 宽下正好压在右侧
+     「停 / 重」两个次按钮上（实测 danger 626–659、次按钮 621–661），
+     visibility 的改进不该拿读提示的视线换。这里把提示提到次按钮之上；
+     只挪提示位置，触控热区尺寸与位置一律不动。 */
+  body[data-mode="play"] #danger,
+  body[data-mode="paused"] #danger {
+    bottom: auto;
+    top: 40%;
   }
 }
