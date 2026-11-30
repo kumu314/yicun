@@ -185,3 +185,21 @@ dist/index.html  3,129,914 字节（gzip 768 KB）
 
 - 本沙箱的系统 Chrome 144 在 headless 下拿不到 WebGL（`Error: WebGL not supported`），bundled Chromium 在本机也起不来 GL，所以**画面没有经过人眼确认**。渲染证据只有 CI 的软渲染结果。
 - 真实显卡下的帧时间仍未测。`dist` 3.13 MB 里有 550 KB 人物 + 30 KB 兵器，解压与首帧开销需要有 GPU 的机器报数；v2 目前没有性能预算，这一项挂在 #23 的验收里。
+
+## 2026-11-30 触控自动化回归（E · #86，从 B 的 #49 拆出）
+
+真机上点验过的触控交互固化成 `scripts/browser-touch.mjs`，纳入 CI 的 graybox job（与 `browser-v2` 共用 build 后的 `dist` 与 bundled Chromium），不再依赖手工点验。沿用同一套基建：`playwright-core` + `file://` + `offline` + SwiftShader + 假时钟（30 tick/s，`CLOCK_SCALE=2`）。本地入口 `npm run test:touch`；本机 headless 拿不到 WebGL 时用 `GAME_HEADFUL=1 xvfb-run -a npm run test:touch`。
+
+### 关键断言清单（对交互结果，不对实现细节）
+
+| 组 | 断言（可见结果） | 捕获的回归 |
+|---|---|---|
+| 挂载 | `body[data-mode]` 为 ready/play/paused/ended；`.touch-pad` 的 computed display 仅 play/paused 为 `block`；`入场试兵` 可直接 tap 到 | #76 触控层 `inset:0` 盖住准备按钮、点不动 |
+| 摇杆 | 上推→`移动`/`位置` +z，右推→+x，松手→`移动 0/0` | 摇杆方向映射、`setVirtualMove` 未清理 |
+| 出招 | 点出招键→`动作 剑 · 起手/出招` + `最近事件 player attackStart` | 主键边沿没送到引擎 |
+| 副键 | 换兵器→`已选 剑→枪` + `player equip`；闪避→HUD 恢复中→可用→再恢复中（可连续）；拨→攻击窗口内两次「拨开枪尖」（可连续） | 边沿只生效一次、连段被吞 |
+| 竖屏 | 竖屏 390×844 下热区两两不重叠、全在视口内、摇杆≤140px/出招键≤70px；点出招键 HUD 变化；结算后 `.touch-pad` 隐藏 | 竖屏热区盖住对手、重叠、结算遮挡 |
+
+### 边界（脚本不代替真机）
+
+脚本证明的是「触控事件到引擎/UI 的链路通、布局无遮挡」，不评价手感（力度、延迟体感、握持舒适度仍归 #23 真人试玩）。`?d=intro` 拉长敌人蓄势，让副键连段有稳定窗口；这是场景选择，不改难度语义。
