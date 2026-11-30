@@ -496,13 +496,15 @@ footer p {
   text-align: right;
 }
 #danger {
-  left: 50%;
-  bottom: 22%;
-  transform: translateX(-50%);
+  inset: 0;
+  z-index: 2;
   pointer-events: none;
+}
+#danger > span {
+  position: absolute;
   width: max-content;
-  max-width: 88vw;
-  padding: 7px 14px;
+  max-width: 24vw;
+  padding: 6px 12px;
   border-left: 3px solid var(--yc-cinnabar);
   border-radius: 0 var(--yc-r-sm) var(--yc-r-sm) 0;
   background: var(--yc-paper);
@@ -512,9 +514,22 @@ footer p {
   letter-spacing: var(--yc-track-tight);
   box-shadow: 0 8px 24px #0f18142e;
 }
-#danger:empty {
+#danger > span:empty {
   display: none;
 }
+#danger [data-side="front"], #danger [data-side="rear"] {
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 52vw;
+}
+#danger [data-side="front"] { bottom: 23%; }
+#danger [data-side="rear"] { bottom: 31%; }
+#danger [data-side="left"], #danger [data-side="right"] { top: 46%; }
+#danger [data-side="left"] { left: max(12px, env(safe-area-inset-left)); }
+#danger [data-side="right"] { right: max(12px, env(safe-area-inset-right)); }
+#danger [data-side="left"]::before { content: "← "; }
+#danger [data-side="right"]::before { content: "→ "; }
+#danger [data-side="rear"]::before { content: "↓ "; }
 #reticle {
   left: 50%;
   top: 50%;
@@ -853,9 +868,50 @@ body[data-mode="paused"] #tier-bar {
      「停 / 重」两个次按钮上（实测 danger 626–659、次按钮 621–661），
      visibility 的改进不该拿读提示的视线换。这里把提示提到次按钮之上；
      只挪提示位置，触控热区尺寸与位置一律不动。 */
-  body[data-mode="play"] #danger,
-  body[data-mode="paused"] #danger {
-    bottom: auto;
-    top: 40%;
+  /* danger 竖屏避让由 #82 的 [data-side] 方向定位接管，勿用旧 top:40% 覆盖容器 */
+}
+
+@media (pointer: coarse) {
+  header {
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-left: max(12px, env(safe-area-inset-left));
   }
+  .vitals { left: max(12px, env(safe-area-inset-left)); }
+  body:not([data-mode="play"]) :is(.vitals, footer) { display: none; }
+  #danger > span { font-size: 12px; padding: 4px 6px; }
+  #trace {
+    right: max(12px, env(safe-area-inset-right));
+    font-size: 10px;
+    padding: 6px;
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  header .identity small { display: none; }
+  .vitals { top: calc(56px + env(safe-area-inset-top)); width: 114px; }
+  #danger [data-side="left"], #danger [data-side="right"] {
+    top: calc(85px + env(safe-area-inset-top));
+  }
+  #danger [data-side="left"] { left: calc(138px + env(safe-area-inset-left)); }
+  #danger [data-side="front"] { bottom: 39%; }
+  #danger [data-side="rear"] { bottom: 30%; }
+  #feedback { bottom: 23%; }
+  footer { padding-left: calc(214px + env(safe-area-inset-left)); }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+  header {
+    top: 0;
+    flex-direction: column;
+    gap: 5px;
+    align-items: flex-start;
+  }
+  header .identity { display: flex; }
+  header .identity h1 { font-size: 20px; }
+  header .identity small { display: none; }
+  header .seal { width: 24px; height: 26px; font-size: 17px; }
+  .vitals { top: calc(86px + env(safe-area-inset-top)); }
+  footer { bottom: calc(240px + env(safe-area-inset-bottom)); }
+  #danger [data-side="front"] { bottom: 38%; }
+  #danger [data-side="rear"] { bottom: 44%; }
+  #feedback { bottom: 32%; }
 }

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#25322e" />
     <title>一寸 · 山道驿站</title>
   </head>
@@ -69,7 +69,12 @@
         <button class="primary" id="enter">入场试兵</button>
       </section>
       <div id="reticle" hidden aria-hidden="true"></div>
-      <div id="danger" role="status"></div>
+      <div id="danger" role="status">
+        <span data-side="front"></span>
+        <span data-side="left"></span>
+        <span data-side="right"></span>
+        <span data-side="rear"></span>
+      </div>
       <div id="feedback" role="status"></div>
       <pre id="trace" hidden></pre>
       <footer>

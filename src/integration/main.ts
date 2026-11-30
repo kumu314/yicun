@@ -87,6 +87,8 @@ const encounters = {
 };
 const cameraNames = { rear: "第三人称", first: "第一人称", high: "高位俯视", fixed: "固定全景" };
 const dangerLabels = { thrust: "直刺，离开枪路", sweep: "横扫，拉开距离", shot: "箭路，横移或借柱" };
+const dangerSides = ["front", "right", "rear", "left"] as const;
+const directionLabels = { front: "前方", right: "右侧", rear: "后方", left: "左侧" };
 type Replay = Readonly<{ id: string; setup: EncounterSetup; inputs: readonly InputFrame[] }>;
 function setText(node: HTMLElement, value: string) {
   if (node.textContent !== value) node.textContent = value;
@@ -382,8 +384,8 @@ async function boot() {
   const hpbar = el<HTMLMeterElement>("hpbar");
   const enemyList = el("enemies");
   const enemyTemplate = el<HTMLTemplateElement>("enemy-health");
-  const danger = el("danger"),
-    feedback = el("feedback"),
+  const dangerSlots = Array.from(el("danger").querySelectorAll<HTMLElement>("[data-side]"));
+  const feedback = el("feedback"),
     action = el("action"),
     dodge = el("dodge"),
     lock = el("lock-state"),
@@ -423,15 +425,18 @@ async function boot() {
       const metres = gap(v.player.position, rangeTarget.position).toFixed(2);
       setText(combatRange, "交手距离 " + metres + " 米");
     }
-    const threats = mode === "play" ? [...v.intents]
-      .sort((a, b) => a.impactAt - b.impactAt)
-      .flatMap((intent) => {
+    const threats: Record<(typeof dangerSides)[number], string[]> = { front: [], right: [], rear: [], left: [] };
+    if (mode === "play") {
+      for (const intent of [...v.intents].sort((a, b) => a.impactAt - b.impactAt)) {
         const source = v.enemies.find((enemy) => enemy.id === intent.actorId);
-        if (!source || source.hp <= 0) return [];
+        if (!source || source.hp <= 0) continue;
         const direction = facing(yawTo(v.player.position, source.position) - cameraYaw);
-        return `${direction} · ${enemyNames[source.archetype]}${dangerLabels[intent.kind]}`;
-      }) : [];
-    setText(danger, threats.join("\n"));
+        threats[direction].push(`${directionLabels[direction]} · ${enemyNames[source.archetype]}${dangerLabels[intent.kind]}`);
+      }
+    }
+    for (const slot of dangerSlots) {
+      setText(slot, threats[slot.dataset.side as (typeof dangerSides)[number]].join("\n"));
+    }
     setText(feedback, mode === "play" && v.tick < until ? message : "");
     setText(
       action,
@@ -441,7 +446,7 @@ async function boot() {
     setText(lock, target ? "锁定" + enemyNames[target.archetype] : "未锁定");
     lock.dataset.locked = String(!!target);
     if (!trace.hidden) {
-      const { position, pitch } = stage.cameraPose();
+      const { position, pitch, fov } = stage.cameraPose();
       trace.textContent = [
         "固定步 " + v.tick,
         "位置 " +
@@ -461,6 +466,7 @@ async function boot() {
         "镜头距 " + distance.toFixed(2),
         "镜头坐标 " + [position.x, position.y, position.z].map(n => n.toFixed(3)).join(" / "),
         "镜头俯仰 " + pitch.toFixed(3),
+        "镜头FOV " + fov.toFixed(3),
         "锁定 " + (target?.id ?? "—"),
         "最近事件 " + lastEvent,
       ].join("\n");
@@ -525,9 +531,7 @@ function nearestEnemy(view: BattleView) {
 function facing(angle: number) {
   const relative = Math.atan2(Math.sin(angle), Math.cos(angle));
   const quadrant = Math.round(relative / (Math.PI / 2));
-  if (quadrant === 0) return "前方";
-  if (Math.abs(quadrant) === 2) return "后方";
-  return quadrant > 0 ? "右侧" : "左侧";
+  return dangerSides[(quadrant + 4) % 4];
 }
 el<HTMLButtonElement>("enter").disabled = true;
 void boot().catch((error) => {
