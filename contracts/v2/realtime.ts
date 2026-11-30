@@ -33,6 +33,13 @@ export interface EncounterSetup {
   }>;
 }
 
+// #83 群战战术标记。仅在 origin 档由 C 的决策层产生，standard 档恒为 undefined，
+// 因此零差值回放的事件流里这一字段不存在、不影响逐 tick 对照。
+//   feint = 佯攻后撤（预警完整但刺空，诱玩家闪/拨，把资源让给夹击同伴）
+//   flank = 侧后夹击（从玩家侧后方向发起的协同突进）
+//   press = 错峰连击（紧跟前一记 impact 的压迫出手，逼玩家连续躲避）
+export type TacticId = "feint" | "flank" | "press";
+
 export interface Intent {
   readonly id: string;
   readonly actorId: ActorId;
@@ -43,6 +50,7 @@ export interface Intent {
   readonly aimLocksAt: number;
   readonly impactAt: number;
   readonly interruptibleUntil: number | null;
+  readonly tactic?: TacticId;
 }
 
 export interface ActorView {

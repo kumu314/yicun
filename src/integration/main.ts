@@ -84,6 +84,9 @@ async function boot() {
     showFatal("引擎启动失败", error);
     throw error;
   }
+  // 仅本地量测用（dev server）：把场景句柄挂到 window，生产构建里 import.meta.env.DEV 是常量 false，
+  // 这段会被摇掉。scripts/measure-foot-slide.mjs 靠它读运行时的骨骼世界坐标（#71 复核：脚滑证据）。
+  if (import.meta.env.DEV) (window as unknown as { __yicunScene?: unknown }).__yicunScene = stage.scene;
   const sound = battleSound();
   const challenge = el<HTMLSelectElement>("challenge");
   const difficulty = el<HTMLSelectElement>("difficulty");

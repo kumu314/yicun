@@ -40,6 +40,9 @@ jobs:
           set -o pipefail
           node --version
           timeout 1800 node scripts/browser-v2.mjs 2>&1 | tee /tmp/gb.log
+          # #86 触控自动化回归：与键鼠灰盒共用同一份 dist 与 bundled chromium，
+          # 接着跑；断言触控层挂载/摇杆/出招/副键连段/竖屏热区，捕获 #76 遮挡回归。
+          timeout 900 node scripts/browser-touch.mjs 2>&1 | tee -a /tmp/gb.log
       # 临时：日志下载接口在本机拿不到（502），把失败尾部改成 annotation，
       # 好从 check-runs API 上读出来。定位完就删。
       - name: Report graybox tail on failure

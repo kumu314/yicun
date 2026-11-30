@@ -7,7 +7,9 @@ import { createOpponents } from "../../src/ai/opponents.ts";
 const routes = JSON.parse(
   readFileSync(new URL("../../fixtures/v2/encounters.json", import.meta.url), "utf8"),
 );
-const FROZEN_NOHIT = { "pair-spear": 348, "four-sword-spear": 360, "four-bow-whip": 625 };
+// #79 把两翼放宽到 18 米后，难档四敌的最后一刺晚 4 步落下，four-sword-spear 的 throughTick
+// 从 359 重出为 363（`npm run record`），跑到 throughTick 的步数随之 360 → 364。
+const FROZEN_NOHIT = { "pair-spear": 348, "four-sword-spear": 364, "four-bow-whip": 625 };
 // #48：直刺 34 → 52 后枪两连刺更早打满血量，前两条回放在到达 throughTick 前就结束。
 // 上面是「按固定输入跑到 throughTick」的步数，下面是战斗真正结束的步（end 事件步号）。
 const FROZEN_END = { "pair-spear": 272, "four-sword-spear": 319, "four-bow-whip": 624 };
@@ -95,7 +97,7 @@ for (const route of routes) {
   ok(r.endTick === FROZEN_END[route.id],
     `${route.id}：应在第 ${FROZEN_END[route.id]} 步结束（#48 枪伤 52 提前），实际 ${r.endTick}`);
 }
-console.log("training: default engine keeps frozen no-hit replays 348 / 360 / 625 " +
+console.log("training: default engine keeps frozen no-hit replays 348 / 364 / 625 " +
   `(fight ends @${Object.values(FROZEN_END).join(" / @")})`);
 
 // 2. 训练档规则值确实更宽容（更长恢复 + 更低威胁伤害），且不改默认档规则。

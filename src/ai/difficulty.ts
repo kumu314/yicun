@@ -27,6 +27,12 @@ export type DifficultyTier = Readonly<{
   standOff: number;
   /** AI 自己的额外出手间隔（步）；引擎的 nextAttackAt 仍由 A 结算。 */
   cooldownBonus: number;
+  /**
+   * #83 群战战术开关：开启后 C 的决策层在多敌局引入佯攻/夹击/错峰连击。
+   * 只在 origin 档开启——standard 是恒等档，开启即破坏四条无伤回放的逐 tick 零差值；
+   * intro / guarded 的敌人侧与 standard 相同（#68 口径），同样关闭。
+   */
+  tactics: boolean;
   note: string;
 }>;
 
@@ -40,6 +46,7 @@ export const difficultyTiers: Record<DifficultyId, DifficultyTier> = {
     lockLeadBonus: 4,
     standOff: 0.5,
     cooldownBonus: 18,
+    tactics: false,
     note: "蓄势拉长四分之一、锁向提前 4 步、站位外推半米、出手间隔多 18 步；站着连刺不衰减。",
   },
   standard: {
@@ -51,6 +58,7 @@ export const difficultyTiers: Record<DifficultyId, DifficultyTier> = {
     lockLeadBonus: 0,
     standOff: 0,
     cooldownBonus: 0,
+    tactics: false,
     note: "恒等档：与 #28、#34、#42 的全部回放逐事件一致，动这一档的参数就要重录基线。",
   },
   guarded: {
@@ -62,6 +70,7 @@ export const difficultyTiers: Record<DifficultyId, DifficultyTier> = {
     lockLeadBonus: 0,
     standOff: 0,
     cooldownBonus: 0,
+    tactics: false,
     note: "敌人侧与简单档相同，只把站桩直刺按 ×0.6 结算（52 → 31），堵住两刺速通。",
   },
   origin: {
@@ -73,6 +82,7 @@ export const difficultyTiers: Record<DifficultyId, DifficultyTier> = {
     lockLeadBonus: 0,
     standOff: 0,
     cooldownBonus: 0,
+    tactics: true,
     note: "玩家直刺回到 #48 之前的 34，两刺打不死敌人；敌人节奏与简单档相同。",
   },
 };

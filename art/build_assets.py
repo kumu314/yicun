@@ -125,7 +125,16 @@ def skin(obj, joint):
 
 from runpy import run_path
 
-build_traveller = run_path(str(ROOT / "art" / "traveller_model.py"))["build_traveller"]
+# #71 人物几何源入口：默认 art/traveller_model.py；YICUN_TRAVELLER_MODEL 指向其他 .py 时
+# 整体替换人物几何（build_traveller 签名不变：body_art, rig, mesh, skin, pigment,
+# coat, fold, ink, cloth, cinnabar）。指向 .glb 的直通替换由 build-art.mjs 在导出后处理，
+# 不进 Blender 构建。骨骼、挂点、8 组动作由本文件主体创建，替换源只提供几何。
+model_override = os.environ.get("YICUN_TRAVELLER_MODEL", "")
+if model_override.endswith(".py"):
+    model_path = Path(model_override)
+    build_traveller = run_path(str(model_path if model_path.is_absolute() else ROOT / model_path))["build_traveller"]
+else:
+    build_traveller = run_path(str(ROOT / "art" / "traveller_model.py"))["build_traveller"]
 build_traveller(body_art, rig, mesh, skin, pigment, coat, fold, ink, cloth, cinnabar)
 
 for side, sign in [("L", -1), ("R", 1)]:
