@@ -15,11 +15,146 @@ import { mountTouch } from "../ui/touch";
 import { battleSound } from "../ui/battle-sound";
 import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
-import { combatEngine as engine } from "../engine/index.ts";
+import { combatEngine as standardEngine, createCombatEngine, standardRules } from "../engine/index.ts";
 import { gap, yawTo } from "../engine/geometry.ts";
+import { weapons } from "../engine/weapons.ts";
+import { blocksLine } from "../engine/index.ts";
+import type { DifficultyId } from "../ai/difficulty.ts";
 import { createOpponents } from "../ai/opponents.ts";
 import { recapBattle } from "../report/recap.ts";
 import encounterReplays from "../../fixtures/v2/encounters.json";
+
+// 试玩构建的三档难度（不出现在 main）：
+//   简单 = 现状 main（直刺 52，原地不衰减）
+//   标准 = #74（原地直刺 ×0.6，站桩必败、走位 @51 胜）
+//   难   = #48 之前（直刺 34），要三刺才打死，走位 @90 胜
+// 用 ?d=easy|standard|hard 指定，重载生效；手机顶部横条可直接切。
+// #76：难度现在同时管两侧 —— 玩家侧（直刺伤害、原地衰减）与敌人侧（蓄势、站位、出手间隔）。
+//   简单 = 敌人宽松档，站桩也不至于一秒被捅死
+//   标准 = 敌人恒等，原地刺 ×0.6
+//   难   = 敌人恒等 + 直刺 34，要三刺
+type PlayTier = "easy" | "standard" | "hard";
+type PlayTierSpec = Readonly<{
+  label: string;
+  hint: string;
+  thrust: number;
+  still: number;
+  recover: number;
+  ai: DifficultyId;
+  /** 敌人单次伤害；简单档压到「四下才死」，让玩家有试错余地。 */
+  threat: { thrust: number; sweep: number; shot: number };
+  /** 闪步冷却（步）。tick 率降到 30 后 30 步 = 1 秒，简单档压到 14 步（约 0.47 秒）。 */
+  dodge: number;
+  guardSweep: number;
+}>;
+const PLAY_TIERS: Record<PlayTier, PlayTierSpec> = {
+  easy: {
+    label: "简单", hint: "敌人出手慢·四下才死", thrust: 1, still: 1, recover: 34, ai: "relaxed",
+    threat: { thrust: 26, sweep: 14, shot: 12 }, guardSweep: 24, dodge: 14,
+  },
+  standard: {
+    label: "标准", hint: "敌人正常·原地刺×0.6", thrust: 1, still: 0.6, recover: 16, ai: "standard",
+    threat: { thrust: 52, sweep: 24, shot: 20 }, guardSweep: 48, dodge: 30,
+  },
+  hard: {
+    label: "难", hint: "直刺34·两下就死", thrust: 34 / 52, still: 1, recover: 12, ai: "standard",
+    threat: { thrust: 52, sweep: 24, shot: 20 }, guardSweep: 48, dodge: 30,
+  },
+};
+const requestedTier = new URLSearchParams(window.location.search).get("d");
+const playTierId: PlayTier =
+  requestedTier === "easy" || requestedTier === "standard" || requestedTier === "hard"
+    ? requestedTier
+    : "easy";
+const playTier = PLAY_TIERS[playTierId];
+const engine = createCombatEngine({
+  ...standardRules,
+  playerThrustScale: playTier.thrust,
+  stationaryThrustScale: playTier.still,
+  enemyRecover: playTier.recover,
+  threatDamage: playTier.threat,
+  guardSweepDamage: playTier.guardSweep,
+  dodgeCooldown: playTier.dodge,
+});
+
+(function mountPlaytestBar() {
+  const bar = document.createElement("div");
+  bar.id = "tier-bar";
+  bar.style.cssText =
+    "position:fixed;left:0;right:0;top:0;z-index:9999;display:flex;gap:6px;align-items:center;" +
+    "justify-content:center;flex-wrap:wrap;padding:4px 8px;font:12px/1.4 system-ui,sans-serif;" +
+    "color:#fff;background:rgba(0,0,0,.62)";
+  const tip = document.createElement("span");
+  tip.textContent = "试玩难度";
+  tip.style.opacity = ".7";
+  bar.appendChild(tip);
+  (Object.keys(PLAY_TIERS) as PlayTier[]).forEach((id) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = PLAY_TIERS[id].label;
+    b.title = PLAY_TIERS[id].hint;
+    const on = id === playTierId;
+    b.style.cssText =
+      "font:12px/1 system-ui;padding:5px 10px;border-radius:10px;" +
+      `border:1px solid ${on ? "#fff" : "rgba(255,255,255,.35)"};` +
+      `background:${on ? "#fff" : "transparent"};color:${on ? "#111" : "#fff"}`;
+    b.addEventListener("click", () => {
+      const url = new URL(location.href);
+      url.searchParams.set("d", id);
+      location.href = url.toString();
+    });
+    bar.appendChild(b);
+  });
+  const note = document.createElement("span");
+  note.textContent = playTier.hint;
+  note.style.opacity = ".75";
+  bar.appendChild(note);
+  document.body.appendChild(bar);
+})();
+
+// 方向提示：不遮挡画面、不拦操作。竖屏时在底部出现一条小字，横过来自动消失。
+// 不用 media query 判方向——部分手机浏览器旋转后不重新求值，用宽高比更可靠。
+(function mountOrientationHint() {
+  if (typeof matchMedia !== "function" || !matchMedia("(pointer: coarse)").matches) return;
+  const tip = document.createElement("div");
+  tip.id = "orient-hint";
+  tip.textContent = "横过来更好操作";
+  tip.style.cssText =
+    "position:fixed;left:50%;transform:translateX(-50%);bottom:64px;z-index:9998;" +
+    "padding:5px 12px;border-radius:14px;background:rgba(0,0,0,.66);color:#fff;" +
+    "font:12px/1.4 system-ui,sans-serif;display:none;pointer-events:none";
+  document.body.appendChild(tip);
+  const sync = () => {
+    tip.style.display = window.innerHeight > window.innerWidth ? "block" : "none";
+  };
+  window.addEventListener("resize", sync);
+  window.addEventListener("orientationchange", () => setTimeout(sync, 150));
+  sync();
+})();
+
+// 启动失败时把原因摆到屏幕上，别让它静默白屏（真机调试只能靠这行字）。
+function showFatal(title: string, error?: unknown) {
+  const probe = document.createElement("canvas");
+  const gl = probe.getContext("webgl2") || probe.getContext("webgl");
+  const box = document.createElement("pre");
+  box.textContent = [
+    title,
+    "",
+    error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? ""),
+    (error instanceof Error && error.stack ? error.stack.split("\n").slice(1, 4).join("\n") : ""),
+    "",
+    `WebGL: ${gl ? "ok" : "none"}`,
+    `UA: ${navigator.userAgent}`,
+    `viewport: ${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`,
+  ].join("\n");
+  box.style.cssText =
+    "position:fixed;inset:0;z-index:10002;margin:0;padding:16px;background:#12100e;" +
+    "color:#ffb4a2;font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow:auto";
+  document.body.appendChild(box);
+}
+window.addEventListener("unhandledrejection", (event) => {
+  showFatal("启动失败（未捕获的 Promise）", event.reason);
+});
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -48,7 +183,13 @@ function setText(node: HTMLElement, value: string) {
   if (node.textContent !== value) node.textContent = value;
 }
 async function boot() {
-  const stage = await makeStage(canvas);
+  let stage: Awaited<ReturnType<typeof makeStage>>;
+  try {
+    stage = await makeStage(canvas);
+  } catch (error) {
+    showFatal("引擎启动失败", error);
+    throw error;
+  }
   const sound = battleSound();
   const challenge = el<HTMLSelectElement>("challenge");
   const loadout = el("loadout");
@@ -70,7 +211,7 @@ async function boot() {
   }
   let setup = readSetup();
   let state = engine.start(setup);
-  let decide = createOpponents();
+  let decide = createOpponents("thrust", playTier.ai);
   let mode: "ready" | "play" | "paused" | "ended" = "ready";
   let strikeYaw = 0;
   let strikeWeapon: WeaponId = "sword";
@@ -104,7 +245,7 @@ async function boot() {
     clear();
     setup = readSetup();
     state = engine.start(setup);
-    decide = createOpponents();
+    decide = createOpponents("thrust", playTier.ai);
     replayCursor = 0;
     history.length = 0;
     delete trace.dataset.events;
@@ -248,6 +389,13 @@ async function boot() {
     const v = engine.view(state);
     const { cameraYaw, aim } = headings(v);
     let frame = input.consume(v.tick, cameraYaw, aim);
+    // #76 自动索敌：按下出招的那一步，把瞄向拉向射程内最近的敌人。
+    // 只修正这一帧的 aimYaw（引擎在起手步冻结朝向），不干预走位方向；
+    // 敌人若在蓄势期间走出射程，这一招照样落空 —— 即「自动瞄准，但能被走位躲掉」。
+    if (!replay && frame.edges.some((edge) => edge.kind === "attack")) {
+      const auto = autoAimTarget(v, lockId);
+      if (auto) frame = { ...frame, aimYaw: yawTo(v.player.position, auto.position) };
+    }
     if (replay) {
       if (replay.inputs[replayCursor]?.tick === v.tick) replayCursor++;
       const recorded = replay.inputs[replayCursor - 1];
@@ -298,7 +446,7 @@ async function boot() {
       panel(
         view.outcome === "win" ? "过关" : "再会一招",
         `${recap.noHit ? "无伤　" : ""}${recap.seconds.toFixed(1)} 秒，伤害 ${recap.dealt}，受伤 ${recap.taken}。` +
-          `闪避 ${recap.dodges} 次，拨枪 ${recap.parries} 次，换兵器 ${recap.equips} 次。`,
+          `闪避 ${recap.dodges} 次，拨开 ${recap.parries} 次，换兵器 ${recap.equips} 次。`,
         replay ? "再播一次" : "再试一次",
       );
     }
@@ -395,6 +543,8 @@ async function boot() {
   el<HTMLButtonElement>("enter").disabled = false;
   window.addEventListener("resize", stage.resize);
   stage.loop(() => {
+    // 让触控层只在战斗态出现（准备界面不给摇杆挡按钮的机会）。
+    if (document.body.dataset.mode !== mode) document.body.dataset.mode = mode;
     const now = performance.now();
     if (mode === "play") {
       if (previousTime) bank += Math.min(0.2, (now - previousTime) / 1000);
@@ -406,6 +556,28 @@ async function boot() {
     }
     render();
   });
+}
+
+// #76：射程内最近、视线不遮挡的敌人。锁定目标优先，其次按距离。
+function autoAimTarget(view: BattleView, lockId: ActorId | null) {
+  const spec = weapons[view.shownWeapon];
+  const locked = view.enemies.find((enemy) => enemy.id === lockId && enemy.hp > 0);
+  const within = (enemy: BattleView["enemies"][number]) => {
+    const d = gap(view.player.position, enemy.position);
+    return d >= spec.min && d <= spec.max && !blocksLine(view.player.position, enemy.position);
+  };
+  if (locked && within(locked)) return locked;
+  let best: BattleView["enemies"][number] | undefined;
+  let bestGap = Infinity;
+  for (const enemy of view.enemies) {
+    if (enemy.hp <= 0 || !within(enemy)) continue;
+    const d = gap(view.player.position, enemy.position);
+    if (d < bestGap) {
+      bestGap = d;
+      best = enemy;
+    }
+  }
+  return best;
 }
 
 function nearestEnemy(view: BattleView) {

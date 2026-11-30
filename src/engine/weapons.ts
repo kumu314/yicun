@@ -50,7 +50,9 @@ export const weapons: Record<WeaponId, WeaponSpec> = {
     windup: 18,
     active: 1,
     recovery: 24,
-    min: 3.5,
+    // #76：近界 3.5 → 1.5。单挑出生距离只有 2.1 米，原值让弓在开局完全打不中；
+    // 3.5 米的「不能贴脸射」由伤害衰减表达，不再用硬边界。
+    min: 1.5,
     max: 12,
     halfAngle: 0.12,
     damage: 24,
@@ -87,13 +89,19 @@ export const threatDamage: Record<"thrust" | "sweep" | "shot", number> = {
 };
 export const guardSweepDamage = 48;
 
+// #68：站桩直刺衰减。起手前 window 步的净位移不足 epsilon 米时，
+// 这一刺按静止目标结算（52 → 31），让「站着连刺两下」不再能跳过读招与走位。
+// 判定在起手步冻结（与 yaw、招式计时同一处），之后移动不改变这一刺的伤害。
+export const stationaryThrust = { scale: 0.6, window: 8, epsilon: 0.02 } as const;
+
 export const tuning = {
   playerSpeed: 0.075,
   enemySpeed: 0.05,
   dodgeSpeed: 0.2,
   dodgeTicks: 12,
   dodgeCooldown: 30,
-  parryWindow: 6,
+  // #76：6 → 10 步。@30/s 是 0.33 秒，仍要预判，但不再是「按了也不生效」的 0.1 秒。
+  parryWindow: 10,
   bufferTicks: 6,
   playerHp: 100,
   enemyHp: 100,

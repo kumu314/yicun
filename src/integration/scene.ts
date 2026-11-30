@@ -133,6 +133,12 @@ export async function makeStage(canvas: HTMLCanvasElement) {
   slash.alpha = 0.48;
   slash.backFaceCulling = false;
   slash.emissiveColor = Color3.FromHexString("#9EB2A2");
+  // #76：弓的射程指示。弓的判定是 12 米长、半角 0.12 弧度的窄条，
+  // 之前只在「有效步」画一帧就消失，玩家无从判断能不能射中。
+  const aimTrace = material("aim-trace", "#7FD6C2");
+  aimTrace.alpha = 0.3;
+  aimTrace.backFaceCulling = false;
+  aimTrace.emissiveColor = Color3.FromHexString("#3E8C7C");
 
   function groundSector(name: string, shape: Sector, finish: StandardMaterial) {
     const mesh = new Mesh(name, scene);
@@ -146,6 +152,7 @@ export async function makeStage(canvas: HTMLCanvasElement) {
     return mesh;
   }
   const bladeMarks = new Map<WeaponId, Mesh>();
+  let bowAim: Mesh | null = null;
   const attacks = new Map<ActorId, { tick: number; weapon: WeaponId }>();
   const reactions = new Map<ActorId, { tick: number; clip: "sword_parry" | "hit" }>();
   const inverse = new Matrix();
@@ -198,6 +205,15 @@ export async function makeStage(canvas: HTMLCanvasElement) {
     for (const mesh of hero.model.meshes) mesh.isVisible = cameraMode !== "first";
 
     for (const mesh of bladeMarks.values()) mesh.setEnabled(false);
+    // 持弓时常显射程：出招中不显示（此时已冻结落点，别再给假信号）。
+    if (view.shownWeapon === "bow" && !attack) {
+      if (!bowAim) bowAim = groundSector("bow-aim", bladeShape("bow"), aimTrace);
+      bowAim.setEnabled(true);
+      bowAim.position.set(player.position.x, 0.033, player.position.z);
+      bowAim.rotation.y = player.yaw;
+    } else if (bowAim) {
+      bowAim.setEnabled(false);
+    }
     if (attack && view.attackPhase === "active" && attack.weapon !== "bow") {
       let mark = bladeMarks.get(attack.weapon);
       if (!mark) {

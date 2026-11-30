@@ -21,8 +21,9 @@ function run(duelStart, frameAt, firstAttack) {
 }
 
 // #48：直刺伤害 34 → 52 后，枪的两连刺可在第二次敌人出手前结束战斗，
-// 站桩连打不再是「全数落败」。这里按实际读数固定：剑 10/10 落败，枪 10/10 获胜。
-const STATIONARY = { sword: { outcome: "loss", tick: 72 }, spear: { outcome: "win", tick: 50 } };
+// 站桩连打一度变成「全数获胜」。#68 之后原地直刺按 ×0.6 结算（52 → 31），
+// 两刺合计 83 打不死敌人，站桩恢复与剑一致的 10/10 落败 @72。
+const STATIONARY = { sword: { outcome: "loss", tick: 72 }, spear: { outcome: "loss", tick: 72 } };
 
 for (const [x, z] of [[0, 0], [-0.45, 0], [0.45, 0], [0, -0.32], [0, 0.55]]) {
   for (const firstAttack of ["thrust", "sweep"]) {
@@ -37,10 +38,16 @@ for (const [x, z] of [[0, 0], [-0.45, 0], [0.45, 0], [0, -0.32], [0, 0.55]]) {
       const expected = STATIONARY[selectedWeapon];
       assert.equal(result.view.outcome, expected.outcome, `${x},${z} ${firstAttack} ${selectedWeapon}`);
       assert.equal(result.view.tick, expected.tick, `${x},${z} ${firstAttack} ${selectedWeapon} 步数`);
+      if (selectedWeapon === "spear") {
+        // 第一刺打出时还没走位，按全额；第二刺起手前 8 步没位移，按原地刺。
+        const hits = result.events.filter((e) => e.kind === "hit" && e.actorId === "player");
+        assert.deepEqual(hits.slice(0, 2).map((e) => e.damage), [52, 31],
+          `${x},${z} ${firstAttack} 原地两刺的伤害口径`);
+      }
     }
   }
 }
-console.log("duel: 5 openings × 2 enemy openings — sword stationary attacks lose @72, spear now win @50 (#48)");
+console.log("duel: 5 openings × 2 enemy openings — stationary sword and spear both lose @72 (#68 原地直刺 ×0.6)");
 
 const counter = () => run(
   { player: { position: still, yaw: 0 }, selectedWeapon: "spear", guard },
