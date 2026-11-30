@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { createOpponents } from "../../src/ai/opponents.ts";
@@ -11,6 +11,7 @@ import {
   exchangeOf,
 } from "../../src/report/index.ts";
 import { recapBattle } from "../../src/report/recap.ts";
+import { TICKS_PER_SECOND } from "../../contracts/v2/realtime.ts";
 
 // #28 的验证套件。输入只有 fixtures/v2/encounters.json 的三条真实回放，
 // 加上 test/report/ 里自己补的五条引擎回放（用于触发三条样例里没有的正样本）。
@@ -775,7 +776,8 @@ test("recapBattle 原有行为不变（main.ts 还在用）", () => {
   assert.equal(report.taken, 0);
   assert.equal(report.hurts, 0);
   assert.equal(report.noHit, true);
-  assert.equal(report.seconds, run.view.tick / 60);
+  // 秒数由合约里的 TICKS_PER_SECOND 决定，不写死 60：#78 把 tick 率改成 30 之后这里得跟着走。
+  assert.equal(report.seconds, run.view.tick / TICKS_PER_SECOND);
   assert.equal(new Set(report.lines.map((line) => line.id)).size, report.lines.length);
   for (const line of report.lines)
     assert(run.events.some((event) => event.id === line.id), "复盘文字指回了不存在的事件");
