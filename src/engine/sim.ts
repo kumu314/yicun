@@ -118,9 +118,9 @@ export type CombatRules = Readonly<{
   guardSweepDamage: number;
   /** 原地直刺的伤害倍率；1 = 关闭衰减（#68 的对照开关）。 */
   stationaryThrustScale: number;
-  /** 直刺基础伤害倍率；1 = 52，34/52 还原 #48 之前的数值（试玩档位用）。 */
+  /** 玩家直刺的基础伤害倍率；1 = 与兵器表一致（#68 难度档用 34/52）。 */
   playerThrustScale: number;
-  /** 闪步冷却（步）。缺省沿用 tuning.dodgeCooldown；试玩简单档把它压短，
+  /** 闪步冷却（步）。缺省沿用 tuning.dodgeCooldown；#76 手机档位把它压短，
       否则 tick 率降到 30 后一次闪要等 1 秒，玩家会觉得「闪不动」。 */
   dodgeCooldown?: number;
 }>;
@@ -409,7 +409,8 @@ export function createCombatEngine(
               continue;
             // 实体柱挡住的近战同样落空：命中与箭矢共用同一条视线判断。
             if (obscured(player.position, enemy.position)) continue;
-            // 原地直刺按衰减后的伤害结算；hit 事件的形状与语义不变，只是 damage 更小。
+            // 难度档先压基础直刺伤害，再叠原地刺衰减；两档都是 1 时与兵器表逐事件一致。
+            // hit 事件的形状与语义不变，只是 damage 更小。
             const base =
               playerThrust !== 1 && spec.kind === "thrust"
                 ? Math.round(spec.damage * playerThrust)

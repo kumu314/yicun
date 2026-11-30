@@ -354,15 +354,19 @@ footer p {
 /* 只在真打的时候挂触控层：#76 真机试玩里「入场试兵点不动」，就是这层 inset:0 的
    摇杆/按钮盖住了准备面板的按钮。准备、结算这些非战斗界面一律不挂。 */
 @media (pointer: coarse) {
-  body[data-mode="play"] .touch-pad,
-  body[data-mode="paused"] .touch-pad {
-    display: block;
+  .touch-pad {
+    /* 只在真打（play/paused）时挂载：准备/结算界面不能有任何热区盖住面板按钮。 */
+    display: none;
     position: fixed;
     inset: 0;
     z-index: 20;
     pointer-events: none;
     /* 安全区：避开刘海/圆角/底部指示条 */
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  body[data-mode="play"] .touch-pad,
+  body[data-mode="paused"] .touch-pad {
+    display: block;
   }
   /* 固定式摇杆：168px 热区，触发快；内缩避开圆角。 */
   .touch-pad .touch-stick {
