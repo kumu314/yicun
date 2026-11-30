@@ -157,16 +157,18 @@ node test/ai/difficulty-report.mjs --json   # 机器可读
 - `FLANK_REAR_BIAS = 0`（不主动改 anchor 评分，flank 只在出招时按位置标记，不破坏 expert 走位节奏）
 - `FLANK_REAR_ANGLE = π/4`（侧方 45° 即算夹击，贴合一打多被围的体感）
 
-### origin 档一打四读数（#83 后）
+### origin 档一打四读数（#83 后，18 米场地）
+
+#79 把场地两翼放宽到 18 米后，origin 档战术读数在 18 米场地上重出（#91 交叉验证）。`four-sword-spear` 的结束步从 13.6 米的 359 推到 363（最后一刺晚 4 步落下，仍零受伤）；战术行为（feint/flank/press）与被夹击读数不变，基线仍成立。
 
 | 回放 | 结果 | 结束步 | 剩余血量 | feint | flank | press | 被夹击步 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| four-sword-spear | win | 359 | 100% | 1 | 4 | 3 | 9 |
-| four-bow-whip | loss | 326 | 0% | 2 | 3 | 3 | 0 |
+| four-sword-spear | win | 363 | 100% | 1 | 4 | 3 | 9 |
+| four-bow-whip | loss | 376 | 0% | 2 | 3 | 5 | 0 |
 
-- **走位可胜**：`four-sword-spear` 的 expert 走位（sword 为主，sweep 不受 origin 直刺倍率影响）在 origin 档仍无伤通关（win@359），比 standard（319）多 40 步、被夹击 9 > 8。
-- **站桩必败**：origin 档一打四站桩（玩家不动）loss@71，与 standard 站桩（loss@73）同为必败。
-- **更难但可解**：`four-bow-whip` 的 expert 走位在 origin 档从 #70 的 win@624 变成 loss@326——bow/whip 是近身/风筝流，更怕侧后夹击，这套 standard 节奏的输入在 origin 已不够，需要更优走位（留待灰盒/真机）。
+- **走位可胜**：`four-sword-spear` 的 expert 走位（sword 为主，sweep 不受 origin 直刺倍率影响）在 origin 档仍无伤通关（win@363），比 standard（319）多 44 步、被夹击 9 > 8。
+- **站桩必败**：origin 档一打四站桩（玩家不动）loss@71，与 standard 站桩（loss@71）同为必败。
+- **更难但可解**：`four-bow-whip` 的 expert 走位在 origin 档从 #70 的 win@624 变成 loss@376——bow/whip 是近身/风筝流，更怕侧后夹击，这套 standard 节奏的输入在 origin 已不够，需要更优走位（留待灰盒/真机）。
 
 ### 验收
 

@@ -191,7 +191,7 @@ function replay(route, tier) {
 const cleared = {
   standard: { "pair-spear": 272, "four-sword-spear": 319, "four-bow-whip": 624 },
   guarded: { "pair-spear": 272, "four-sword-spear": 319, "four-bow-whip": 624 },
-  origin: { "pair-spear": 347, "four-sword-spear": 359 },
+  origin: { "pair-spear": 347, "four-sword-spear": 363 },
 };
 const table = [];
 for (const tier of tiers) {
@@ -208,7 +208,7 @@ for (const tier of tiers) {
       table.push(`${tier.name}×${route.id} 胜 ${run.endTick} 步 / 无伤`);
     } else if (tier.id === "origin" && route.id === "four-bow-whip") {
       // #83：origin 档启用战术后，bow/whip 风筝流被侧后夹击压制，照 standard 节奏录制的 expert
-      // 走位不再通关。走位可胜由 four-sword-spear（同档 win@359 无伤）证明，这里只钉「被压制」
+      // 走位不再通关。走位可胜由 four-sword-spear（同档 win@363 无伤）证明，这里只钉「被压制」
       // 与「比 standard 更早结束」，不要求这条路线在 origin 仍赢。
       assert.notEqual(run.view.outcome, "win", `${tier.id} × ${route.id} 应被 #83 战术压制（不再通关）`);
       const std = replay(route, difficultyTiers.standard);
