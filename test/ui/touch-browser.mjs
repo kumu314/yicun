@@ -116,12 +116,25 @@ async function exercise(viewport, label) {
     assert.deepEqual(await position(), pausedAt);
     assert.match(await trace(), /移动 0\.00 \/ 0\.00/);
     if (label === "portrait") {
+      const rotateTo = async (size, type, angle) => {
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          ...size, mobile: true, deviceScaleFactor: 1, screenOrientation: { type, angle },
+        });
+        let actual;
+        for (let i = 0; i < 20; i++) {
+          await advance(35);
+          actual = await page.evaluate(() => ({
+            width: innerWidth, height: innerHeight, portrait: matchMedia("(orientation: portrait)").matches,
+          }));
+          if (actual.portrait === (size.width < size.height) &&
+              /移动 0\.00 \/ 0\.00/.test(await trace())) return;
+        }
+        assert.fail(`rotation to ${type} did not settle and clear the stick: ${JSON.stringify(actual)}\n${await trace()}`);
+      };
       await joystick();
-      await page.setViewportSize({ width: 844, height: 390 });
-      await advance(65);
-      assert.match(await trace(), /移动 0\.00 \/ 0\.00/);
+      await rotateTo({ width: 844, height: 390 }, "landscapePrimary", 90);
       await send("touchEnd");
-      await page.setViewportSize(viewport);
+      await rotateTo(viewport, "portraitPrimary", 0);
     }
 
     await tap("restart");

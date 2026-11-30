@@ -136,7 +136,7 @@ async function boot() {
   function clear() {
     if (groundAim) input.aimAt(manualAim(engine.view(state)));
     groundAim = null;
-    releaseTouch?.();
+    touch?.release();
     input.clear();
     bank = 0;
     previousTime = 0;
@@ -247,7 +247,7 @@ async function boot() {
     },
   };
   const input = bindControls(canvas, () => setup.weapons, actions);
-  const releaseTouch = mountTouch(document.body, canvas, {
+  const touch = mountTouch(document.body, canvas, {
     ...actions,
     setVirtualMove: input.setVirtualMove,
     pushEdge: input.pushEdge,
@@ -283,6 +283,7 @@ async function boot() {
     };
   }
   function step() {
+    touch?.syncViewport();
     const v = engine.view(state);
     const { cameraYaw, aim } = headings(v);
     let frame = input.consume(v.tick, cameraYaw, aim);

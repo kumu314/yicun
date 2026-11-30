@@ -24,7 +24,7 @@ export function mountTouch(
   root: HTMLElement,
   canvas: HTMLCanvasElement,
   bridge: TouchBridge,
-): (() => void) | undefined {
+) {
   // 设备门控：不是粗指针就不安装任何东西。
   if (typeof matchMedia === "function" && !matchMedia("(pointer: coarse)").matches) return;
 
@@ -54,6 +54,22 @@ export function mountTouch(
   const stick = pad.querySelector(".touch-stick") as HTMLDivElement;
   const knob = pad.querySelector(".touch-stick-knob") as HTMLDivElement;
   let stickPointer: number | null = null;
+  let aimPointer: number | null = null;
+  let aimLastX = 0;
+  let viewportWidth = window.innerWidth;
+  let viewportHeight = window.innerHeight;
+
+  // A layout resize can become visible before the browser delivers its resize event.
+  function syncViewport() {
+    if (stickPointer === null && aimPointer === null) return;
+    if (viewportWidth !== window.innerWidth || viewportHeight !== window.innerHeight) release();
+  }
+
+  function beginGesture() {
+    syncViewport();
+    viewportWidth = window.innerWidth;
+    viewportHeight = window.innerHeight;
+  }
 
   function updateStick(clientX: number, clientY: number) {
     const rect = stick.getBoundingClientRect();
@@ -74,6 +90,7 @@ export function mountTouch(
   }
   stick.addEventListener("pointerdown", (event) => {
     if (event.pointerType !== "touch" || !bridge.playing() || stickPointer !== null) return;
+    beginGesture();
     event.preventDefault();
     stickPointer = event.pointerId;
     stick.setPointerCapture(event.pointerId);
@@ -118,11 +135,10 @@ export function mountTouch(
   });
 
   // 场景区单指拖动瞄向：用独立 pointerId，避免与摇杆互相抢占。
-  let aimPointer: number | null = null;
-  let aimLastX = 0;
   canvas.addEventListener("pointerdown", (event) => {
     if (!bridge.playing() || event.pointerType !== "touch") return;
     if (aimPointer !== null) return;
+    beginGesture();
     aimPointer = event.pointerId;
     aimLastX = event.clientX;
     canvas.setPointerCapture(event.pointerId);
@@ -152,5 +168,6 @@ export function mountTouch(
     releaseAim();
   }
   window.addEventListener("resize", release);
-  return release;
+  matchMedia("(orientation: portrait)").addEventListener("change", release);
+  return { release, syncViewport };
 }
