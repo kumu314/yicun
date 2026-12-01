@@ -18,7 +18,8 @@
     "test": "npm run test:logic && npm run build && npm run test:touch-browser",
     "test:logic": "node scripts/check-v2.mjs && npm run replay && npm run replay:engine && npm run replay:moves && node test/engine/engine-factory.mjs && node test/engine/training.mjs && node test/engine/tiers.mjs && npm run record:check && node test/ai/duel.mjs && node test/ai/encounters.mjs && node test/ai/difficulty.mjs && node test/ai/tactics.mjs && node test/ai/spear-openings.mjs && node test/report/run.mjs && node test/ui/touch.mjs && node test/tools/build-art-guard.mjs",
     "test:touch-browser": "node test/ui/touch-browser.mjs",
-    "test:touch": "node scripts/browser-touch.mjs"
+    "test:touch": "node scripts/browser-touch.mjs",
+    "playtest:kit": "node scripts/playtest-kit.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "8.26.0",
