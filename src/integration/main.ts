@@ -208,6 +208,37 @@ async function boot() {
     el("panel").hidden = true;
     canvas.focus();
   }
+  const guide = el("guide");
+  let guideResume = false;
+  function closeGuide() {
+    if (guide.hidden) return;
+    guide.hidden = true;
+    const resume = guideResume && mode === "paused" && !document.hidden && document.hasFocus();
+    guideResume = false;
+    if (resume) begin();
+  }
+  function openGuide() {
+    if (!guide.hidden) return;
+    guideResume = mode === "play";
+    if (guideResume) pause();
+    guide.hidden = false;
+    el<HTMLButtonElement>("guide-close").focus();
+  }
+  window.addEventListener("blur", () => { if (!guide.hidden) guideResume = false; });
+  window.addEventListener("keydown", (event) => {
+    if (event.code === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) guide.hidden ? openGuide() : closeGuide();
+    } else if (!guide.hidden) {
+      event.stopImmediatePropagation();
+      if (event.code === "Escape" && !event.repeat) {
+        event.preventDefault();
+        closeGuide();
+      }
+    }
+  }, true);
+  el("guide-close").onclick = closeGuide;
   el("enter").onclick = begin;
   el("restart").onclick = reset;
   fixedButton.onclick = () => selectFixedView(!fixedView);

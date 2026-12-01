@@ -68,6 +68,25 @@
         </details>
         <button class="primary" id="enter">入场试兵</button>
       </section>
+      <section id="guide" hidden role="dialog" aria-modal="true" aria-labelledby="guide-title">
+        <div class="guide-card">
+          <button id="guide-close" aria-label="关闭指南">关闭 · Tab</button>
+          <p class="guide-eyebrow">一寸 · 试兵指南</p>
+          <h2 id="guide-title">交手与键位</h2>
+          <p>观察对手的预警，离开枪路，在收招时靠近反击。剑适合近身，枪更长；切换兵器寻找合适距离。</p>
+          <dl>
+            <div><dt>W A S D</dt><dd>移动，可斜向移动并同时攻击</dd></div>
+            <div><dt>鼠标左键</dt><dd>出招，自动朝最近的有效目标</dd></div>
+            <div><dt>鼠标右键拖动</dt><dd>瞄准与旋转跟随视角；固定全景下鼠标指向地面瞄准</dd></div>
+            <div><dt>数字键 1–4 / 滚轮</dt><dd>切换随身携带的兵器</dd></div>
+            <div><dt>Shift</dt><dd>闪步；不按方向时向后闪</dd></div>
+            <div><dt>F</dt><dd>拨开正面的攻击</dd></div>
+            <div><dt>Q / V</dt><dd>锁定目标 / 切换视角</dd></div>
+            <div><dt>Esc / R / Tab</dt><dd>暂停 / 重开 / 打开或关闭本指南</dd></div>
+          </dl>
+          <p class="guide-tip">利用门柱遮挡箭路，移动时留意红色威胁提示。每把兵器的攻击距离和收招时间不同。</p>
+        </div>
+      </section>
       <div id="reticle" hidden aria-hidden="true"></div>
       <div id="danger" role="status">
         <span data-side="front"></span>
@@ -89,7 +108,7 @@
         </div>
         <p>
           WASD 移动　左键出招（自动朝最近目标）　<span id="aim-hint">右键拖动瞄准</span>　数字键换兵器<br />
-          Shift 闪步　F 拨开（任何兵器都能拨）　Q 锁定　V 切镜头　Esc 暂停
+          Shift 闪步　F 拨开　Q 锁定　V 切镜头　Esc 暂停　Tab 指南
         </p>
       </footer>
     </main>
