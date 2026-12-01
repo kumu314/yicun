@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c2622">
+<meta name="description" content="一寸 · YICUN —— 四兵器，一步生死。浏览器里的 3D 水墨武侠对决，无需安装，点击即玩。">
+<title>一寸 · YICUN — 四兵器，一步生死</title>
+<style>
+  :root{
+    --ink:#1c2622; --ink-2:#24332d; --paper:#f2efe6; --paper-2:#e8e3d5;
+    --cinnabar:#b3392c; --cinnabar-2:#d2543f; --jade:#3c6656; --jade-2:#5b8b74;
+    --muted:#8a978e; --line:rgba(28,38,34,.14); --line-l:rgba(242,239,230,.16);
+    --serif:"Songti SC","STSong","SimSun","Noto Serif SC",serif;
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;font-family:var(--sans);color:var(--ink);background:var(--paper);line-height:1.7;-webkit-font-smoothing:antialiased}
+  a{color:inherit;text-decoration:none}
+  img{display:block;max-width:100%}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 28px}
+
+  /* ===== nav ===== */
+  nav{position:fixed;top:0;left:0;right:0;z-index:50;height:64px;display:flex;align-items:center;
+    background:rgba(28,38,34,.86);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    border-bottom:1px solid var(--line-l);color:var(--paper)}
+  nav .wrap{display:flex;align-items:center;gap:18px;width:100%}
+  .brand{display:flex;align-items:center;gap:11px;font-family:var(--serif);font-weight:700;font-size:21px;letter-spacing:.14em}
+  .brand .seal{display:grid;place-items:center;width:32px;height:32px;background:var(--cinnabar);color:#fff;
+    border-radius:3px;font-size:19px;letter-spacing:0;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+  .brand small{font-family:var(--sans);font-size:10px;letter-spacing:.22em;color:var(--muted);font-weight:500}
+  .navlinks{display:flex;gap:26px;margin-left:auto;font-size:14px;color:#c6cec8}
+  .navlinks a:hover{color:#fff}
+  .navcta{padding:8px 18px;border:1px solid var(--cinnabar-2);border-radius:4px;color:#fff;font-size:13px;
+    background:var(--cinnabar);transition:.2s}
+  .navcta:hover{background:var(--cinnabar-2)}
+  @media(max-width:760px){.navlinks{display:none}}
+
+  /* ===== hero ===== */
+  .hero{position:relative;overflow:hidden;background:
+      radial-gradient(1200px 500px at 78% -10%,rgba(60,102,86,.28),transparent 60%),
+      linear-gradient(160deg,#20302a 0%,#1c2622 55%,#171f1b 100%);
+    color:var(--paper);padding:132px 0 64px}
+  .hero::after{content:"";position:absolute;inset:auto 0 0 0;height:1px;background:var(--line-l)}
+  .hero .wrap{display:grid;grid-template-columns:1.05fr 1.15fr;gap:56px;align-items:center}
+  .eyebrow{display:inline-flex;align-items:center;gap:10px;font-size:12px;letter-spacing:.28em;color:var(--jade-2);
+    text-transform:uppercase;margin-bottom:20px}
+  .eyebrow::before{content:"";width:26px;height:1px;background:var(--jade-2)}
+  .hero h1{font-family:var(--serif);font-size:clamp(64px,10vw,104px);line-height:.98;margin:0;font-weight:700;
+    letter-spacing:.1em;text-shadow:0 4px 24px rgba(0,0,0,.25)}
+  .hero h1 span{color:var(--cinnabar-2)}
+  .hero .tagline{font-family:var(--serif);font-size:clamp(20px,3vw,27px);letter-spacing:.18em;margin:20px 0 6px;color:#e8e6dc}
+  .hero .sub{font-size:14px;letter-spacing:.06em;color:var(--muted);margin:0 0 30px}
+  .hero .sub b{color:#c6cec8;font-weight:600}
+  .cta-row{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:15px 30px;border-radius:5px;
+    font-size:16px;font-weight:600;transition:.2s;cursor:pointer}
+  .btn-primary{background:var(--cinnabar);color:#fff;box-shadow:0 10px 30px rgba(179,57,44,.32)}
+  .btn-primary:hover{background:var(--cinnabar-2);transform:translateY(-2px);box-shadow:0 14px 36px rgba(179,57,44,.42)}
+  .btn-primary .arrow{font-size:19px;line-height:1}
+  .btn-ghost{border:1px solid rgba(242,239,230,.3);color:var(--paper)}
+  .btn-ghost:hover{border-color:var(--paper);background:rgba(255,255,255,.05)}
+  .hero .note{margin-top:18px;font-size:12.5px;color:var(--muted)}
+  .hero .note i{font-style:normal;color:var(--jade-2)}
+  .shot{position:relative;border-radius:10px;overflow:hidden;border:1px solid rgba(242,239,230,.18);
+    box-shadow:0 24px 70px rgba(0,0,0,.45);background:#2b3b33}
+  .shot img{width:100%}
+  .shot .badge{position:absolute;left:14px;bottom:14px;display:flex;align-items:center;gap:8px;
+    padding:7px 12px;background:rgba(28,38,34,.82);backdrop-filter:blur(6px);border:1px solid var(--line-l);
+    border-radius:20px;font-size:11px;letter-spacing:.05em;color:#dfe4de}
+  .dot{width:7px;height:7px;border-radius:50%;background:#54c08a;box-shadow:0 0 0 3px rgba(84,192,138,.18)}
+  @media(max-width:900px){.hero .wrap{grid-template-columns:1fr;gap:40px}.hero{padding:112px 0 48px}}
+
+  /* ===== statstrip ===== */
+  .stats{background:var(--ink-2);color:var(--paper);border-bottom:1px solid var(--line-l)}
+  .stats .wrap{display:grid;grid-template-columns:repeat(4,1fr)}
+  .stat{padding:26px 10px;text-align:center;border-right:1px solid var(--line-l)}
+  .stat:last-child{border-right:none}
+  .stat b{display:block;font-family:var(--serif);font-size:30px;color:#fff;letter-spacing:.03em}
+  .stat b em{font-style:normal;font-size:15px;color:var(--jade-2);margin-left:2px}
+  .stat span{font-size:12px;letter-spacing:.12em;color:var(--muted)}
+  @media(max-width:600px){.stats .wrap{grid-template-columns:repeat(2,1fr)}.stat:nth-child(2){border-right:none}}
+
+  /* ===== section ===== */
+  section{padding:88px 0}
+  .sec-head{margin-bottom:44px}
+  .sec-head .kicker{font-size:12px;letter-spacing:.3em;color:var(--cinnabar);font-weight:700;text-transform:uppercase}
+  .sec-head h2{font-family:var(--serif);font-size:clamp(30px,5vw,42px);margin:10px 0 8px;letter-spacing:.06em;font-weight:700}
+  .sec-head p{color:#5d6b62;margin:0;max-width:640px;font-size:15.5px}
+  .alt{background:var(--paper-2)}
+
+  /* feature grid */
+  .features{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
+  .feature{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:30px 30px 28px;
+    position:relative;transition:.25s}
+  .feature:hover{transform:translateY(-4px);box-shadow:0 14px 34px rgba(28,38,34,.09);border-color:rgba(60,102,86,.35)}
+  .feature .num{font-family:var(--serif);font-size:44px;color:rgba(179,57,44,.16);position:absolute;right:24px;top:14px;font-weight:700}
+  .feature h3{font-family:var(--serif);font-size:20px;margin:0 0 10px;letter-spacing:.04em}
+  .feature p{font-size:14.5px;color:#5d6b62;margin:0}
+  .feature p b{color:var(--cinnabar);font-weight:600}
+  @media(max-width:760px){.features{grid-template-columns:1fr}}
+
+  /* weapons */
+  .weapons{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+  .weapon{background:var(--ink);color:var(--paper);border-radius:10px;padding:26px 22px;border:1px solid rgba(242,239,230,.1);
+    position:relative;overflow:hidden}
+  .weapon::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--cinnabar)}
+  .weapon .glyph{font-family:var(--serif);font-size:40px;color:var(--jade-2);line-height:1;margin-bottom:14px}
+  .weapon h4{font-family:var(--serif);font-size:24px;margin:0 0 2px;letter-spacing:.12em}
+  .weapon .en{font-size:10px;letter-spacing:.24em;color:var(--muted);text-transform:uppercase}
+  .weapon .desc{font-size:13px;color:#b9c4bc;margin:14px 0 18px;min-height:60px}
+  .weapon .spec{display:flex;justify-content:space-between;font-size:12px;padding:6px 0;border-top:1px solid rgba(242,239,230,.1)}
+  .weapon .spec span{color:var(--muted)}
+  .weapon .spec b{font-family:var(--mono);color:#e6e2d6;font-weight:500}
+  @media(max-width:900px){.weapons{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:480px){.weapons{grid-template-columns:1fr}}
+
+  /* tiers table */
+  .tablewrap{background:var(--paper);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:15px 20px;text-align:left;border-bottom:1px solid var(--line)}
+  th{background:#eae6d9;font-size:12px;letter-spacing:.1em;color:#4a5a50;font-weight:600}
+  tr:last-child td{border-bottom:none}
+  td:first-child{font-family:var(--serif);font-size:16px;font-weight:600;white-space:nowrap}
+  code{font-family:var(--mono);font-size:12px;background:rgba(60,102,86,.1);color:var(--jade);padding:2px 7px;border-radius:4px}
+  .tag-hard{display:inline-block;padding:2px 9px;background:var(--cinnabar);color:#fff;border-radius:20px;font-size:11px}
+
+  /* gallery */
+  .gallery{display:grid;grid-template-columns:1.6fr 1fr;gap:20px}
+  .gallery .big,.gallery .smalls{display:flex;flex-direction:column;gap:20px}
+  .frame{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--ink)}
+  .frame img{width:100%}
+  .frame figcaption{padding:12px 16px;background:var(--paper);font-size:12.5px;color:#5d6b62;display:flex;justify-content:space-between}
+  .frame figcaption b{color:var(--ink);font-weight:600}
+  @media(max-width:820px){.gallery{grid-template-columns:1fr}}
+
+  /* engineering */
+  .eng{display:grid;grid-template-columns:1fr 1fr;gap:36px;align-items:start}
+  .tree{background:var(--ink);color:#cdd6cf;border-radius:10px;padding:24px 26px;font-family:var(--mono);font-size:12.5px;line-height:1.9;overflow:auto}
+  .tree .c{color:var(--jade-2)}.tree .d{color:#e6e2d6}
+  .eng h3{font-family:var(--serif);font-size:22px;margin:0 0 14px}
+  .eng p{font-size:14.5px;color:#5d6b62}
+  .pill{display:inline-block;padding:6px 13px;margin:5px 6px 0 0;border:1px solid var(--line);border-radius:20px;font-size:12.5px;color:var(--jade);background:var(--paper)}
+  .pill.g{background:rgba(60,102,86,.12);border-color:rgba(60,102,86,.3)}
+  .checklist{list-style:none;padding:0;margin:18px 0 0}
+  .checklist li{padding:8px 0 8px 26px;position:relative;font-size:14px;color:#4a5a50}
+  .checklist li::before{content:"✓";position:absolute;left:0;color:var(--jade);font-weight:700}
+  @media(max-width:820px){.eng{grid-template-columns:1fr}}
+
+  /* play CTA band */
+  .playband{background:
+      radial-gradient(900px 300px at 50% 0,rgba(60,102,86,.35),transparent 70%),
+      var(--ink);color:var(--paper);text-align:center;padding:80px 0}
+  .playband h2{font-family:var(--serif);font-size:clamp(32px,6vw,48px);margin:0 0 12px;letter-spacing:.1em}
+  .playband p{color:var(--muted);margin:0 0 30px;font-size:15px}
+  .playband .btn-primary{font-size:18px;padding:18px 44px}
+  .playband .tiny{margin-top:20px;font-size:12px;color:#6f7d74}
+  .playband .tiny a{color:var(--jade-2);text-decoration:underline;text-underline-offset:3px}
+
+  /* footer */
+  footer{background:#141c18;color:#8a978e;padding:46px 0 40px;font-size:13px}
+  footer .top{display:flex;justify-content:space-between;flex-wrap:wrap;gap:24px;padding-bottom:28px;border-bottom:1px solid var(--line-l)}
+  footer .brandline{display:flex;align-items:center;gap:11px;font-family:var(--serif);font-size:20px;color:var(--paper);letter-spacing:.12em}
+  footer .links{display:flex;flex-wrap:wrap;gap:22px}
+  footer .links a:hover{color:var(--paper)}
+  footer .bottom{padding-top:22px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;font-size:12px}
+  .status{display:inline-flex;align-items:center;gap:7px}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <div class="brand"><span class="seal">寸</span>一寸 <small>YICUN</small></div>
+    <div class="navlinks">
+      <a href="#feature">亮点</a>
+      <a href="#weapons">兵器</a>
+      <a href="#gallery">实机</a>
+      <a href="#engineering">工程</a>
+    </div>
+    <a class="navcta" href="play/">立即开玩 →</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-copy">
+      <div class="eyebrow">3D 水墨武侠 · 浏览器对决</div>
+      <h1>一<span>寸</span></h1>
+      <div class="tagline">四兵器，一步生死。</div>
+      <p class="sub">剑贴身、枪控距、鞭扫面、弓点杀 —— <b>换兵器不是换皮，是换一套距离与时间的解法。</b></p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="play/">立即开玩 <span class="arrow">→</span></a>
+        <a class="btn btn-ghost" href="#gallery">先看实机</a>
+      </div>
+      <p class="note"><i>●</i> 无需安装 · 电脑手机都能玩 · 竖屏横屏通吃 · 断网也能玩</p>
+    </div>
+    <div class="shot">
+      <img src="assets/desktop-battle.png" alt="桌面端：山道驿站前的单挑，顶部双方血条，底部兵器栏与操作提示">
+      <div class="badge"><span class="dot"></span>实机画面 · 桌面键鼠</div>
+    </div>
+  </div>
+</header>
+
+<div class="stats">
+  <div class="wrap">
+    <div class="stat"><b>30<em>tick/s</em></b><span>固定步长战斗内核</span></div>
+    <div class="stat"><b>4<em>兵器</em></b><span>四套独立解法</span></div>
+    <div class="stat"><b>3.1<em>MB</em></b><span>单文件全内联</span></div>
+    <div class="stat"><b>0<em>请求</em></b><span>断网即玩</span></div>
+  </div>
+</div>
+
+<section id="feature">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="kicker">Why it's different</div>
+      <h2>四个差异化</h2>
+      <p>不是又一个浏览器小游戏。这套系统把「难」和「多」拆开，把战术放进群战，把整局游戏压进一个文件。</p>
+    </div>
+    <div class="features">
+      <div class="feature">
+        <div class="num">01</div>
+        <h3>四件兵器是四套解法</h3>
+        <p>剑 25 步打完一套，弓要 43 步；枪一击 <b>52 点</b>却只有 ±20° 窄扇面，鞭仅 18 点却能扫开近 172°。选兵器，是在选「用多长的时间窗口，换多宽的容错」。</p>
+      </div>
+      <div class="feature">
+        <div class="num">02</div>
+        <h3>难度不等于人数</h3>
+        <p>四档难度改的是规则刻度——蓄势长短、锁向提前量、群战战术开关，<b>不是敌人数量</b>。「一挑四」和「入门档」可以同时成立。</p>
+      </div>
+      <div class="feature">
+        <div class="num">03</div>
+        <h3>群战有战术，站桩必败</h3>
+        <p>难档多敌会佯攻、侧后夹击、错峰连击。<code>four-sword-spear</code> 难档 <b>363 步无伤</b>，纯数值更强的弓鞭阵容同档却被压制落败。</p>
+      </div>
+      <div class="feature">
+        <div class="num">04</div>
+        <h3>3.1 MB 的单文件</h3>
+        <p>人物、四件兵器、驿站场景全部内联进 <code>index.html</code>。<b>双击即玩，断网可玩，拷进 U 盘可玩</b>，不需要服务器。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="weapons" class="alt">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="kicker">The four weapons</div>
+      <h2>四件兵器，四条时间线</h2>
+      <p>每件兵器按固定 30 步/秒推进，一次出招切成起手 → 有效 → 收招三段。伤害只在有效窗口、且目标同时落在射程与扇面内时结算。</p>
+    </div>
+    <div class="weapons">
+      <div class="weapon">
+        <div class="glyph">剑</div><h4>剑</h4><div class="en">Sword</div>
+        <div class="desc">打错也只亏 0.83 秒，容错最高的贴身兵器。</div>
+        <div class="spec"><span>伤害</span><b>26</b></div>
+        <div class="spec"><span>射程</span><b>0.45–1.55 m</b></div>
+        <div class="spec"><span>扇面</span><b>±48.7°</b></div>
+        <div class="spec"><span>总长</span><b>25 步</b></div>
+      </div>
+      <div class="weapon">
+        <div class="glyph">枪</div><h4>枪</h4><div class="en">Spear</div>
+        <div class="desc">时间成本最高、收益也最大，控距之王。</div>
+        <div class="spec"><span>伤害</span><b>52</b></div>
+        <div class="spec"><span>射程</span><b>1.15–3.15 m</b></div>
+        <div class="spec"><span>扇面</span><b>±20.1°</b></div>
+        <div class="spec"><span>总长</span><b>38 步</b></div>
+      </div>
+      <div class="weapon">
+        <div class="glyph">鞭</div><h4>鞭</h4><div class="en">Whip</div>
+        <div class="desc">用伤害换覆盖，一扫就是一整面。</div>
+        <div class="spec"><span>伤害</span><b>18</b></div>
+        <div class="spec"><span>射程</span><b>0.60–2.60 m</b></div>
+        <div class="spec"><span>扇面</span><b>±85.9°</b></div>
+        <div class="spec"><span>总长</span><b>38 步</b></div>
+      </div>
+      <div class="weapon">
+        <div class="glyph">弓</div><h4>弓</h4><div class="en">Bow</div>
+        <div class="desc">提前 1.4 秒预判，贴脸衰减，一箭定生死。</div>
+        <div class="spec"><span>伤害</span><b>24</b></div>
+        <div class="spec"><span>射程</span><b>1.5–12.0 m</b></div>
+        <div class="spec"><span>扇面</span><b>±6.9°</b></div>
+        <div class="spec"><span>总长</span><b>43 步</b></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="tiers">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="kicker">Difficulty ≠ headcount</div>
+      <h2>四档难度，一套规则刻度</h2>
+      <p>难度改的是规则，不是敌人数量。<code>standard</code> 是恒等档，是所有回放基线的参照。</p>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>档位</th><th>对玩家的改动</th><th>对敌人的改动</th><th>群战战术</th></tr></thead>
+        <tbody>
+          <tr><td>入门 <code>intro</code></td><td>—</td><td>蓄势 ×1.25、出手间隔 +18 步</td><td>关</td></tr>
+          <tr><td>简单 <code>standard</code></td><td>—</td><td>无（恒等档 · 回放基线）</td><td>关</td></tr>
+          <tr><td>标准 <code>guarded</code></td><td>站桩直刺 ×0.6（52 → 31）</td><td>同简单</td><td>关</td></tr>
+          <tr><td>难 <code>origin</code></td><td>直刺 52 → 34（两刺打不死）</td><td>同简单</td><td><span class="tag-hard">开 · 佯攻/夹击/错峰</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="gallery" class="alt">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="kicker">Real gameplay</div>
+      <h2>实机画面</h2>
+      <p>桌面键鼠、手机横屏、手机竖屏 —— 一套战斗内核，三种屏幕形态。</p>
+    </div>
+    <div class="gallery">
+      <div class="big">
+        <figure class="frame" style="margin:0">
+          <img src="assets/desktop-battle.png" alt="桌面端战斗画面">
+          <figcaption><b>桌面 · 键鼠</b><span>WASD 走位 · 右键拖动瞄准 · 数字键换兵器</span></figcaption>
+        </figure>
+      </div>
+      <div class="smalls">
+        <figure class="frame" style="margin:0">
+          <img src="assets/phone-landscape-battle.png" alt="手机横屏战斗画面">
+          <figcaption><b>手机 · 横屏</b><span>左摇杆 + 右侧出招区</span></figcaption>
+        </figure>
+        <figure class="frame" style="margin:0">
+          <img src="assets/phone-portrait-battle.png" alt="手机竖屏战斗画面">
+          <figcaption><b>手机 · 竖屏</b><span>热区下移，不挡视野</span></figcaption>
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="engineering">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="kicker">Built to be verified</div>
+      <h2>工程架构与质量保障</h2>
+      <p>引擎只吃「输入 + 随机种子」，吐「事件流 + 状态快照」。渲染、音效、复盘都是下游消费者——同一条回放，终端能跑，浏览器能播，逐事件一致。</p>
+    </div>
+    <div class="eng">
+      <div>
+        <h3>分层目录</h3>
+        <div class="tree">
+<span class="d">src/</span>
+├── engine/   <span class="c">确定性战斗内核</span>
+├── ai/       <span class="c">难度·决策·群战战术</span>
+├── ui/       <span class="c">键鼠·触控·镜头·音效</span>
+├── integration/ <span class="c">Babylon 场景装配</span>
+└── report/   <span class="c">事件流复盘·读数</span>
+<span class="d">contracts/v2/</span>  跨模块共享契约
+<span class="d">fixtures/v2/</span>   场景样例·固定回放
+<span class="d">test/</span>          逻辑·AI·报告·触控测试
+        </div>
+      </div>
+      <div>
+        <h3>技术栈</h3>
+        <span class="pill">TypeScript 5.9 · strict</span>
+        <span class="pill">Babylon.js 8.26</span>
+        <span class="pill">Vite 6.4</span>
+        <span class="pill">vite-plugin-singlefile</span>
+        <span class="pill">Node 原生 assert</span>
+        <h3 style="margin-top:30px">质量保障</h3>
+        <ul class="checklist">
+          <li>契约、Markdown 链接与场景样例自检</li>
+          <li>逐事件回放一致性（引擎 / 动作表 / 终态）</li>
+          <li>四档难度 × 遭遇矩阵与群战战术验证</li>
+          <li>构建产物自检（体积 / 内联 / 必需节点）</li>
+          <li>触屏与键鼠浏览器灰盒（竖横屏 + 旋转手势清理）</li>
+          <li>CI 在每次 push 与 PR 上跑全流程</li>
+        </ul>
+        <span class="pill g">npm test 一条命令覆盖全部</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="playband">
+  <div class="wrap">
+    <h2>现在，就差你这一寸。</h2>
+    <p>点击即玩，无需安装，30 秒上手。</p>
+    <a class="btn btn-primary" href="play/">进入山道驿站 <span class="arrow">→</span></a>
+    <div class="tiny">也可以在 <a href="https://modelscope.cn/studios/kumu314/yicun" target="_blank" rel="noopener">魔搭社区</a> 在线试玩</div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="top">
+      <div class="brandline"><span class="seal" style="display:grid;place-items:center;width:30px;height:30px;background:var(--cinnabar);border-radius:3px;font-size:18px;letter-spacing:0">寸</span>一寸 · YICUN</div>
+      <div class="links">
+        <a href="play/">立即开玩</a>
+        <a href="https://github.com/kumu314/yicun" target="_blank" rel="noopener">GitHub 仓库</a>
+        <a href="https://modelscope.cn/studios/kumu314/yicun" target="_blank" rel="noopener">魔搭试玩</a>
+        <a href="https://github.com/kumu314/yicun#八文档地图" target="_blank" rel="noopener">文档地图</a>
+      </div>
+    </div>
+    <div class="bottom">
+      <span>四兵器，一步生死。 · A 3D ink-wash wuxia duel in your browser.</span>
+      <span class="status"><span class="dot"></span> v0.2.0 · demo ready</span>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
