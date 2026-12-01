@@ -76,7 +76,7 @@ _workbuddy 中的三单复核状态（#40 构建阻塞、#45 验收、#30 人物
 
 ## 6. 工具与素材来源
 
-- 项目源代码与项目内美术交接：https://github.com/kumu314/yicun （私有仓库；公开发表前请确认链接是否对外可访问及成员署名）。
+- 项目源代码与项目内美术交接：https://github.com/kumu314/yicun （**公开仓库**，项目自身 Apache-2.0；已复核对外可访问，成员署名见 §3 表格）。
 - Babylon.js：https://github.com/BabylonJS/Babylon.js
 - Vite：https://github.com/vitejs/vite
 - TypeScript：https://github.com/microsoft/TypeScript
