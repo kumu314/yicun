@@ -164,15 +164,16 @@ export function bindControls(
     },
     // 触屏输入注入点：仅由移动端触控层调用，桌面路径不触碰。
     setVirtualMove(x: number, z: number) {
-      virtualX = x;
-      virtualZ = z;
+      const playing = actions.playing();
+      virtualX = playing ? x : 0;
+      virtualZ = playing ? z : 0;
     },
     pushEdge(edge: InputEdge) {
       if (!actions.playing()) return;
       edges.push(edge);
     },
     rotateAim(delta: number) {
-      aimYaw += delta;
+      if (actions.playing()) aimYaw += delta;
     },
     consume(tick: number, referenceYaw: number, aimYaw: number): InputFrame {
       const x = Number(held.has("KeyD")) - Number(held.has("KeyA"));

@@ -499,20 +499,17 @@ footer p {
   inset: 0;
   z-index: 2;
   pointer-events: none;
+
 }
 #danger > span {
   position: absolute;
   width: max-content;
   max-width: 24vw;
   padding: 6px 12px;
-  border-left: 3px solid var(--yc-cinnabar);
-  border-radius: 0 var(--yc-r-sm) var(--yc-r-sm) 0;
-  background: var(--yc-paper);
+  border-left: 3px solid #a34d3e;
+  background: #f0ecdaef;
   color: #74392c;
-  font-size: var(--yc-fs-body);
-  font-weight: var(--yc-fw-strong);
-  letter-spacing: var(--yc-track-tight);
-  box-shadow: 0 8px 24px #0f18142e;
+  font-size: 14px;
 }
 #danger > span:empty {
   display: none;
@@ -596,11 +593,9 @@ footer p {
 .touch-pad {
   display: none;
 }
-/* 只在真打的时候挂触控层：#76 真机试玩里「入场试兵点不动」，就是这层 inset:0 的
-   摇杆/按钮盖住了准备面板的按钮。准备、结算这些非战斗界面一律不挂。 */
+/* The pad has hit targets only while the battle is running. */
 @media (pointer: coarse) {
   .touch-pad {
-    /* 只在真打（play/paused）时挂载：准备/结算界面不能有任何热区盖住面板按钮。 */
     display: none;
     position: fixed;
     inset: 0;
@@ -609,8 +604,10 @@ footer p {
     /* 安全区：避开刘海/圆角/底部指示条 */
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-  body[data-mode="play"] .touch-pad,
-  body[data-mode="paused"] .touch-pad {
+  /* 只在 play 挂载：暂停与结算都会弹出 #panel（「继续对练」/「再试一次」），
+     面板按钮才是恢复入口；触控层这时候留着只会把摇杆和按键压在面板旁边，
+     真机上是「按了没反应」的来源。 */
+  body[data-mode="play"] .touch-pad {
     display: block;
   }
   /* 固定式摇杆：168px 热区，触发快；内缩避开圆角。 */
@@ -691,10 +688,12 @@ footer p {
     -webkit-tap-highlight-color: transparent;
     user-select: none;
   }
+  /* 触控键保留 68/48px 的拇指尺寸，只是字号与颜色收进 token：
+     主键用 title 档、次键用 body 档，标签走楷体，与 HUD 一致。 */
   .touch-pad .touch-actions-primary button {
     width: 68px;
     height: 68px;
-    font-size: 22px;
+    font-size: var(--yc-fs-title);
   }
   /* 出招键最大，作为视觉与操作的重心：朱砂实心 + 金边，和准备面板的主行动同色。 */
   .touch-pad .touch-actions-primary button[data-act="attack"] {
@@ -711,7 +710,7 @@ footer p {
   .touch-pad .touch-actions-secondary button {
     width: 48px;
     height: 48px;
-    font-size: 16px;
+    font-size: var(--yc-fs-body);
     color: #f2eedbcf;
   }
   /* 可见按压态：手指盖住也能看到光晕与位移（Apple HIG）。 */
@@ -751,18 +750,6 @@ body[data-mode="paused"] #tier-bar {
   display: none !important;
 }
 
-/* 触屏：键位提示（WASD / Shift…）对手机没有任何意义，还正好压在底部
-   兵器条与「横过来更好操作」上，一律不显示。 */
-@media (pointer: coarse) {
-  footer > p {
-    display: none;
-  }
-  body[data-mode="play"] #orient-hint,
-  body[data-mode="paused"] #orient-hint {
-    display: none !important;
-  }
-}
-
 /* 横屏手机高度只有 360–430px，准备面板原来按桌面高度排，底部的
    「入场试兵」会被切出屏幕——真机上就是「点了没反应」。短屏改成
    贴底、可滚动的紧凑版，按钮始终够得着。 */
@@ -770,8 +757,10 @@ body[data-mode="paused"] #tier-bar {
   #panel {
     top: auto;
     bottom: max(8px, env(safe-area-inset-bottom));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
     transform: none;
-    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - max(8px, env(safe-area-inset-bottom)) - max(16px, env(safe-area-inset-top)));
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 14px 18px 16px;
@@ -796,37 +785,36 @@ body[data-mode="paused"] #tier-bar {
   }
 }
 
-/* 竖屏：宽度只有 390px 上下，68px 的主键 + 78px 出招键会把对手整个盖住。
-   竖屏一律收到 56/64px，摇杆也缩到 132px，视野让出来；横屏保持原尺寸。 */
+/* Portrait keeps the stick and two short button rows below the combat HUD. */
 @media (pointer: coarse) and (orientation: portrait) {
+  .touch-pad { --portrait-key: clamp(42px, 12vw, 50px); }
   .touch-pad .touch-stick {
-    width: 132px;
-    height: 132px;
+    left: max(12px, env(safe-area-inset-left));
+    width: clamp(92px, 31vw, 120px);
+    height: auto;
+    aspect-ratio: 1;
   }
   .touch-pad .touch-stick-ring {
     inset: 20px;
   }
-  .touch-pad .touch-actions-primary {
-    grid-template-columns: repeat(2, 56px);
-    gap: 8px;
+  .touch-pad .touch-actions {
+    right: max(12px, env(safe-area-inset-right));
+    gap: 6px;
   }
-  .touch-pad .touch-actions-primary button {
-    width: 56px;
-    height: 56px;
-    font-size: 19px;
-  }
-  .touch-pad .touch-actions-primary button[data-act="attack"] {
-    width: 64px;
-    height: 64px;
-  }
+  .touch-pad .touch-actions-primary,
   .touch-pad .touch-actions-secondary {
-    grid-template-columns: repeat(4, 40px);
-    gap: 8px;
+    grid-template-columns: repeat(4, var(--portrait-key));
+    gap: 4px;
+  }
+  .touch-pad .touch-actions-primary button,
+  .touch-pad .touch-actions-secondary button,
+  .touch-pad .touch-actions-primary button[data-act="attack"] {
+    width: var(--portrait-key);
+    height: var(--portrait-key);
+    font-size: var(--yc-fs-body);
   }
   .touch-pad .touch-actions-secondary button {
-    width: 40px;
-    height: 40px;
-    font-size: 14px;
+    font-size: var(--yc-fs-small);
   }
 }
 
@@ -864,12 +852,12 @@ body[data-mode="paused"] #tier-bar {
   body[data-mode="ready"] .vitals {
     display: none;
   }
-  /* 竖屏战斗中：危险提示原来固定在 bottom:22%，390px 宽下正好压在右侧
-     「停 / 重」两个次按钮上（实测 danger 626–659、次按钮 621–661），
-     visibility 的改进不该拿读提示的视线换。这里把提示提到次按钮之上；
-     只挪提示位置，触控热区尺寸与位置一律不动。 */
-  /* danger 竖屏避让由 #82 的 [data-side] 方向定位接管，勿用旧 top:40% 覆盖容器 */
+  /* 竖屏危险提示的避让不在这里做：#69 起 #danger 拆成 front/rear/left/right
+     四个方向槽，由下面的 [data-side] 规则逐槽定位；#49 的竖屏分区又把它挪到了
+     footer 之上（见 orientation: portrait 覆盖）。这里不要再给 #danger 容器加
+     top/bottom，否则会覆盖掉那些更具体的定位。 */
 }
+
 
 @media (pointer: coarse) {
   header {
@@ -878,6 +866,10 @@ body[data-mode="paused"] #tier-bar {
     padding-left: max(12px, env(safe-area-inset-left));
   }
   .vitals { left: max(12px, env(safe-area-inset-left)); }
+  footer {
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
   body:not([data-mode="play"]) :is(.vitals, footer) { display: none; }
   #danger > span { font-size: 12px; padding: 4px 6px; }
   #trace {
@@ -910,7 +902,7 @@ body[data-mode="paused"] #tier-bar {
   header .identity small { display: none; }
   header .seal { width: 24px; height: 26px; font-size: 17px; }
   .vitals { top: calc(86px + env(safe-area-inset-top)); }
-  footer { bottom: calc(240px + env(safe-area-inset-bottom)); }
+  footer { bottom: calc(145px + 3vh + env(safe-area-inset-bottom)); }
   #danger [data-side="front"] { bottom: 38%; }
   #danger [data-side="rear"] { bottom: 44%; }
   #feedback { bottom: 32%; }

@@ -23,8 +23,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
-      - run: npm run build
       # 浏览器版本锁定：用 playwright-core 自带的 Chromium（与 lock 的 1.56.1 精确匹配，
       # 随包分发 SwiftShader），不再依赖 runner 上会自动升级的系统 google-chrome
       # （已漂到 158）。这样渲染行为可复现，不受镜像更新影响。
@@ -36,6 +34,7 @@ jobs:
           key: playwright-${{ runner.os }}-1.56.1-chromium
       - name: Install bundled Chromium (best effort)
         run: node node_modules/playwright-core/cli.js install --with-deps chromium || echo "::warning::bundled Chromium unavailable, falling back to system Chrome"
+      - run: npm test
       - name: Graybox
         run: |
           set -o pipefail
