@@ -69,8 +69,23 @@
 ## 六、未覆盖 / 下一步
 
 - **手机端全部未测**（4G/Wi-Fi 冷启动、竖横屏、摇杆误触、四兵器渲染、发热降频）：需要真机手动，试玩链接 `https://a74be5b34f3a024b6.app.workbuddy.host/?sharecode=YDDRYFVMZ2`。竖横屏与误触那两条按单子要求同步给 B 的 #49。
-- **tick 率说明**：当前 `contracts/v2/realtime.ts` 仍是 `TICKS_PER_SECOND = 60`，`#76` 未改 tick 率。若后续真的降到 30，墙钟时长与帧预算都要按 30 重测——到时本脚本重跑即可（`PERF_HEADED=1`）。
+- **tick 率说明（2026-12-01 勘误）**：实测构建所在的 `84b61ba` 上 `TICKS_PER_SECOND = 30`（由 `83bdb42`「试玩整改：tick 率减半、自动索敌…(#78)」引入）。因此上表的 60 fps 帧时间是在**模拟 30 tick/s** 下测到的——渲染按显示器刷新率跑，模拟步长不背帧率。初版写的「仍是 60、#76 未改 tick 率」是看了旧 checkout，特此更正。
 - 双敌偶发 hitch 的定位留后续小单。
+
+## 八、2026-12-01 #94 演示包复核
+
+演示包（`main@e847369` 构建，`dist/index.html` 3,147,478 B / sha256 `6b821519…`）在 `file://` + offline 下的复核结果：
+
+| 项 | 结果 |
+|---|---|
+| 自包含 | 全程 **1 个请求**（就是 html 本身），外部请求 0、失败请求 0、控制台错误 0；GLB 内联，无 `<script src>`/`<link href>` 外链 |
+| 出画面 | 截图非空（1280×800，亮度 std 56.0），`#stage[data-ready]` 就绪 |
+| 竖屏触控 | 390×844 `pointer: coarse`：触控瞄准 0.320、斜移 (0.16, 0.158)、换兵器、锁定命中、闪避、暂停、HUD 全 PASS，0 browser errors |
+| 横屏触控 | 844×390：同上全 PASS，安全区覆盖 left 32.0 / right 28.0 |
+| 性能复测 | **本次不可用**——测量时机机器 CPU 93%、电池 3% 放电，同一浏览器空白页 rAF 也被限到 33.3 ms（≈30 fps），故本次 30 fps 读数是环境限帧，不是回归、也不作新基线。基线仍以 §三（60 fps 档）为准，待插电空闲后重跑 |
+
+证据：`docs/v2/evidence/d94-file-offline.png`（file:// 离线首屏）、`d94-touch-portrait.jpg`、`d94-touch-landscape.jpg`（竖横屏触控）。
+
 
 ## 七、复现
 
