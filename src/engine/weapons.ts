@@ -50,8 +50,9 @@ export const weapons: Record<WeaponId, WeaponSpec> = {
     windup: 18,
     active: 1,
     recovery: 24,
-    // #76：近界 3.5 → 1.5。单挑出生距离只有 2.1 米，原值让弓在开局完全打不中；
-    // 3.5 米的「不能贴脸射」由伤害衰减表达，不再用硬边界。
+    // #76：近界 3.5 → 1.5。单挑出生距离只有 2.1 米，原值让弓在开局完全打不中。
+    // #102 F2：不能贴脸射由 shotFalloff 伤害衰减表达，不再用硬边界。
+    // 衰减只惩罚 1.5 米内的贴脸，2.1 米开局仍是满伤，不重演 #76。
     min: 1.5,
     max: 12,
     halfAngle: 0.12,
@@ -59,6 +60,13 @@ export const weapons: Record<WeaponId, WeaponSpec> = {
     kind: "shot",
   },
 };
+
+// #102 F2：贴脸衰减。0.4–0.6 m 为 0.6×（14 伤），0.6–1.5 m 线性回到 1.0×，
+// ≥1.5 m（含 2.1 m 单挑开局）保持满伤 24。避免 3.5 m 全衰减把开局与四敌读数一起改掉。
+export function shotFalloff(distance: number): number {
+  if (distance >= 1.5) return 1;
+  return Math.max(0.6, 0.6 + (0.4 * (distance - 0.6)) / 0.9);
+}
 
 export function totalTicks(weapon: WeaponId): number {
   const spec = weapons[weapon];
