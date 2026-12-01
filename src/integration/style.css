@@ -506,10 +506,18 @@ footer p {
   width: max-content;
   max-width: 24vw;
   padding: 6px 12px;
-  border-left: 3px solid #a34d3e;
-  background: #f0ecdaef;
+  /* 同一方向可能同时有多条威胁（前方 · 弓手箭路 + 前方 · 枪手直刺），
+     main.ts 用 "\n" 拼起来的；不保留换行就会挤成一行压字、读出「箭路前方」这种错句。 */
+  white-space: pre-line;
+  line-height: 1.45;
+  border-left: 3px solid var(--yc-cinnabar);
+  border-radius: 0 var(--yc-r-sm) var(--yc-r-sm) 0;
+  background: var(--yc-paper);
   color: #74392c;
-  font-size: 14px;
+  font-size: var(--yc-fs-body);
+  font-weight: var(--yc-fw-strong);
+  letter-spacing: var(--yc-track-tight);
+  box-shadow: 0 8px 24px #0f18142e;
 }
 #danger > span:empty {
   display: none;
