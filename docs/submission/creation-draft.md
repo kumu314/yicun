@@ -1,6 +1,6 @@
 # 《一寸》创作手记（待队长补充与确认）
 
-> 本稿对应 PR #101 的 `docs/submission/creation-draft.md`，已补入 5 位成员的工具使用与分工信息。作品试玩链接、演示视频链接均已填。
+> 本稿对应 PR #101 的 `docs/submission/creation-draft.md`，已补入 5 位成员的工具使用与分工信息。作品试玩链接（暂用 workbuddy 分享地址）与演示视频链接（小红书视频笔记）均已填，魔搭创空间地址待补。
 
 作品名称：《一寸》  
 参赛方向：AI 游戏作品  
@@ -76,7 +76,7 @@ _workbuddy 中的三单复核状态（#40 构建阻塞、#45 验收、#30 人物
 
 ## 6. 工具与素材来源
 
-- 项目源代码与项目内美术交接：https://github.com/kumu314/yicun （私有仓库；公开发表前请确认链接是否对外可访问及成员署名）。
+- 项目源代码与项目内美术交接：https://github.com/kumu314/yicun （**公开仓库**，项目自身 Apache-2.0，LICENSE 已随仓库发布；成员署名见 §3 表格）。
 - Babylon.js：https://github.com/BabylonJS/Babylon.js
 - Vite：https://github.com/vitejs/vite
 - TypeScript：https://github.com/microsoft/TypeScript
