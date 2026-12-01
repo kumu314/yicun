@@ -15,8 +15,9 @@ import type { ActorId, BattleEvent, BattleView, Intent, WeaponId } from "../../c
 import { makeBattleCamera, type CameraMode } from "../ui/camera";
 import { obstacles, threatShapes, totalTicks, yard } from "../engine/index.ts";
 import { bladeShape } from "../engine/weapons.ts";
+import { arrowHitRadius, arrowRange } from "../engine/projectiles.ts";
 import type { Sector } from "../engine/geometry.ts";
-import { sectorMesh } from "./threat";
+import { corridorMesh, sectorMesh } from "./threat";
 import { loadArtwork, mountArms, mountFigure } from "./artwork";
 
 const clipNames = { sword: "sword_cut", spear: "spear_thrust", whip: "whip_cast", bow: "bow_draw" };
@@ -162,6 +163,18 @@ export async function makeStage(canvas: HTMLCanvasElement) {
     mesh.material = finish;
     return mesh;
   }
+  // #102 F1：弓瞄准带用命中走廊（贴地矩形 + 远端半圆），宽度与判定共用 arrowHitRadius。
+  function groundCorridor(name: string, corridor: { halfWidth: number; near: number; far: number }, finish: StandardMaterial) {
+    const mesh = new Mesh(name, scene);
+    const { positions, indices } = corridorMesh(corridor);
+    const data = new VertexData();
+    data.positions = positions;
+    data.indices = indices;
+    data.normals = Array.from({ length: positions.length }, (_, i) => i % 3 === 1 ? 1 : 0);
+    data.applyToMesh(mesh);
+    mesh.material = finish;
+    return mesh;
+  }
   const bladeMarks = new Map<WeaponId, Mesh>();
   let bowAim: Mesh | null = null;
   const attacks = new Map<ActorId, { tick: number; weapon: WeaponId }>();
@@ -216,9 +229,13 @@ export async function makeStage(canvas: HTMLCanvasElement) {
     for (const mesh of hero.model.meshes) mesh.isVisible = cameraMode !== "first";
 
     for (const mesh of bladeMarks.values()) mesh.setEnabled(false);
-    // 持弓时常显射程：出招中不显示（此时已冻结落点，别再给假信号）。
+    // 持弓时常显真实命中走廊：出招中不显示（此时已冻结落点，别再给假信号）。
     if (view.shownWeapon === "bow" && !attack) {
-      if (!bowAim) bowAim = groundSector("bow-aim", bladeShape("bow"), aimTrace);
+      if (!bowAim) bowAim = groundCorridor("bow-aim", {
+        halfWidth: arrowHitRadius,
+        near: 0.4,
+        far: arrowRange,
+      }, aimTrace);
       bowAim.setEnabled(true);
       bowAim.position.set(player.position.x, 0.033, player.position.z);
       bowAim.rotation.y = player.yaw;

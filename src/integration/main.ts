@@ -356,8 +356,16 @@ async function boot() {
       else if (e.kind === "parry") message = "拨开枪尖";
       else if (e.kind === "dodge") message = "闪开攻击";
       else if (e.kind === "interrupt") message = "打断蓄招";
-      else if (e.kind === "miss")
+      else if (e.kind === "miss") {
+        // #102 F4：只给玩家落空发声。四敌围攻时敌方 whiff 频繁，全响会糊成噪声、
+        // 反而降低「我打空了」的辨识度。pan 沿用事件方向，无明确来源时居中。
+        if (e.actorId === "player") {
+          const source = v.enemies.find((enemy) => enemy.id === e.targetId);
+          const angle = source ? yawTo(v.player.position, source.position) - cameraYaw : 0;
+          sound.play("miss", Math.sin(angle));
+        }
         message = e.actorId === "player" ? "未命中" : "避开了";
+      }
       else continue;
       until = v.tick + 35;
     }

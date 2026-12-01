@@ -21,6 +21,7 @@ import { blocksLine, clearWalk, slideWalk, yard } from "./yard.ts";
 import { advanceArrow, launchArrow, type Arrow } from "./projectiles.ts";
 import {
   guardSweepDamage,
+  shotFalloff,
   stationaryThrust,
   threatDamage,
   threatShapes,
@@ -582,7 +583,8 @@ export function createCombatEngine(
           emit(arrow.actorId, { kind: "miss", attackId: arrow.id, targetId: arrow.targetId });
         } else {
           const target = moved.targetId === "player" ? player : enemies.find((enemy) => enemy.id === moved.targetId)!;
-          const damage = Math.min(arrow.power, target.hp);
+          // #102 F2：贴脸衰减，发射点到命中点 < 1.5 m 时降伤；远距与 2.1 m 开局保持满伤。
+          const damage = Math.max(1, Math.min(Math.round(arrow.power * shotFalloff(moved.distance)), target.hp));
           target.hp -= damage;
           emit(arrow.actorId, { kind: "hit", attackId: arrow.id, targetId: moved.targetId, damage });
         }
