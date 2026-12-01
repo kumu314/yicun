@@ -10,4 +10,19 @@
 | 4 |  |  |  |  |
 | 5 |  |  |  |  |
 
-记录本次构建的提交号、浏览器版本、分辨率和图形设备。如果体验到操作丢失或预警误导，保留触发前的动作顺序、当时的镜头和最近事件。自动化结果与 [集成验收](E-integration.md) 中的真人样本各自汇总。
+## 如何采集环境
+
+用一条命令把「本次构建的提交号、浏览器版本、分辨率、图形设备」采齐，直接把打印出来的记录行和「环境」块粘进本文（`scripts/playtest-kit.mjs`）：
+
+```bash
+npm run playtest:kit                          # 默认 1100×680
+npm run playtest:kit -- --viewport 844x390    # 手机横屏
+```
+
+- 脚本只探 WebGL 能力、不开游戏，**零游戏逻辑改动**，也不替你填真人结论。
+- 无 GPU 的 Linux 上 headless 拿不到 WebGL，用有头模式配合虚拟屏：
+  `PLAYTEST_HEADFUL=1 xvfb-run -a -s "-screen 0 1280x900x24" node scripts/playtest-kit.mjs`
+- 真显卡机器传 `GAME_HARDWARE=1`，产物会标成「硬件加速（真显卡）」。
+- 产物会如实标注**软渲染（SwiftShader）**：软渲染通过 ≠ 真机帧表现，手机/真显卡的帧时间、发热与触控跟随仍以真人试玩为准。
+
+若体验到操作丢失或预警误导，保留触发前的动作顺序、当时的镜头和最近事件。自动化结果与 [集成验收](E-integration.md) 中的真人样本各自汇总。
