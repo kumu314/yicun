@@ -1,6 +1,6 @@
 # 山道驿站美术交接
 
-[Blender 源工程](yicun-v2.blend) 包含角色骨架、兵器和驿站场景三个集合。模型、材质和动作均为本项目原创程序建模资产。GLB 使用材质色，贴图数量为零。
+[Blender 源工程](yicun-v2.blend) 包含角色骨架、兵器和驿站场景三个集合。角色与兵器按项目原有交接构建；驿站 GLB 包含经灰青色处理的 Quaternius CC0 自然素材。来源、实验范围和当前未覆盖项见 [场景素材试验](../docs/v2/scene-nature-prototype.md)。原 Blender 源工程不包含新增素材。
 
 ## 行者人物模型交付
 
@@ -11,7 +11,7 @@
 | [traveller.glb](../public/assets/v2/traveller.glb) · 550,096 字节 | `traveller_rig`、`weapon_socket_r`、`weapon_socket_l` | 14 个关节，脚底中点为角色原点。不同敌人共用骨架，用衣料颜色和兵器区分 |
 | [traveller-base.glb](../public/assets/v2/traveller-base.glb) · 138,732 字节 | `traveller_rig`、原 8 组动作 | 离线重建的骨架与动画基线，未用于浏览器运行 |
 | [arms.glb](../public/assets/v2/arms.glb) · 9,372 字节 | `sword`、`spear` | 握把处为原点，兵刃沿 +Z。鞭和弓由浏览器场景以米制曲线绘制 |
-| [station.glb](../public/assets/v2/station.glb) · 94,020 字节 | `courtyard`、`portico-east`、`portico-west`、`low-wall`、`portico-beam`、`*-ink-batch` | 场景为米制，Y 向上，+Z 通往门廊。机位间共用模型，远景仅参与渲染 |
+| [station.glb](../public/assets/v2/station.glb) · 1,090,416 字节 | `courtyard`、`portico-east`、`portico-west`、`low-wall`、`portico-beam`、`*-ink-batch` | 场景为米制，Y 向上，+Z 通往门廊。机位间共用模型，远景仅参与渲染 |
 
 三张预览位于 `art/preview/`：`front.png` 正面、`back.png` 背面、`portrait.png` 半身。`art/preview-verification.json` 记录 Babylon 运行时读数，含 0 page errors、14 根骨骼、左右挂点和 8 组动作调用。人物与预览均为本项目自制程序建模资产，无第三方贴图或模型。
 
