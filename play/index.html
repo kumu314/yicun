@@ -12,10 +12,13 @@
     </div>
     <div class="touch-actions">
       <div class="touch-actions-secondary">
-        <button type="button" data-act="lock" aria-label="锁定">锁</button>
+        \x3C!-- #108：「重」原在最右，正好压在主键「斩」上方（两行右对齐、间距仅 4px），
+             点斩极易误触重开、丢掉当前对局。把「重」换到最左，离斩三个键位；
+             正上方改成「锁」，最坏只是锁定目标，代价可控。CSS 与其它键位不动。 -->
+        <button type="button" data-act="restart" aria-label="重开">重</button>
         <button type="button" data-act="camera" aria-label="切换镜头">镜</button>
         <button type="button" data-act="pause" aria-label="暂停">停</button>
-        <button type="button" data-act="restart" aria-label="重开">重</button>
+        <button type="button" data-act="lock" aria-label="锁定">锁</button>
       </div>
       <div class="touch-actions-primary">
         <button type="button" data-act="parry" aria-label="拨开">拨</button>
