@@ -45,7 +45,9 @@ jobs:
           echo "artifact size: $sz bytes"
           [ "$sz" -gt 2000000 ] || { echo "::error::artifact too small ($sz), refusing to deploy"; exit 1; }
           grep -q 'id="stage"' "$f" || { echo "::error::canvas #stage not found"; exit 1; }
-          ext=$(grep -oE 'src="https?://|href="https?://' "$f" | wc -l)
+          # grep 无匹配时返回 1；pipefail + set -e 下会让命令替换整体失败，
+          # 所以加 || true 兜底，让"0 个外部引用"这种正常情况不误伤校验。
+          ext=$(grep -oE 'src="https?://|href="https?://' "$f" | wc -l || true)
           echo "external refs: $ext"
           [ "$ext" -eq 0 ] || { echo "::error::artifact has external refs ($ext), not self-contained"; exit 1; }
           echo "OK: self-contained single-file artifact"
