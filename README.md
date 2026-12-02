@@ -6,7 +6,7 @@
 
 <p align="center"><sub>A 3D ink-wash wuxia duel in your browser · 4 weapons · 30 ticks per second</sub></p>
 
-<p align="center"><sub><a href="#三立即开玩">立即开玩</a> · <a href="#五工程架构">工程架构</a> · <a href="#七质量保障">测试与 CI</a> · <a href="#八文档地图">文档地图</a></sub></p>
+<p align="center"><sub><a href="https://kumu314.github.io/yicun/">在线试玩</a> · <a href="#三立即开玩">立即开玩</a> · <a href="#五工程架构">工程架构</a> · <a href="#七质量保障">测试与 CI</a> · <a href="#八文档地图">文档地图</a></sub></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-0.2.0-2F4F4F?style=flat-square" alt="version">
@@ -51,7 +51,7 @@
 | --- | --- |
 | [一 · 产品定位](#一产品定位) | 一句话说清它是什么、给谁玩 |
 | [二 · 四个差异化](#二四个差异化) | 为什么不是又一个浏览器小游戏 |
-| [三 · 立即开玩](#三立即开玩) | 三条命令，或者双击一个文件 |
+| [三 · 立即开玩](#三立即开玩) | 在线点开即玩，或三条命令本地构建 |
 | [四 · 战斗内核](#四战斗内核) | 兵器参数、四档难度、群战战术 |
 | [五 · 工程架构](#五工程架构) | 分层、目录、确定性模拟 |
 | [六 · 交付与性能](#六交付与性能) | 单文件构建与实测口径 |
@@ -104,6 +104,15 @@
 > 人物 550 KB、四件兵器 30 KB、驿站场景 94 KB 全部内联进 `dist/index.html`。双击即玩，断网可玩，拷进 U 盘可玩，不需要服务器。
 
 ## 三、立即开玩
+
+> ### 🎮 在线直接玩（无需安装）
+>
+> **https://kumu314.github.io/yicun/** — 浏览器打开即玩，点击页面「立即开玩」进入游戏。
+> 手机横竖屏、桌面键鼠都支持。游戏为 3.15 MB 单文件、零外部请求。
+>
+> 该页面由 [`gh-pages`](https://github.com/kumu314/yicun/tree/gh-pages) 分支发布，包含落地页与最新构建（含 #102 弓手感整改）。
+
+也可以本地构建运行：
 
 ```bash
 npm ci          # Node.js 22.18 或更新版
