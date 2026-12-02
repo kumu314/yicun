@@ -280,6 +280,23 @@ async function boot() {
       lockId = lockedTarget(v) ? null : nearestEnemy(v)?.id ?? null;
     },
   };
+  // #108 横屏引导：微信 webview 无法用 JS 强制横屏（平台限制，非代码缺陷），
+  // 只在竖屏 + 粗指针时给一句可读提示，横屏或桌面端自动消失。文案按是否微信分流：
+  // 微信里明确指向「用浏览器打开」，其它触屏设备给出「旋转手机」提示。
+  const orientHint = el<HTMLDivElement>("orient-hint");
+  const coarsePointer = matchMedia("(pointer: coarse)");
+  const portraitQuery = matchMedia("(orientation: portrait)");
+  const inWeChat = /MicroMessenger/i.test(navigator.userAgent);
+  orientHint.textContent = inWeChat
+    ? "横屏游玩更佳 · 点右上角 … 用浏览器打开"
+    : "横屏游玩更佳 · 旋转手机至横向";
+  function updateOrientationHint() {
+    orientHint.style.display = coarsePointer.matches && portraitQuery.matches ? "block" : "none";
+  }
+  coarsePointer.addEventListener("change", updateOrientationHint);
+  portraitQuery.addEventListener("change", updateOrientationHint);
+  updateOrientationHint();
+
   const input = bindControls(canvas, () => setup.weapons, actions);
   const touch = mountTouch(document.body, canvas, {
     ...actions,
