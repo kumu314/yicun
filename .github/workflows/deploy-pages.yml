@@ -1,0 +1,88 @@
+name: deploy pages (play)
+
+# main 每次推送后，把最新构建的游戏单文件更新到 gh-pages 分支的 play/index.html。
+# 落地页 index.html 与 assets/ 由人工维护，本工作流只动 play/，不覆盖整分支。
+# Pages 仍是 legacy 模式（source = gh-pages:/），无需 Administration 权限改设置。
+permissions:
+  contents: write
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy-play:
+    runs-on: ubuntu-24.04
+    steps:
+      # 1) 检出 main 源码并构建最新游戏单文件
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: src
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/package-lock.json
+      - run: npm ci
+        working-directory: src
+      - run: npm run build
+        working-directory: src
+
+      # 2) 校验产物：单文件、足够大、含 canvas。防止坏包上线把线上弄挂。
+      - name: Verify dist artifact
+        working-directory: src
+        run: |
+          set -euo pipefail
+          f=dist/index.html
+          [ -f "$f" ] || { echo "::error::dist/index.html missing"; exit 1; }
+          sz=$(wc -c < "$f")
+          echo "artifact size: $sz bytes"
+          [ "$sz" -gt 2000000 ] || { echo "::error::artifact too small ($sz), refusing to deploy"; exit 1; }
+          grep -q 'id="stage"' "$f" || { echo "::error::canvas #stage not found"; exit 1; }
+          ext=$(grep -oE 'src="https?://|href="https?://' "$f" | wc -l)
+          echo "external refs: $ext"
+          [ "$ext" -eq 0 ] || { echo "::error::artifact has external refs ($ext), not self-contained"; exit 1; }
+          echo "OK: self-contained single-file artifact"
+
+      # 3) 检出 gh-pages 分支，只替换 play/index.html
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: site
+
+      - name: Sync play/index.html
+        run: |
+          set -euo pipefail
+          mkdir -p site/play
+          cp src/dist/index.html site/play/index.html
+          # 若内容与现有一致则跳过提交，避免无意义推送
+          cd site
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- play/index.html; then
+            echo "play/index.html unchanged, nothing to deploy"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git add play/index.html
+            git commit -m "chore(play): 自动同步最新 main 构建（$(git -C ../src rev-parse --short HEAD)）"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+        id: sync
+
+      - name: Push gh-pages
+        if: steps.sync.outputs.changed == 'true'
+        run: git -C site push origin HEAD:gh-pages
+
+      - name: Summary
+        run: |
+          echo "### Pages 自动发布" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 触发提交: $(git -C src rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 产物大小: $(wc -c < src/dist/index.html) bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "- play/index.html 更新: ${{ steps.sync.outputs.changed }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 线上地址: https://kumu314.github.io/yicun/play/" >> "$GITHUB_STEP_SUMMARY"
