@@ -937,3 +937,29 @@ body[data-mode="paused"] #tier-bar {
 #guide-close { float: right; padding: 7px 12px; color: #eee6d2; background: #35443d; border: 0; cursor: pointer; }
 .guide-tip { color: #6c5143; }
 @media (max-width: 500px) { .guide-card { padding: 20px; } .guide-card dl div { grid-template-columns: 1fr; gap: 2px; } }
+
+/* 准备界面的指南入口：给没有键盘的触屏玩家一个可点按钮，桌面也保留。 */
+#panel .secondary {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 18px;
+  background: transparent;
+  color: var(--yc-ink-700);
+  border: 1px solid var(--yc-paper-edge);
+  border-radius: var(--yc-r-sm);
+  font: inherit;
+  letter-spacing: var(--yc-track);
+  cursor: pointer;
+}
+
+/* 试兵指南按输入设备切换：键盘玩家看键鼠键位，触屏玩家看摇杆与「斩/兵/拨/闪」。
+   两套内容都在 DOM 里，只靠 pointer 媒体查询显隐——不改 JS、不破坏桌面版。 */
+.guide-touch-only { display: none; }
+@media (pointer: coarse) {
+  .guide-card .guide-desktop-only { display: none; }
+  .guide-card .guide-touch-only { display: block; }
+  /* h2 与关闭按钮里的 span 用行内显示，保持原来的单行排版 */
+  #guide-title .guide-touch-only,
+  #guide-close .guide-touch-only { display: inline; }
+}

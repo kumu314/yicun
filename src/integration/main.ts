@@ -239,6 +239,7 @@ async function boot() {
     }
   }, true);
   el("guide-close").onclick = closeGuide;
+  el("guide-open").onclick = openGuide;
   el("enter").onclick = begin;
   el("restart").onclick = reset;
   fixedButton.onclick = () => selectFixedView(!fixedView);
