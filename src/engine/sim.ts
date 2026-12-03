@@ -21,6 +21,7 @@ import { blocksLine, clearWalk, slideWalk, yard } from "./yard.ts";
 import { advanceArrow, launchArrow, type Arrow } from "./projectiles.ts";
 import {
   guardSweepDamage,
+  MULTI_HIT_FALLOFF,
   shotFalloff,
   stationaryThrust,
   threatDamage,
@@ -416,11 +417,17 @@ export function createCombatEngine(
               playerThrust !== 1 && spec.kind === "thrust"
                 ? Math.round(spec.damage * playerThrust)
                 : spec.damage;
-            const power =
+            const scaled =
               thrustScale < 1 && strike.still && spec.kind === "thrust"
                 ? Math.round(base * thrustScale)
                 : base;
-            const damage = Math.min(power, enemy.hp);
+            // 同招多目标递减：第 2/3+ 目标打折，压掉「三敌聚堆一枪全中」的群战收益。
+            // hitIds 是本招已命中数，先命中先享受满伤；命中事件数量与语义保持不变。
+            const falloff =
+              spec.kind === "thrust"
+                ? MULTI_HIT_FALLOFF[Math.min(strike.hitIds.length, MULTI_HIT_FALLOFF.length - 1)]
+                : 1;
+            const damage = Math.min(Math.round(scaled * falloff), enemy.hp);
             enemy.hp -= damage;
             strike = { ...strike, hitIds: [...strike.hitIds, enemy.id] };
             emit("player", {

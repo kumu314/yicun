@@ -17,9 +17,22 @@ export const practiceSetup: EncounterSetup = {
   weapons: ["sword", "spear"],
 };
 type Blade = "sword" | "spear";
+// 替身只保留实现上的简化，时序/空间参数从兵器表派生，避免数值打磨后与真引擎分叉
+// （曾因剑收招 14→10 导致真引擎第 22 步出枪、替身仍是第 25 步，同一 fixture 两套读数）。
+import { weapons } from "../engine/weapons.ts";
+const bladeTiming = (id: Blade) => {
+  const spec = weapons[id];
+  return {
+    windup: spec.windup,
+    active: spec.active,
+    total: spec.windup + spec.active + spec.recovery,
+    min: spec.min,
+    max: spec.max,
+  };
+};
 const timings = {
-  sword: { windup: 7, active: 4, total: 25, min: 0.45, max: 1.55 },
-  spear: { windup: 11, active: 5, total: 38, min: 1.15, max: 3.15 },
+  sword: bladeTiming("sword"),
+  spear: bladeTiming("spear"),
 };
 type Strike = {
   id: string;

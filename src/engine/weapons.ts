@@ -15,6 +15,7 @@ export type WeaponSpec = Readonly<{
 }>;
 
 export const weapons: Record<WeaponId, WeaponSpec> = {
+  // 剑 7/4/14 合计 25 步，是首轮验收与样例依赖的锚点。
   sword: {
     windup: 7,
     active: 4,
@@ -25,6 +26,9 @@ export const weapons: Record<WeaponId, WeaponSpec> = {
     damage: 26,
     kind: "sweep",
   },
+  // 实测问题不在长度、也不在单体伤害，而在一枪同时命中多个目标：
+  // 射程 3.15、伤害 52、收招 22 全部保持原值（单挑「高伤换窄扇面」身份不变），
+  // 群战收益改由 sim.ts 的 MULTI_HIT_FALLOFF 递减处理。
   spear: {
     windup: 11,
     active: 5,
@@ -32,7 +36,6 @@ export const weapons: Record<WeaponId, WeaponSpec> = {
     min: 1.15,
     max: 3.15,
     halfAngle: 0.35,
-    // #48：直刺基础伤害 34 → 52，与敌人枪刺威胁同档；无第一击加成。
     damage: 52,
     kind: "thrust",
   },
@@ -101,6 +104,12 @@ export const guardSweepDamage = 48;
 // 这一刺按静止目标结算（52 → 31），让「站着连刺两下」不再能跳过读招与走位。
 // 判定在起手步冻结（与 yaw、招式计时同一处），之后移动不改变这一刺的伤害。
 export const stationaryThrust = { scale: 0.6, window: 8, epsilon: 0.02 } as const;
+
+// 玩家直刺的多目标伤害递减（实测：三敌聚堆时一枪全中、两枪清场）。
+// 前两目标满伤，第 3 起 0.4×：打破「两枪死三个」但不削弱单挑与双目标战斗，
+// 也不破坏 origin 档一打四的走位平衡（该档输入依赖枪的多目标满伤）。
+// 多目标命中事件数不变，只改 damage；只作用于玩家 thrust（枪），sweep/shot 不受影响。
+export const MULTI_HIT_FALLOFF = [1, 1, 0.4] as const;
 
 export const tuning = {
   playerSpeed: 0.075,

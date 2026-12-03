@@ -13,6 +13,11 @@ import { angleGap, yawTo } from "../engine/geometry.ts";
 
 export type TacticId = "feint" | "flank" | "press";
 
+// 弓手后撤：origin 档且被贴到 shot.near（3.5 m）以内时，把站位偏好推到最远环（5.6 m），
+// 让弓手主动拉开距离而不是往玩家身上凑。只改 anchor 评分，不产生新的 intent.tactic——
+// 因此不进 TacticId 联合类型，也不出现在战报归因里（没有对应事件，不能假装有）。
+export const RETREAT_PREFERRED_DISTANCE = 5.6;
+
 // 佯攻偏航量（弧度）。threatShapes.thrust.halfAngle = 0.28，偏 0.55 已远超扇面半径，
 // 保证预警图形完整、但 impactAt 当步 insideSector 判 false（刺空）。
 // 佯攻只挂在 thrust 上：sweep 扇面 halfAngle = 1.65，偏 0.55 仍可能擦中，违背「打不中」。
