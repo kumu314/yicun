@@ -66,3 +66,11 @@
 - **《短桥》· 断桥残雪**：桥面残雪、断裂石脊；枪手守桥中段、雪线压低双方站位。背景只作视觉与叙事层（残雪、断桥），不改变 yard 碰撞与扇区；若要雪道走位空间，走 yard 放宽。
 - **《刀阵》· 崎岖山道**：锯齿山脊与松石林，全刀编组的围攻背景；双刀协同的山地压制节奏。
 - **战斗背景分层**：每个场景可挂一个背景主题（驿站 / 断桥残雪 / 崎岖山道 / 雪径），主题只驱动渲染氛围，不进 contracts 的战斗语义。
+
+### 开源建模资源（v2.1 调研，可直接用）
+
+- **桥面（《短桥》）**：3DAssets.dev「Imperial China Palace and Garden」pack（CC0 1.0 Universal：可商用、可修改、不可再分发、无需署名）。63 GLB / 6.2 MB，模块化 4m 网格，含 Arched Stone Bridge（拱桥：voussoir 拱、台阶桥面、穿孔栏杆），另有亭台、月洞门、荷塘、灯笼等。GLB 可 CDN 直载（https://cdn.3dassets.dev/assets/36222/v1/model.glb），three.js / Godot / Unity / Unreal / Blender / BabylonJS 均可读，Babylon 可用 GLTFLoader 直插，本项目 BabylonJS 8.26 可直接使用。
+- **雪与山（《短桥》残雪 / 《刀阵》山道）**：OpenGameArt「Winter Mountains 3D Low Poly Pack」（OGA-BY 3.0，CraftPix）与「Low-poly mountains」（CC-BY 3.0，Blender Foundation）为开源可商用；Kenney Nature Kit（CC0，330+ 自然物件）同样可商用。雪主题可用 OGA Winter Mountains + 程序化雪层；水墨灰阶山可与 Mamenr 水墨 shader 场景对照。
+- **水墨质感**：Mamenr「unity水墨资产 Shader Graph URP」（可商用/可修改/不可再分发；Unity 限定）。与游戏水墨方向一致，最高契合度资产，但 Unity 端不可直接用，Babylon 端需自行移植 custom shader（Babylon 支持 Effect / custom shader）。
+- **武侠场景先例**：Crazy-MT/tongfu-inn-3d（MIT，唐人街客栈 3D 漫游，single-file HTML + three.js，离线可开）—— 开源武侠场景在浏览器里搭法参考。
+- **结论**：v2.1 新关卡的「可直接用」资产链已成型——桥面用 3DAssets.dev CC0 GLB，雪山用 OGA/Kenney，水墨 shader 以自研/移植为准。
