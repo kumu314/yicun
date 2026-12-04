@@ -66,7 +66,7 @@ function checkDecisions(decisions, throughTick) {
     assert.ok(intent.interruptibleUntil === null || (tick(intent.interruptibleUntil) && intent.interruptibleUntil <= intent.impactAt));
   }
 }
-const requiredCases = ["spear-reach", "diagonal-attack", "sword-parry", "equip-during-attack"];
+const requiredCases = ["spear-reach", "diagonal-attack", "sword-parry", "equip-during-attack", "thrust-parry-counter", "guard-sweep-close"];
 assert.ok(Array.isArray(fixture.cases));
 assert.deepEqual(fixture.cases.map(item => item.id), requiredCases);
 for (const item of fixture.cases) {
