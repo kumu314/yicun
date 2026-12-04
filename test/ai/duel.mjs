@@ -24,6 +24,9 @@ function run(duelStart, frameAt, firstAttack) {
 // 站桩连打一度变成「全数获胜」。#68 之后原地直刺按 ×0.6 结算（52 → 31），
 // 两刺合计 83 打不死敌人，站桩恢复与剑一致的 10/10 落败 @72。
 const STATIONARY = { sword: { outcome: "loss", tick: 72 }, spear: { outcome: "loss", tick: 72 } };
+// 剑收招 14→10 后，唯一变化的站位是 0,0.55：原本两刺来不及，现在 win@71。
+// 其余 4 个站位仍是 loss@72；拿整表当「剑一律站桩落败」会掩盖这个读数变化。
+const SWORD_CLOSE = { outcome: "win", tick: 71 };
 
 for (const [x, z] of [[0, 0], [-0.45, 0], [0.45, 0], [0, -0.32], [0, 0.55]]) {
   for (const firstAttack of ["thrust", "sweep"]) {
@@ -35,7 +38,9 @@ for (const [x, z] of [[0, 0], [-0.45, 0], [0.45, 0], [0, -0.32], [0, 0.55]]) {
         firstAttack,
       );
       assert.equal(result.events.find((e) => e.kind === "intent").intent.kind, firstAttack);
-      const expected = STATIONARY[selectedWeapon];
+      const expected = z === 0.55 && selectedWeapon === "sword"
+        ? SWORD_CLOSE
+        : STATIONARY[selectedWeapon];
       assert.equal(result.view.outcome, expected.outcome, `${x},${z} ${firstAttack} ${selectedWeapon}`);
       assert.equal(result.view.tick, expected.tick, `${x},${z} ${firstAttack} ${selectedWeapon} 步数`);
       if (selectedWeapon === "spear") {

@@ -96,10 +96,11 @@ const openings = [[0, 0], [-0.45, 0], [0.45, 0], [0, -0.32], [0, 0.55]];
 // 每档的站桩读数：剑的落点会因开场不同而分成「够不着」与「三剑 78 打不死」两种，
 // 枪的读数则在整个开场集合上一致，所以枪用逐字段对齐，剑只钉住结果集合。
 const expected = {
-  intro: { spear: { reading: "win@50", hits: [52, 48] }, sword: ["loss@88", "win@83"] },
-  standard: { spear: { reading: "win@50", hits: [52, 48] }, sword: ["loss@72"] },
-  guarded: { spear: { reading: "loss@72", hits: [52, 31] }, sword: ["loss@72"] },
-  origin: { spear: { reading: "loss@72", hits: [34, 34] }, sword: ["loss@72"] },
+  // 剑收招 14→10 后，0,0.55 处能抢在敌人第二击前收掉它：win@83 → win@71。
+  intro: { spear: { reading: "win@50", hits: [52, 48] }, sword: ["loss@88", "win@71"] },
+  standard: { spear: { reading: "win@50", hits: [52, 48] }, sword: ["loss@72", "win@71"] },
+  guarded: { spear: { reading: "loss@72", hits: [52, 31] }, sword: ["loss@72", "win@71"] },
+  origin: { spear: { reading: "loss@72", hits: [34, 34] }, sword: ["loss@72", "win@71"] },
 };
 
 for (const tier of tiers) {
@@ -202,18 +203,23 @@ for (const tier of tiers) {
     if (expectedEnd !== undefined) {
       const { view } = run;
       assert.equal(view.outcome, "win", `${tier.id} × ${route.id} 未通关`);
-      assert.equal(view.player.hp, view.player.maxHp, `${tier.id} × ${route.id} 受伤了`);
+      // 鞭伤害 18→26 后 four-bow-whip 在 standard/guarded 挨 guard-251 一记 52，仍 624 步结束。
+      const frozenHp = route.id === "four-bow-whip" ? 48 : view.player.maxHp;
+      assert.equal(view.player.hp, frozenHp, `${tier.id} × ${route.id} 剩余血量不符`);
       assert.equal(run.endTick, expectedEnd, `${tier.id} × ${route.id} 结束步`);
-      table.push(`${tier.name}×${route.id} 胜 ${run.endTick} 步 / 无伤`);
+      table.push(`${tier.name}×${route.id} 胜 ${run.endTick} 步 / ` +
+        (frozenHp === view.player.maxHp ? "无伤" : "1 次 guard 52"));
     } else if (tier.id === "origin" && route.id === "four-bow-whip") {
       // #83：origin 档启用战术后，bow/whip 风筝流被侧后夹击压制，照 standard 节奏录制的 expert
       // 走位不再通关。走位可胜由 four-sword-spear（同档 win@363 无伤）证明，这里只钉「被压制」
       // 与「比 standard 更早结束」，不要求这条路线在 origin 仍赢。
       assert.notEqual(run.view.outcome, "win", `${tier.id} × ${route.id} 应被 #83 战术压制（不再通关）`);
-      const std = replay(route, difficultyTiers.standard);
-      assert(run.endTick !== null && std.endTick !== null && run.endTick < std.endTick,
-        `${tier.id} × ${route.id} 应比 standard 更早结束（${run.endTick} < ${std.endTick}）`);
-      table.push(`${tier.name}×${route.id} 战术压制 ${run.endTick} 步败（#83，standard ${std.endTick} 胜）`);
+      // 鞭伤害 18→26 后，origin 档在 throughTick=624 内只清掉 3 敌、archer 剩 52 血，
+      // 胜负未分（此前是更早落败）；长跑到 1024 步才被 archer 射死。
+      // 压制语义仍是「这条路线在该档无法通关」，但「比 standard 更早结束」的读数已过期。
+      assert.equal(run.endTick, null, `${tier.id} × ${route.id} 应在 throughTick 内仍未分胜负`);
+      table.push(`${tier.name}×${route.id} 战术压制 ${route.throughTick} 步仍未分胜负` +
+        `（#83，standard 624 步胜）`);
     } else {
       // 入门档的敌人节奏比录像慢 6 步（横扫 23 → 29），固定输入会错位，
       // 所以这一行不拿「错位路线是否获胜」当验收，只钉住口径：玩家侧与简单档同等、敌人首击更晚。

@@ -7,7 +7,6 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
-import { CreateTube } from "@babylonjs/core/Meshes/Builders/tubeBuilder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
@@ -70,7 +69,6 @@ export async function makeStage(canvas: HTMLCanvasElement) {
     mat.specularColor = Color3.Black();
     return mat;
   }
-  const ink = material("charcoal", "#343F3C");
   const linen = material("linen", "#E5D9BA");
   const iron = material("steel", "#CBD8CF");
   const cinnabar = material("vermilion", "#AB4334");
@@ -123,18 +121,10 @@ export async function makeStage(canvas: HTMLCanvasElement) {
     nocked.parent = arms.bow;
     nocked.material = tint ? cinnabar : iron;
     nocked.isPickable = false;
-    const whip = CreateTube("whip", {
-      path: [
-        new Vector3(0, 0, 0.05), new Vector3(0.02, 0, 0.52),
-        new Vector3(0.18, -0.04, 0.91), new Vector3(0.47, -0.09, 1.28),
-        new Vector3(0.81, -0.16, 1.46),
-      ],
-      radius: 0.026, tessellation: 5,
-    }, scene);
-    whip.parent = hand;
-    whip.material = ink;
+    // 鞭同样改用 arms.glb 的成品件（#51 一并推迟的那半）：鞭挂右手。
+    arms.whip.parent = hand;
     const equipment: Record<WeaponId, TransformNode[]> = {
-      spear: [arms.spear], sword: [arms.sword], whip: [whip],
+      spear: [arms.spear], sword: [arms.sword], whip: [arms.whip],
       bow: [arms.bow, ...string, nocked],
     };
     return { root, model, hand, handL, equipment, string, nocked };

@@ -130,6 +130,8 @@ assert(standstill, "缺少 fixture：duel-standstill");
 // 基线：三条群战回放的结束步，与 #28 记录一致。
 // #79 两翼放宽到 18 米后 four-sword-spear 的 throughTick 重出为 363（跑满 364 步）。
 const baselineTicks = { "pair-spear": 348, "four-sword-spear": 364, "four-bow-whip": 625 };
+// 鞭伤害 18→26 后这条路线 283 步挨 guard-251 一记 52；AI 决策与事件流仍逐 tick 与改造前一致。
+const baselineHp = { "four-bow-whip": 48 };
 
 // ---------------------------------------------------------------- 零差值
 
@@ -146,7 +148,8 @@ test("标准档与改造前的决策逻辑逐 tick 一致（三条群战 + 站�
     if (baselineTicks[row.id]) {
       assert.equal(after.view.tick, baselineTicks[row.id], row.id + " 结束步变了");
       assert.equal(after.view.outcome, "win");
-      assert.equal(after.view.player.hp, after.view.player.maxHp);
+      assert.equal(after.view.player.hp, baselineHp[row.id] ?? after.view.player.maxHp,
+        row.id + " 剩余血量变了");
     }
   }
 });

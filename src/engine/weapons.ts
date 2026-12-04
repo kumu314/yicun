@@ -2,7 +2,7 @@ import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import type { Sector } from "./geometry.ts";
 
 // 起手 / 有效 / 收招（步）与灰盒空间取自 docs/v2/design.md。
-// 剑 7/4/14 合计 25 步，是首轮验收与样例依赖的锚点。
+// 剑 7/4/10 合计 21 步：按用户反馈缩短后摇，起手与伤害/射程不动。
 export type WeaponSpec = Readonly<{
   windup: number;
   active: number;
@@ -15,11 +15,11 @@ export type WeaponSpec = Readonly<{
 }>;
 
 export const weapons: Record<WeaponId, WeaponSpec> = {
-  // 剑 7/4/14 合计 25 步，是首轮验收与样例依赖的锚点。
+  // 剑 7/4/10 合计 21 步：收招 14→10，起手 7 不变，减少攻击间隔。
   sword: {
     windup: 7,
     active: 4,
-    recovery: 14,
+    recovery: 10,
     min: 0.45,
     max: 1.55,
     halfAngle: 0.85,
@@ -39,14 +39,15 @@ export const weapons: Record<WeaponId, WeaponSpec> = {
     damage: 52,
     kind: "thrust",
   },
+  // 鞭：伤害 18→26（与剑同档）、射程 2.6→3.0、收招 23→18——按用户反馈解决「伤害最低、后摇比枪还长」。
   whip: {
     windup: 10,
     active: 5,
-    recovery: 23,
+    recovery: 18,
     min: 0.6,
-    max: 2.6,
+    max: 3.0,
     halfAngle: 1.5,
-    damage: 18,
+    damage: 26,
     kind: "sweep",
   },
   bow: {

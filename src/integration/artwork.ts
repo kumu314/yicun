@@ -95,10 +95,12 @@ export function mountArms(arms: AssetContainer, label: string, parent: Transform
   const entries = arms.instantiateModelsToScene((name) => `${label}/${name}`);
   const roots = entries.rootNodes.filter((node) => node instanceof TransformNode);
   for (const root of roots) root.parent = parent;
-  // #51 验收约定：弓挂 weapon_socket_l（bow_draw 左手持弓、右手拉弦），与 art/README.md 动作表一致。
+  // #51 验收约定：弓挂 weapon_socket_l（bow_draw 左手持弓、右手拉弦），
+  // 鞭挂 weapon_socket_r（whip_cast 右手甩击），与 art/README.md 动作表一致。
   return {
     sword: mountedNode(roots, "sword"),
     spear: mountedNode(roots, "spear"),
     bow: mountedNode(roots, "bow"),
+    whip: mountedNode(roots, "whip"),
   };
 }
