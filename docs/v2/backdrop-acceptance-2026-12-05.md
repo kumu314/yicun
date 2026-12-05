@@ -43,6 +43,7 @@ npx tsc --noEmit
 npm run build
 node scripts/check-v2.mjs
 node scripts/replay-v2.mjs
+node scripts/browser-v2.mjs   # 键鼠/三机位/三条固定回放（需先 build）
 ```
 
 浏览器验收（Playwright + 本机 Chrome，SwiftShader 软件渲染）：
@@ -69,6 +70,7 @@ node scripts/replay-v2.mjs
 - 三主题各进入战斗并推进 tick（气血发生变化），`pageerror` 0、console error 0。
 - 准备面板连续切换 `bridge-snow → mountain-road → station → bridge-snow → mountain-road` 五次，无报错，选择值不漂移；切换只重建背景网格，不重开战斗。
 - `npm run test:touch-browser`：竖屏 390×844、横屏 844×390 均 PASS，HUD 无重叠，0 浏览器错误——新增「背景」下拉没有挤坏触控布局。
+- CI `graybox`（bundled Chromium + SwiftShader）`node scripts/browser-v2.mjs` PASS：三条固定回放 pair-spear 273 / four-sword-spear 320 / four-bow-whip 625 ticks，`four-bow-whip` 按 636f9bc 已接受的 52 伤害口径记录，0 browser errors（run 47480782917）。
 
 截图（默认第三人称镜头，`docs/v2/evidence/`）：
 
