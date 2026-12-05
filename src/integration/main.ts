@@ -15,6 +15,7 @@ import { mountTouch } from "../ui/touch";
 import { battleSound } from "../ui/battle-sound";
 import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
+import { backdropOf } from "./backdrops";
 import { createCombatEngine } from "../engine/index.ts";
 import { gap, yawTo } from "../engine/geometry.ts";
 import { weapons } from "../engine/weapons.ts";
@@ -79,7 +80,8 @@ function setText(node: HTMLElement, value: string) {
 async function boot() {
   let stage: Awaited<ReturnType<typeof makeStage>>;
   try {
-    stage = await makeStage(canvas);
+    // ?bg=station|bridge-snow|mountain-road 优先于面板默认，便于分享特定画面。
+    stage = await makeStage(canvas, backdropOf(new URLSearchParams(location.search).get("bg")));
   } catch (error) {
     showFatal("引擎启动失败", error);
     throw error;
@@ -90,6 +92,9 @@ async function boot() {
   const sound = battleSound();
   const challenge = el<HTMLSelectElement>("challenge");
   const difficulty = el<HTMLSelectElement>("difficulty");
+  const backdrop = el<HTMLSelectElement>("backdrop");
+  backdrop.value = stage.backdropId;
+  backdrop.addEventListener("change", () => stage.setBackdrop(backdropOf(backdrop.value)));
   // 兼容试玩链接与灰盒验收：?d=intro|standard|guarded|origin 覆盖准备面板的默认档。
   // 没有参数时沿用 index.html 的默认（guarded 标准）。切档仍以面板下拉为准。
   const requestedTier = new URLSearchParams(location.search).get("d");

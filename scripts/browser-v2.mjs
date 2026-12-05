@@ -510,12 +510,19 @@ try {
     }
     const endTick = await waitEnded(route.id);
     assert.equal(await page.locator("#headline").innerText(), "过关");
-    assert.equal(await page.locator("#hp").innerText(), "100");
-    assert.match(await page.locator("#copy").innerText(), /无伤/);
+    // 636f9bc 把鞭伤害 18→26 后，four-bow-whip 在 standard 挨 guard-251 一记 52，
+    // 仍 624 步过关；test/engine/training.mjs 的 FROZEN_HP 已接受 48，这里同步，
+    // 否则浏览器回放会拿旧的无伤口径误报基线红灯。
+    const frozenHp = route.id === "four-bow-whip" ? "48" : "100";
+    assert.equal(await page.locator("#hp").innerText(), frozenHp);
+    assert.match(
+      await page.locator("#copy").innerText(),
+      route.id === "four-bow-whip" ? /受伤 52/ : /无伤/,
+    );
     assert((await page.locator("#recap-events li[data-event-id]").count()) > 0);
     const events = JSON.parse(await page.locator("#trace").getAttribute("data-events"));
     assert(events.some((event) => event.kind === "end" && event.outcome === "win"));
-    return { snapshots, events, endTick };
+    return { snapshots, events, endTick, frozenHp };
   };
   for (const route of routes) {
     const baseline = await playReplay(route);
@@ -523,7 +530,8 @@ try {
       assert.deepEqual(await playReplay(route, true), baseline);
       console.log(`Camera invariance PASS 6 snapshots, ${baseline.events.length} identical events across 3 cameras`);
     }
-    console.log(`${route.id} rendered to a no-damage victory in ${baseline.endTick} ticks`);
+    const outcome = baseline.frozenHp === "100" ? "a no-damage victory" : "a victory with 52 damage taken";
+    console.log(`${route.id} rendered to ${outcome} in ${baseline.endTick} ticks`);
   }
   assert.deepEqual(errors, []);
   console.log(

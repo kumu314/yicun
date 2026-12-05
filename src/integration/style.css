@@ -340,7 +340,7 @@ meter::-webkit-meter-optimum-value {
   font-size: 13px;
 }
 /* 下拉与复选统一成「纸面小签」：细描边、无渐变、圆角 3px。 */
-#challenge {
+#challenge, #backdrop {
   border: var(--yc-bw-hair) solid var(--yc-paper-edge);
   background: var(--yc-paper-raised);
   color: var(--yc-ink-700);
