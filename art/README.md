@@ -8,12 +8,14 @@
 
 | 资源 | 主要节点 | 交接信息 |
 | --- | --- | --- |
-| [traveller.glb](../public/assets/v2/traveller.glb) · 550,096 字节 | `traveller_rig`、`weapon_socket_r`、`weapon_socket_l` | 14 个关节，脚底中点为角色原点。不同敌人共用骨架，用衣料颜色和兵器区分 |
+| [traveller.glb](../public/assets/v2/traveller.glb) · 563,092 字节 | `traveller_rig`、`weapon_socket_r`、`weapon_socket_l` | 14 个关节，脚底中点为角色原点。左胸有 6 cm 朱砂印（几何，非贴图），随 `spine` 蒙皮。不同敌人共用骨架，用衣料颜色和兵器区分 |
 | [traveller-base.glb](../public/assets/v2/traveller-base.glb) · 138,732 字节 | `traveller_rig`、原 8 组动作 | 离线重建的骨架与动画基线，未用于浏览器运行 |
 | [arms.glb](../public/assets/v2/arms.glb) · 9,372 字节 | `sword`、`spear` | 握把处为原点，兵刃沿 +Z。鞭和弓由浏览器场景以米制曲线绘制 |
 | [station.glb](../public/assets/v2/station.glb) · 94,020 字节 | `courtyard`、`portico-east`、`portico-west`、`low-wall`、`portico-beam`、`*-ink-batch` | 场景为米制，Y 向上，+Z 通往门廊。机位间共用模型，远景仅参与渲染 |
 
 三张预览位于 `art/preview/`：`front.png` 正面、`back.png` 背面、`portrait.png` 半身。`art/preview-verification.json` 记录 Babylon 运行时读数，含 0 page errors、14 根骨骼、左右挂点和 8 组动作调用。人物与预览均为本项目自制程序建模资产，无第三方贴图或模型。
+
+左胸印章的做法、常量与验收读数见 [docs/v2/traveller-seal.md](../docs/v2/traveller-seal.md)。三张预览是加印章之前的渲染，下一次 Blender 重建会一并刷新。品牌标识（字标、印面、布料版、配色与对比度）在 [brand/](brand/README.md)。
 
 | 动作 | Blender 帧 | 引擎对应关系 |
 | --- | --- | --- |
