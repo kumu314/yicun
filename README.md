@@ -110,7 +110,7 @@
 > **https://kumu314.github.io/yicun/** — 浏览器打开即玩，点击页面「立即开玩」进入游戏。
 > 手机横竖屏、桌面键鼠都支持。游戏为 3.15 MB 单文件、零外部请求。
 >
-> 该页面由 [`gh-pages`](https://github.com/kumu314/yicun/tree/gh-pages) 分支发布，包含落地页与最新构建（含 #102 弓手感整改）。
+> 该页面由 [`gh-pages`](https://github.com/kumu314/yicun/tree/gh-pages) 分支发布，包含落地页与由 `deploy-pages` 自动同步的 `main` 最新构建；同步自哪个提交看 gh-pages 分支头提交信息，不在本文写死。
 
 也可以本地构建运行：
 
@@ -243,7 +243,7 @@ art/               Blender 源工程与资产交接
 一条命令覆盖全部：
 
 ```bash
-npm test   # 16 项逻辑检查 → 类型与构建 → 浏览器触控灰盒
+npm test   # 21 项逻辑检查 → 类型与构建 → 浏览器触控灰盒
 ```
 
 | 层 · 命令 | 覆盖内容 |
