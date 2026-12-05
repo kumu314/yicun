@@ -49,6 +49,8 @@ export type EnemyState = {
   yaw: number;
   hp: number;
   maxHp: number;
+  // 闯关 boss：只作标记，AI 与判定完全按 archetype 走。
+  boss: boolean;
   anchorId: string | null;
   nextAttackAt: number;
   interruptResistUntil: number;
@@ -157,8 +159,9 @@ export function createCombatEngine(
       const selectedWeapon = opening?.selectedWeapon ?? setup.weapons[0];
       if (!setup.weapons.includes(selectedWeapon))
         throw Error("选定兵器不在携带列表：" + selectedWeapon);
-      const spawns = spawnsByEncounter[setup.encounterId];
-      if (!spawns) throw Error("未知遭遇：" + setup.encounterId);
+      // 闯关用显式 spawns 覆盖默认站位；不传时走原有遭遇表，行为逐字节不变。
+      const spawns = setup.spawns ?? spawnsByEncounter[setup.encounterId];
+      if (!spawns?.length) throw Error("未知遭遇：" + setup.encounterId);
       const moves: Partial<Record<WeaponId, MoveId>> = { ...setup.moves };
       for (const [weapon, moveId] of Object.entries(moves) as [WeaponId, MoveId][]) {
         if (!setup.weapons.includes(weapon))
@@ -172,8 +175,9 @@ export function createCombatEngine(
           archetype: spawn.archetype,
           position: { x: pose.position.x, z: pose.position.z },
           yaw: pose.yaw,
-          hp: tuning.enemyHp,
-          maxHp: tuning.enemyHp,
+          hp: spawn.hp ?? tuning.enemyHp,
+          maxHp: spawn.hp ?? tuning.enemyHp,
+          boss: spawn.boss ?? false,
           anchorId: null,
           nextAttackAt: 0,
           interruptResistUntil: 0,
@@ -190,8 +194,11 @@ export function createCombatEngine(
         player: {
           position: { x: pose.position.x, z: pose.position.z },
           yaw: pose.yaw,
-          hp: tuning.playerHp,
-          maxHp: tuning.playerHp,
+          // 闯关跨关延续气血：hp 可低于满值；maxHp 取「兵器表满血」与「带入血量」的较大者，
+          // 避免带入值高于满值时血条出现 hp > maxHp。不传 playerHp 时两者都等于 tuning.playerHp，
+          // 既有回放基线逐字节不变。
+          hp: setup.playerHp ?? tuning.playerHp,
+          maxHp: Math.max(tuning.playerHp, setup.playerHp ?? 0),
           parryUntil: -1,
           dodgeReadyAt: 0,
           dodgeUntil: -1,
@@ -229,6 +236,7 @@ export function createCombatEngine(
           hp: enemy.hp,
           maxHp: enemy.maxHp,
           archetype: enemy.archetype,
+          boss: enemy.boss,
         })),
         selectedWeapon: state.selectedWeapon,
         shownWeapon:

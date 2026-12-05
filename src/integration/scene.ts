@@ -15,10 +15,12 @@ import { makeBattleCamera, type CameraMode } from "../ui/camera";
 import { obstacles, threatShapes, totalTicks, yard } from "../engine/index.ts";
 import { bladeShape, weapons } from "../engine/weapons.ts";
 import { arrowHitRadius, arrowRange } from "../engine/projectiles.ts";
+import { campaignStages } from "../engine/campaign.ts";
 import type { Sector } from "../engine/geometry.ts";
 import { corridorMesh, sectorMesh } from "./threat";
 import { loadArtwork, mountArms, mountFigure } from "./artwork";
 import { applyBackdrop, type BackdropId } from "./backdrops";
+import { makeTrail } from "./trail.ts";
 
 const clipNames = { sword: "sword_cut", spear: "spear_thrust", whip: "whip_cast", bow: "bow_draw" };
 
@@ -66,6 +68,28 @@ export async function makeStage(canvas: HTMLCanvasElement, backdropId: BackdropI
   courtyard.scaling.z *= (yard.maxZ - yard.minZ) / (ground.z * 2);
 
   const camera = makeBattleCamera(scene, blockers, canvas);
+  // 山路世界与战斗世界共用 scene，但空间上远隔（+Z 120），切相机即可换场，
+  // 战斗节点与回放基线完全不动。trail 默认隐藏，只有闯关行走段启用。
+  const trail = makeTrail(scene, art.figures, campaignStages);
+  const battleCamera = scene.activeCamera;
+  // 雾是 scene 级参数，两个世界必须各用一套：
+  // 战斗世界 14–52 米用来收边、藏住背景板接缝；山路是远景山峦，
+  // 沿用同一套雾会把 20 米外的山头整片刷成背景色（实机截图上表现为一片灰白）。
+  const battleFog = { start: scene.fogStart, end: scene.fogEnd };
+  const trailFog = { start: 34, end: 150 };
+  trail.hide();
+  function enterTrail() {
+    trail.show();
+    scene.activeCamera = trail.camera;
+    scene.fogStart = trailFog.start;
+    scene.fogEnd = trailFog.end;
+  }
+  function leaveTrail() {
+    trail.hide();
+    scene.activeCamera = battleCamera;
+    scene.fogStart = battleFog.start;
+    scene.fogEnd = battleFog.end;
+  }
 
   function material(name: string, hex: string) {
     const mat = new StandardMaterial(name, scene);
@@ -83,6 +107,8 @@ export async function makeStage(canvas: HTMLCanvasElement, backdropId: BackdropI
     "saber-bandit": Color3.FromHexString("#866739"),
     archer: Color3.FromHexString("#505D7E"),
   };
+  // 闯关匪首：金袍 + 放大体型，和普通枪手一眼可分。
+  const bossRobe = Color3.FromHexString("#C8A23C");
   const enemyWeapons: Record<keyof typeof enemyRobes, WeaponId> = {
     "spear-guard": "spear",
     "saber-bandit": "sword",
@@ -313,7 +339,11 @@ export async function makeStage(canvas: HTMLCanvasElement, backdropId: BackdropI
       const { x, z } = enemy.position;
       let actor = fighters.get(enemy.id);
       if (!actor) {
-        actor = { body: fighter(enemy.id, enemyRobes[enemy.archetype]), warnings: new Map(), lastX: x, lastZ: z, walkAt: -2 };
+        actor = {
+          body: fighter(enemy.id, enemy.boss ? bossRobe : enemyRobes[enemy.archetype]),
+          warnings: new Map(), lastX: x, lastZ: z, walkAt: -2,
+        };
+        actor.body.root.scaling.setAll(enemy.boss ? 1.28 : 1);
         fighters.set(enemy.id, actor);
       }
       actor.body.root.setEnabled(enemy.hp > 0);
@@ -377,6 +407,13 @@ export async function makeStage(canvas: HTMLCanvasElement, backdropId: BackdropI
       backdrop = applyBackdrop(scene, id);
     },
     render,
+    trail,
+    enterTrail,
+    leaveTrail,
+    renderTrail(dtMs: number) {
+      trail.update(dtMs);
+      scene.render();
+    },
     groundPoint: camera.groundPoint,
     cameraPose: camera.pose,
     record(events: readonly BattleEvent[]) {

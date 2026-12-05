@@ -315,6 +315,34 @@ meter::-webkit-meter-optimum-value {
   height: 44px;
   background: linear-gradient(#9c3a2b00, #9c3a2b4d 22%, #9c3a2b4d 78%, #9c3a2b00);
 }
+/* 闯关进度：五关一串小签，已过/当前/未到用金与朱砂区分。 */
+#campaign-track {
+  display: flex;
+  gap: 6px;
+  margin: 9px 0 2px;
+}
+#campaign-track span {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--yc-paper-edge);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: var(--yc-fs-micro);
+  color: var(--yc-ink-400);
+  background: var(--yc-paper-raised);
+}
+#campaign-track span[data-state="done"] {
+  background: var(--yc-ink-600);
+  border-color: var(--yc-ink-600);
+  color: var(--yc-paper);
+}
+#campaign-track span[data-state="current"] {
+  background: var(--yc-cinnabar);
+  border-color: var(--yc-cinnabar-dark);
+  color: var(--yc-paper);
+  box-shadow: 0 0 0 2px var(--yc-cinnabar-soft);
+}
 #panel h2 {
   margin: var(--yc-s2) 0 10px;
   font: var(--yc-fw-strong) var(--yc-fs-hero) / 1.05 var(--yc-font-kai);
@@ -962,4 +990,56 @@ body[data-mode="paused"] #tier-bar {
   /* h2 与关闭按钮里的 span 用行内显示，保持原来的单行排版 */
   #guide-title .guide-touch-only,
   #guide-close .guide-touch-only { display: inline; }
+}
+
+/* 行走过场期间只留行程题签：血条、兵器条、操作提示在这一段都没有意义。 */
+body[data-mode="trail"] .vitals,
+body[data-mode="trail"] .tools,
+body[data-mode="trail"] footer { display: none; }
+
+/* 上山行程 HUD：行走过场期间显示目标关卡、进度与海拔。 */
+#trail {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: 5%;
+  transform: translateX(-50%);
+  width: min(360px, 76vw);
+  color: var(--yc-ink-700);
+}
+.trail-card {
+  padding: 10px 18px 12px;
+  background: linear-gradient(178deg, var(--yc-paper) 0%, #eee6d2 100%);
+  border-top: var(--yc-bw-rule) solid var(--yc-cinnabar);
+  border-radius: 0 0 var(--yc-r-sm) var(--yc-r-sm);
+  box-shadow: var(--yc-shadow-paper), 0 0 0 1px #cfc2a055;
+  text-align: center;
+}
+.trail-card h2 {
+  margin: 4px 0 8px;
+  font-size: 1.05rem;
+  letter-spacing: var(--yc-track);
+}
+.trail-meter {
+  height: 5px;
+  border-radius: 3px;
+  background: #cfc2a055;
+  overflow: hidden;
+}
+.trail-meter > div {
+  height: 100%;
+  width: 0;
+  background: var(--yc-cinnabar);
+  transition: width 90ms linear;
+}
+.trail-card .trail-alt {
+  margin: 6px 0 8px;
+  font-size: 0.82rem;
+  color: var(--yc-ink-600);
+}
+.trail-card .trail-alt b {
+  font-weight: 600;
+}
+@media (pointer: coarse) {
+  .trail-card .secondary { min-height: 44px; }
 }

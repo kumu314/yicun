@@ -36,6 +36,7 @@
       </template>
       <section id="panel">
         <p class="overline" id="encounter-name">山道驿站 · 单挑</p>
+        <div id="campaign-track" hidden aria-label="闯关进度"></div>
         <h2 id="headline">试兵</h2>
         <p id="copy">
           等枪手亮出枪路，斜移后回刺。遇到贴身横扫，先拉开距离。
@@ -53,6 +54,7 @@
             <option value="duel">驿站单挑</option>
             <option value="pair">刀弓双敌</option>
             <option value="four">四敌试炼</option>
+            <option value="campaign">上山剿匪 · 闯关</option>
           </select>
           <label for="backdrop">背景</label>
           <select id="backdrop">
@@ -74,6 +76,15 @@
         </details>
         <button class="primary" id="enter">入场试兵</button>
         <button class="secondary" id="guide-open">试兵指南</button>
+      </section>
+      <section id="trail" hidden aria-label="上山行程">
+        <div class="trail-card">
+          <p class="overline">上山剿匪 · 行进中</p>
+          <h2 id="trail-target">前往第 1 关</h2>
+          <div class="trail-meter"><div id="trail-fill"></div></div>
+          <p class="trail-alt">海拔 <b id="trail-altitude">0.0 米</b></p>
+          <button class="secondary" id="trail-skip">跳过行程</button>
+        </div>
       </section>
       <section id="guide" hidden role="dialog" aria-modal="true" aria-labelledby="guide-title">
         <div class="guide-card">
