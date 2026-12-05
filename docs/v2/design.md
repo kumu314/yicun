@@ -27,3 +27,50 @@
 - **三个镜头分批交付**。后上方第三人称先验单挑，随后接第一人称，双敌验收后接高位俯视。战中用 V 切换，至少保留位置、瞄准朝向、目标、模拟帧和当前招式。显示相机落在同一个真实 3D 场景。
 
 手感优先级是输入并发、命中可读、走位有价值。电影感来自短入场、兵器声、侧后预警、击中反应和收场镜头。交锋期间保持视角与操作可控。
+
+## 第三轮新增关卡与场景（v2.1 设计提案）
+
+### 设计缺口
+
+首轮交付的三场对决之外，《一寸》的设计闭环还缺两条关键链：一是「读招 → 反制 → 接招」没有写成一条连续回放链，二是「横扫贴脸」的威胁边界没有进 fixtures。第三轮把这两条线补齐，同时把新关卡的编组骨架冻进契约层。
+
+### 新关卡一 · 《短桥》与突进-回拉的场景承载
+
+- 候选 `EncounterId: "bridge"`：驿站东侧的断桥，长枪枪手守桥中段，剑手渡桥交锋。
+- 复用 `duel` 战斗回路与 `spear-far` 长枪招式，只新增关卡编组与开局位移。
+- 验收锚点：`thrust-parry-counter`（拨枪 → 接招）与 #34 突进-回拉回放叠加。
+
+### 新关卡二 · 《刀阵》全刀编组
+
+- 候选 `EncounterId: "four-blades"`：四刀兵协同压制，原 `four`（枪+弓）之外的全刀编组。
+- origin 档走位可胜 / 站桩必败；feint 在全刀编队上复验（sweep 扇面下佯攻需重算扇区）。
+
+### 新增场景（fixtures/v2/scenarios.json 已落地）
+
+| case | 设计点 | 验证结果 |
+|---|---|---|
+| thrust-parry-counter | 枪手直刺 → 剑拨 → 接招命中 | parry@24，hit@37（p-30，伤害 26），未 hit |
+| guard-sweep-close | 横扫贴脸吃招 | hit@23（伤害 55），贴近即中 |
+
+### 弓手与鞭的后续场景（设计待定）
+
+- 弓手 shot 绕低矮墙/柱廊射（`arrowBlockAt`，`sightHeight`）—— 待 A 引擎接 shot 事件流后落 fixtures。
+- 鞭打断特定蓄招（whip interrupt）—— 待 C 在 sweep 上开放打断边界后落 fixtures。
+
+### 与难度曲线表的接续
+
+- 两条新场景接入 `node scripts/check-v2.mjs` 与 `node scripts/replay-v2.mjs` 回归：`thrust-parry-counter` 与 `guard-sweep-close` 均 PASS，原四条回放零回归。
+
+### 战斗背景（新增）
+
+- **《短桥》· 断桥残雪**：桥面残雪、断裂石脊；枪手守桥中段、雪线压低双方站位。背景只作视觉与叙事层（残雪、断桥），不改变 yard 碰撞与扇区；若要雪道走位空间，走 yard 放宽。
+- **《刀阵》· 崎岖山道**：锯齿山脊与松石林，全刀编组的围攻背景；双刀协同的山地压制节奏。
+- **战斗背景分层**：每个场景可挂一个背景主题（驿站 / 断桥残雪 / 崎岖山道 / 雪径），主题只驱动渲染氛围，不进 contracts 的战斗语义。
+
+### 开源建模资源（v2.1 调研，可直接用）
+
+- **桥面（《短桥》）**：3DAssets.dev「Imperial China Palace and Garden」pack（CC0 1.0 Universal：可商用、可修改、不可再分发、无需署名）。63 GLB / 6.2 MB，模块化 4m 网格，含 Arched Stone Bridge（拱桥：voussoir 拱、台阶桥面、穿孔栏杆），另有亭台、月洞门、荷塘、灯笼等。GLB 可 CDN 直载（https://cdn.3dassets.dev/assets/36222/v1/model.glb），three.js / Godot / Unity / Unreal / Blender / BabylonJS 均可读，Babylon 可用 GLTFLoader 直插，本项目 BabylonJS 8.26 可直接使用。
+- **雪与山（《短桥》残雪 / 《刀阵》山道）**：OpenGameArt「Winter Mountains 3D Low Poly Pack」（OGA-BY 3.0，CraftPix）与「Low-poly mountains」（CC-BY 3.0，Blender Foundation）为开源可商用；Kenney Nature Kit（CC0，330+ 自然物件）同样可商用。雪主题可用 OGA Winter Mountains + 程序化雪层；水墨灰阶山可与 Mamenr 水墨 shader 场景对照。
+- **水墨质感**：Mamenr「unity水墨资产 Shader Graph URP」（可商用/可修改/不可再分发；Unity 限定）。与游戏水墨方向一致，最高契合度资产，但 Unity 端不可直接用，Babylon 端需自行移植 custom shader（Babylon 支持 Effect / custom shader）。
+- **武侠场景先例**：Crazy-MT/tongfu-inn-3d（MIT，唐人街客栈 3D 漫游，single-file HTML + three.js，离线可开）—— 开源武侠场景在浏览器里搭法参考。
+- **结论**：v2.1 新关卡的「可直接用」资产链已成型——桥面用 3DAssets.dev CC0 GLB，雪山用 OGA/Kenney，水墨 shader 以自研/移植为准。
