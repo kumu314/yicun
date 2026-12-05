@@ -171,17 +171,26 @@ function archBridge(scene: Scene, owned: Owned, root: TransformNode) {
   const snow = lit(scene, owned, "backdrop-snow", "#f2f5f1");
   const water = lit(scene, owned, "backdrop-water", "#b6c7c8", 0.62);
 
+  // 桥整体偏到 +X 侧：驿站牌坊占 x ∈ [-3.13, 3.13]、高到 y=3.6，正立在默认镜头中央。
+  // 断桥原本贴在 x=0 的 +Z 正后方，第三人称里被牌坊整片挡住；按视线相似三角形，
+  // 桥心要越过 x≈5.9 才看得到断口，取 7 留一点余量。桥台/雪坡/冰面全部跟着走。
+  const offset = 7;
+
   // 桥下的冰面/水面只铺在 yard 之外（z > 6.2），不覆盖场地地台。
-  const river = CreateBox("frozen-river", { width: 7.4, height: 0.01, depth: 15 }, scene);
-  river.position.set(0, 0.004, 16);
+  const river = CreateBox("frozen-river", { width: 5, height: 0.01, depth: 8 }, scene);
+  river.position.set(offset, 0.004, 10.5);
   add(owned, root, river, water);
 
-  const z = 11.6;
-  const span = 19;
-  const bankY = 1.35;
-  const arch = 2.3;
-  const depth = 2.8;
-  const count = 16;
+  // 断桥是远景，不是头顶的拱顶：压低拱高、收窄跨度，让默认第三人称能看全桥面。
+  // 固定全景（相机 0,15,-11、fov 0.85）在 z=11.5 以后把桥拱切在上缘，
+  // 收到 z=8.5 后桥顶（bankY + arch + 栏杆 1.04 = 2.64）落进画面；
+  // 跨度同步收到 8，右端才不会滑出第三人称的水平视野。
+  const z = 8.5;
+  const span = 8;
+  const bankY = 0.7;
+  const arch = 0.9;
+  const depth = 2.4;
+  const count = 14;
   const segment = span / count;
   const gap = { from: 0.44, to: 0.78 };
   let inGap = false;
@@ -193,20 +202,20 @@ function archBridge(scene: Scene, owned: Owned, root: TransformNode) {
         // 断口左缘：外侧高、缺口侧低。
         const edgeT = gap.from;
         const shard = CreateBox("bridge-shard", { width: 0.9, height: 0.26, depth }, scene);
-        shard.position.set(edgeT * (span / 2) + 0.3, bankY + arch * (1 - edgeT * edgeT) - 0.14, z);
+        shard.position.set(offset + edgeT * (span / 2) + 0.3, bankY + arch * (1 - edgeT * edgeT) - 0.14, z);
         shard.rotation.z = -0.55;
         add(owned, root, shard, darkStone);
         inGap = true;
       }
       continue;
     }
-    const x = t * (span / 2);
+    const x = offset + t * (span / 2);
     const y = bankY + arch * (1 - t * t);
     if (inGap) {
       // 断口右缘：缺口侧低、外侧高。
       const edgeT = gap.to;
       const shard = CreateBox("bridge-shard", { width: 0.9, height: 0.26, depth }, scene);
-      shard.position.set(edgeT * (span / 2) - 0.3, bankY + arch * (1 - edgeT * edgeT) - 0.14, z);
+      shard.position.set(offset + edgeT * (span / 2) - 0.3, bankY + arch * (1 - edgeT * edgeT) - 0.14, z);
       shard.rotation.z = 0.55;
       add(owned, root, shard, darkStone);
       inGap = false;
@@ -238,15 +247,16 @@ function archBridge(scene: Scene, owned: Owned, root: TransformNode) {
 
   // 两端桥台与雪坡。
   for (const side of [-1, 1]) {
-    const abutment = CreateBox("bridge-abutment", { width: 2.6, height: 1.7, depth: 3.4 }, scene);
-    abutment.position.set(side * 8.8, 0.83, z);
+    const abutment = CreateBox("bridge-abutment", { width: 2.2, height: 1.2, depth: 2.9 }, scene);
+    abutment.position.set(offset + side * 2.2, 0.6, z);
     add(owned, root, abutment, darkStone);
-    const cap = CreateBox("bridge-abutment-snow", { width: 2.7, height: 0.06, depth: 3.5 }, scene);
-    cap.position.set(side * 8.8, 1.7, z);
+    const cap = CreateBox("bridge-abutment-snow", { width: 2.3, height: 0.06, depth: 3.0 }, scene);
+    cap.position.set(offset + side * 2.2, 1.2, z);
     add(owned, root, cap, snow);
+    // 雪坡再往后推 1.5 米，避免球体前缘探进 yard（yard.maxZ = 6.2）。
     const bank = CreateSphere("snow-bank", { diameter: 1, segments: 10 }, scene);
-    bank.scaling.set(5.2, 1.1, 5.4);
-    bank.position.set(side * 11.6, 0.15, z);
+    bank.scaling.set(4.4, 0.8, 3.0);
+    bank.position.set(offset + side * 4.0, 0.1, z + 1.0);
     add(owned, root, bank, snow);
   }
 
