@@ -18,10 +18,11 @@ import { arrowHitRadius, arrowRange } from "../engine/projectiles.ts";
 import type { Sector } from "../engine/geometry.ts";
 import { corridorMesh, sectorMesh } from "./threat";
 import { loadArtwork, mountArms, mountFigure } from "./artwork";
+import { applyBackdrop, type BackdropId } from "./backdrops";
 
 const clipNames = { sword: "sword_cut", spear: "spear_thrust", whip: "whip_cast", bow: "bow_draw" };
 
-export async function makeStage(canvas: HTMLCanvasElement) {
+export async function makeStage(canvas: HTMLCanvasElement, backdropId: BackdropId = "station") {
   const engine = new Engine(canvas, true, { stencil: true, powerPreference: "high-performance" });
   engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio, 1.5));
   const scene = new Scene(engine);
@@ -32,6 +33,9 @@ export async function makeStage(canvas: HTMLCanvasElement) {
   scene.fogColor = new Color3(0.78, 0.83, 0.79);
   new HemisphericLight("sky", new Vector3(0, 1, 0), scene).intensity = 1.18;
   new DirectionalLight("sun", new Vector3(-0.5, -1, 0.4), scene).intensity = 0.85;
+
+  // 战斗背景只换渲染氛围与场地外装饰：yard / obstacles / 扇区一概不动。
+  let backdrop = applyBackdrop(scene, backdropId);
 
   const art = await loadArtwork(scene);
   const blockers = obstacles.map((obstacle) => {
@@ -364,6 +368,14 @@ export async function makeStage(canvas: HTMLCanvasElement) {
 
   return {
     scene,
+    get backdropId() {
+      return backdrop.id;
+    },
+    setBackdrop(id: BackdropId) {
+      if (id === backdrop.id) return;
+      backdrop.dispose();
+      backdrop = applyBackdrop(scene, id);
+    },
     render,
     groundPoint: camera.groundPoint,
     cameraPose: camera.pose,
