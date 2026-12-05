@@ -7,4 +7,6 @@ export { moves, moveList, moveOf, profileOf, moveShape } from "./moves.ts";
 export type { AttackProfile, BladeWeapon, MoveSpec } from "./moves.ts";
 export { anchorsAround, findAnchor } from "./navigation.ts";
 export { spawnsByEncounter } from "./encounters.ts";
+export { campaignStages, campaignSetup } from "./campaign.ts";
+export type { CampaignStage } from "./campaign.ts";
 export { yard, obstacles, freeAt, slideWalk, blocksLine } from "./yard.ts";

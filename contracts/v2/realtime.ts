@@ -19,6 +19,17 @@ export interface InputFrame {
   readonly edges: readonly InputEdge[];
 }
 
+// 闯关用的敌人规格。hp / boss 缺省时回落到兵器表的 enemyHp 与普通敌人外观，
+// 因此既有 duel/pair/four 遭遇不传 spawns 时行为逐字节不变。
+export interface SpawnSpec {
+  readonly id: ActorId;
+  readonly archetype: "spear-guard" | "saber-bandit" | "archer";
+  readonly position: VecXZ;
+  readonly yaw: number;
+  readonly hp?: number;
+  readonly boss?: boolean;
+}
+
 export interface EncounterSetup {
   readonly encounterId: EncounterId;
   // 只拼进 runId，不驱动随机；换 seed 不改变模拟，见 contracts/v2/README.md 约定。
@@ -26,6 +37,10 @@ export interface EncounterSetup {
   readonly weapons: readonly WeaponId[];
   // 原型期的换招钩子：按兵器指定招式；缺省时回落到兵器表，既有客户端不受影响。
   readonly moves?: Readonly<Partial<Record<WeaponId, MoveId>>>;
+  // 闯关：显式指定敌人列表，覆盖 encounterId 的默认站位。
+  readonly spawns?: readonly SpawnSpec[];
+  // 闯关：进入本关时玩家的血量，用于跨关延续与失败重试；缺省为满血。
+  readonly playerHp?: number;
   readonly duelStart?: Readonly<{
     player: Readonly<{ position: VecXZ; yaw: number }>;
     guard: Readonly<{ position: VecXZ; yaw: number }>;
@@ -72,7 +87,11 @@ export interface BattleView {
   readonly tick: number;
   readonly runId: string;
   readonly player: ActorView;
-  readonly enemies: readonly (ActorView & Readonly<{ archetype: "spear-guard" | "saber-bandit" | "archer" }>)[];
+  readonly enemies: readonly (ActorView & Readonly<{
+    archetype: "spear-guard" | "saber-bandit" | "archer";
+    // 闯关 boss：仅影响渲染辨识度（体型/称谓），不改判定与 AI。
+    readonly boss?: boolean;
+  }>)[];
   readonly selectedWeapon: WeaponId;
   readonly shownWeapon: WeaponId;
   readonly dodgeReady: boolean;

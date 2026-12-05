@@ -1,13 +1,8 @@
-import type { ActorId, EncounterId, VecXZ } from "../../contracts/v2/realtime.ts";
+import type { EncounterId, SpawnSpec } from "../../contracts/v2/realtime.ts";
 
-export type Archetype = "spear-guard" | "saber-bandit" | "archer";
-
-export type Spawn = Readonly<{
-  id: ActorId;
-  archetype: Archetype;
-  position: VecXZ;
-  yaw: number;
-}>;
+export type Archetype = SpawnSpec["archetype"];
+// 与契约同源；hp / boss 为闯关模式的可选覆盖，默认遭遇不传时行为不变。
+export type Spawn = SpawnSpec;
 
 // 首轮灰盒站位。正式关卡数据由 C 的波次模块经同一接口换入。
 export const spawnsByEncounter: Record<EncounterId, readonly Spawn[]> = {
