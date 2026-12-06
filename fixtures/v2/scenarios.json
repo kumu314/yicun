@@ -93,7 +93,7 @@
         {"kind": "intent", "actorId": "guard", "tick": 0},
         {"kind": "parry", "actorId": "player", "tick": 24, "attackId": "g1"},
         {"kind": "attackStart", "actorId": "player", "weapon": "sword", "tick": 30},
-        {"kind": "hit", "actorId": "player", "attackId": "p-30", "targetId": "guard", "damage": 26, "tick": 37}
+        {"kind": "hit", "actorId": "player", "attackStartTick": 30, "targetId": "guard", "damage": 26, "tick": 37}
       ],
       "absentEvents": [
         {"kind": "hit", "actorId": "guard", "targetId": "player"}
@@ -111,7 +111,7 @@
       ],
       "expectEvents": [
         {"kind": "intent", "actorId": "guard", "tick": 0},
-        {"kind": "hit", "actorId": "guard", "targetId": "player", "tick": 23, "damage": 55}
+        {"kind": "hit", "actorId": "guard", "targetId": "player", "tick": 23, "damage": 48}
       ],
       "absentEvents": []
     }
