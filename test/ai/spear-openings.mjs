@@ -277,8 +277,10 @@ test("默认工厂与 createOpponents 逐事件一致（三条群战 + 单挑）
     assert.deepEqual(factory.events, legacy.events, row.id + " 事件流不一致");
     assert.deepEqual(factory.decisions, legacy.decisions, row.id + " 决策不一致");
     if (row.setup.encounterId !== "duel") {
-      assert.equal(factory.view.outcome, "win", row.id + " 不再是无伤胜利");
-      assert.equal(factory.view.player.hp, factory.view.player.maxHp, row.id + " 掉血了");
+      assert.equal(factory.view.outcome, "win", row.id + " 不再是胜利");
+      // 鞭伤害 18→26 后 four-bow-whip 固定挨 guard-251 一记 52，仍通关；其余两条维持满血。
+      const frozenHp = row.id === "four-bow-whip" ? 48 : factory.view.player.maxHp;
+      assert.equal(factory.view.player.hp, frozenHp, row.id + " 剩余血量不符");
     }
   }
 });

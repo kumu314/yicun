@@ -38,20 +38,29 @@ function replay(route) {
   return { view: engine.view(state), events };
 }
 
+// 鞭伤害 18→26 后 four-bow-whip 在 283 步挨 guard-251 一记 52，仍 625 步通关。
+// 逐条冻结受击口径：另外两条继续要求满血零伤，这条要求「恰好一次 guard 52」。
+const FROZEN_HURT = { "four-bow-whip": { hp: 48, count: 1, actorId: "guard", damage: 52 } };
+
 for (const route of routes) {
   const run = replay(route);
+  const frozen = FROZEN_HURT[route.id];
   assert.deepEqual(replay(route), run);
   assert.equal(run.view.outcome, "win");
-  assert.equal(run.view.player.hp, run.view.player.maxHp);
+  assert.equal(run.view.player.hp, frozen?.hp ?? run.view.player.maxHp);
   assert.deepEqual([...new Set(run.events.filter((e) => e.kind === "attackStart").map((e) => e.weapon))].sort(), [...route.setup.weapons].sort());
   const report = recapBattle(run.view, run.events);
-  assert.equal(report.noHit, true);
-  assert.equal(report.hurts, 0);
+  const hits = run.events.filter((e) => e.kind === "hit" && e.targetId === "player");
+  assert.equal(report.noHit, frozen === undefined);
+  assert.equal(report.hurts, frozen?.count ?? 0);
+  if (frozen)
+    assert.deepEqual(hits.map((e) => [e.actorId, e.damage]), [[frozen.actorId, frozen.damage]]);
   const landed = run.events.find((event) => event.kind === "hit");
   assert(landed);
   assert.deepEqual(recapBattle(run.view, [...run.events, landed]), report);
   assert(report.lines.every((line) => run.events.some((event) => event.id === line.id)));
-  console.log(`${route.id} PASS ${run.view.tick} ticks, ${report.dealt} damage, no damage taken`);
+  console.log(`${route.id} PASS ${run.view.tick} ticks, ${report.dealt} damage, ` +
+    (frozen ? `${frozen.count} hit taken (${frozen.actorId} ${frozen.damage})` : "no damage taken"));
 }
 
 // The second whip still hits, while the first interruption temporarily protects that enemy's next tell.

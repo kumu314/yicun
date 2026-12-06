@@ -315,6 +315,34 @@ meter::-webkit-meter-optimum-value {
   height: 44px;
   background: linear-gradient(#9c3a2b00, #9c3a2b4d 22%, #9c3a2b4d 78%, #9c3a2b00);
 }
+/* 闯关进度：五关一串小签，已过/当前/未到用金与朱砂区分。 */
+#campaign-track {
+  display: flex;
+  gap: 6px;
+  margin: 9px 0 2px;
+}
+#campaign-track span {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--yc-paper-edge);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: var(--yc-fs-micro);
+  color: var(--yc-ink-400);
+  background: var(--yc-paper-raised);
+}
+#campaign-track span[data-state="done"] {
+  background: var(--yc-ink-600);
+  border-color: var(--yc-ink-600);
+  color: var(--yc-paper);
+}
+#campaign-track span[data-state="current"] {
+  background: var(--yc-cinnabar);
+  border-color: var(--yc-cinnabar-dark);
+  color: var(--yc-paper);
+  box-shadow: 0 0 0 2px var(--yc-cinnabar-soft);
+}
 #panel h2 {
   margin: var(--yc-s2) 0 10px;
   font: var(--yc-fw-strong) var(--yc-fs-hero) / 1.05 var(--yc-font-kai);
@@ -340,7 +368,7 @@ meter::-webkit-meter-optimum-value {
   font-size: 13px;
 }
 /* 下拉与复选统一成「纸面小签」：细描边、无渐变、圆角 3px。 */
-#challenge {
+#challenge, #backdrop {
   border: var(--yc-bw-hair) solid var(--yc-paper-edge);
   background: var(--yc-paper-raised);
   color: var(--yc-ink-700);
@@ -914,4 +942,104 @@ body[data-mode="paused"] #tier-bar {
   #danger [data-side="front"] { bottom: 38%; }
   #danger [data-side="rear"] { bottom: 44%; }
   #feedback { bottom: 32%; }
+}
+#guide[hidden] { display: none !important; }
+#guide {
+  position: fixed; inset: 0; z-index: 1000;
+  display: grid; place-items: center; padding: 20px;
+  background: rgba(23, 32, 29, .76);
+}
+.guide-card {
+  box-sizing: border-box; width: min(700px, 100%); max-height: 90vh;
+  overflow-y: auto; padding: 28px 32px;
+  background: #eee6d2; color: #26342e; border: 1px solid #8c826c;
+  box-shadow: 0 14px 48px #0008; font-family: STKaiti, "Microsoft YaHei", sans-serif;
+}
+.guide-card h2 { margin: 4px 0 12px; font-size: 28px; }
+.guide-card p { line-height: 1.65; }
+.guide-eyebrow { color: #a34832; letter-spacing: .12em; margin: 0; }
+.guide-card dl { margin: 18px 0; }
+.guide-card dl div { display: grid; grid-template-columns: minmax(130px, 35%) 1fr; gap: 14px; padding: 7px 0; border-bottom: 1px solid #b6aa91; }
+.guide-card dt { font-weight: bold; }
+.guide-card dd { margin: 0; }
+#guide-close { float: right; padding: 7px 12px; color: #eee6d2; background: #35443d; border: 0; cursor: pointer; }
+.guide-tip { color: #6c5143; }
+@media (max-width: 500px) { .guide-card { padding: 20px; } .guide-card dl div { grid-template-columns: 1fr; gap: 2px; } }
+
+/* 准备界面的指南入口：给没有键盘的触屏玩家一个可点按钮，桌面也保留。 */
+#panel .secondary {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 18px;
+  background: transparent;
+  color: var(--yc-ink-700);
+  border: 1px solid var(--yc-paper-edge);
+  border-radius: var(--yc-r-sm);
+  font: inherit;
+  letter-spacing: var(--yc-track);
+  cursor: pointer;
+}
+
+/* 试兵指南按输入设备切换：键盘玩家看键鼠键位，触屏玩家看摇杆与「斩/兵/拨/闪」。
+   两套内容都在 DOM 里，只靠 pointer 媒体查询显隐——不改 JS、不破坏桌面版。 */
+.guide-touch-only { display: none; }
+@media (pointer: coarse) {
+  .guide-card .guide-desktop-only { display: none; }
+  .guide-card .guide-touch-only { display: block; }
+  /* h2 与关闭按钮里的 span 用行内显示，保持原来的单行排版 */
+  #guide-title .guide-touch-only,
+  #guide-close .guide-touch-only { display: inline; }
+}
+
+/* 行走过场期间只留行程题签：血条、兵器条、操作提示在这一段都没有意义。 */
+body[data-mode="trail"] .vitals,
+body[data-mode="trail"] .tools,
+body[data-mode="trail"] footer { display: none; }
+
+/* 上山行程 HUD：行走过场期间显示目标关卡、进度与海拔。 */
+#trail {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: 5%;
+  transform: translateX(-50%);
+  width: min(360px, 76vw);
+  color: var(--yc-ink-700);
+}
+.trail-card {
+  padding: 10px 18px 12px;
+  background: linear-gradient(178deg, var(--yc-paper) 0%, #eee6d2 100%);
+  border-top: var(--yc-bw-rule) solid var(--yc-cinnabar);
+  border-radius: 0 0 var(--yc-r-sm) var(--yc-r-sm);
+  box-shadow: var(--yc-shadow-paper), 0 0 0 1px #cfc2a055;
+  text-align: center;
+}
+.trail-card h2 {
+  margin: 4px 0 8px;
+  font-size: 1.05rem;
+  letter-spacing: var(--yc-track);
+}
+.trail-meter {
+  height: 5px;
+  border-radius: 3px;
+  background: #cfc2a055;
+  overflow: hidden;
+}
+.trail-meter > div {
+  height: 100%;
+  width: 0;
+  background: var(--yc-cinnabar);
+  transition: width 90ms linear;
+}
+.trail-card .trail-alt {
+  margin: 6px 0 8px;
+  font-size: 0.82rem;
+  color: var(--yc-ink-600);
+}
+.trail-card .trail-alt b {
+  font-weight: 600;
+}
+@media (pointer: coarse) {
+  .trail-card .secondary { min-height: 44px; }
 }

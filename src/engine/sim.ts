@@ -21,6 +21,8 @@ import { blocksLine, clearWalk, slideWalk, yard } from "./yard.ts";
 import { advanceArrow, launchArrow, type Arrow } from "./projectiles.ts";
 import {
   guardSweepDamage,
+  MULTI_HIT_FALLOFF,
+  shotFalloff,
   stationaryThrust,
   threatDamage,
   threatShapes,
@@ -47,6 +49,8 @@ export type EnemyState = {
   yaw: number;
   hp: number;
   maxHp: number;
+  // 闯关 boss：只作标记，AI 与判定完全按 archetype 走。
+  boss: boolean;
   anchorId: string | null;
   nextAttackAt: number;
   interruptResistUntil: number;
@@ -155,8 +159,9 @@ export function createCombatEngine(
       const selectedWeapon = opening?.selectedWeapon ?? setup.weapons[0];
       if (!setup.weapons.includes(selectedWeapon))
         throw Error("选定兵器不在携带列表：" + selectedWeapon);
-      const spawns = spawnsByEncounter[setup.encounterId];
-      if (!spawns) throw Error("未知遭遇：" + setup.encounterId);
+      // 闯关用显式 spawns 覆盖默认站位；不传时走原有遭遇表，行为逐字节不变。
+      const spawns = setup.spawns ?? spawnsByEncounter[setup.encounterId];
+      if (!spawns?.length) throw Error("未知遭遇：" + setup.encounterId);
       const moves: Partial<Record<WeaponId, MoveId>> = { ...setup.moves };
       for (const [weapon, moveId] of Object.entries(moves) as [WeaponId, MoveId][]) {
         if (!setup.weapons.includes(weapon))
@@ -170,8 +175,9 @@ export function createCombatEngine(
           archetype: spawn.archetype,
           position: { x: pose.position.x, z: pose.position.z },
           yaw: pose.yaw,
-          hp: tuning.enemyHp,
-          maxHp: tuning.enemyHp,
+          hp: spawn.hp ?? tuning.enemyHp,
+          maxHp: spawn.hp ?? tuning.enemyHp,
+          boss: spawn.boss ?? false,
           anchorId: null,
           nextAttackAt: 0,
           interruptResistUntil: 0,
@@ -188,8 +194,11 @@ export function createCombatEngine(
         player: {
           position: { x: pose.position.x, z: pose.position.z },
           yaw: pose.yaw,
-          hp: tuning.playerHp,
-          maxHp: tuning.playerHp,
+          // 闯关跨关延续气血：hp 可低于满值；maxHp 取「兵器表满血」与「带入血量」的较大者，
+          // 避免带入值高于满值时血条出现 hp > maxHp。不传 playerHp 时两者都等于 tuning.playerHp，
+          // 既有回放基线逐字节不变。
+          hp: setup.playerHp ?? tuning.playerHp,
+          maxHp: Math.max(tuning.playerHp, setup.playerHp ?? 0),
           parryUntil: -1,
           dodgeReadyAt: 0,
           dodgeUntil: -1,
@@ -227,6 +236,7 @@ export function createCombatEngine(
           hp: enemy.hp,
           maxHp: enemy.maxHp,
           archetype: enemy.archetype,
+          boss: enemy.boss,
         })),
         selectedWeapon: state.selectedWeapon,
         shownWeapon:
@@ -415,11 +425,17 @@ export function createCombatEngine(
               playerThrust !== 1 && spec.kind === "thrust"
                 ? Math.round(spec.damage * playerThrust)
                 : spec.damage;
-            const power =
+            const scaled =
               thrustScale < 1 && strike.still && spec.kind === "thrust"
                 ? Math.round(base * thrustScale)
                 : base;
-            const damage = Math.min(power, enemy.hp);
+            // 同招多目标递减：第 2/3+ 目标打折，压掉「三敌聚堆一枪全中」的群战收益。
+            // hitIds 是本招已命中数，先命中先享受满伤；命中事件数量与语义保持不变。
+            const falloff =
+              spec.kind === "thrust"
+                ? MULTI_HIT_FALLOFF[Math.min(strike.hitIds.length, MULTI_HIT_FALLOFF.length - 1)]
+                : 1;
+            const damage = Math.min(Math.round(scaled * falloff), enemy.hp);
             enemy.hp -= damage;
             strike = { ...strike, hitIds: [...strike.hitIds, enemy.id] };
             emit("player", {
@@ -582,7 +598,8 @@ export function createCombatEngine(
           emit(arrow.actorId, { kind: "miss", attackId: arrow.id, targetId: arrow.targetId });
         } else {
           const target = moved.targetId === "player" ? player : enemies.find((enemy) => enemy.id === moved.targetId)!;
-          const damage = Math.min(arrow.power, target.hp);
+          // #102 F2：贴脸衰减，发射点到命中点 < 1.5 m 时降伤；远距与 2.1 m 开局保持满伤。
+          const damage = Math.max(1, Math.min(Math.round(arrow.power * shotFalloff(moved.distance)), target.hp));
           target.hp -= damage;
           emit(arrow.actorId, { kind: "hit", attackId: arrow.id, targetId: moved.targetId, damage });
         }

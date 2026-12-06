@@ -15,11 +15,13 @@ import { mountTouch } from "../ui/touch";
 import { battleSound } from "../ui/battle-sound";
 import type { CameraMode } from "../ui/camera";
 import { makeStage } from "./scene";
+import { backdropOf } from "./backdrops";
 import { createCombatEngine } from "../engine/index.ts";
 import { gap, yawTo } from "../engine/geometry.ts";
 import { weapons } from "../engine/weapons.ts";
 import { blocksLine } from "../engine/index.ts";
 import { createOpponents } from "../ai/opponents.ts";
+import { campaignStages, campaignSetup } from "../engine/campaign.ts";
 import { rulesFor, tierOf, type DifficultyId } from "../ai/difficulty.ts";
 import { recapBattle } from "../report/recap.ts";
 import encounterReplays from "../../fixtures/v2/encounters.json";
@@ -79,7 +81,8 @@ function setText(node: HTMLElement, value: string) {
 async function boot() {
   let stage: Awaited<ReturnType<typeof makeStage>>;
   try {
-    stage = await makeStage(canvas);
+    // ?bg=station|bridge-snow|mountain-road 优先于面板默认，便于分享特定画面。
+    stage = await makeStage(canvas, backdropOf(new URLSearchParams(location.search).get("bg")));
   } catch (error) {
     showFatal("引擎启动失败", error);
     throw error;
@@ -90,6 +93,9 @@ async function boot() {
   const sound = battleSound();
   const challenge = el<HTMLSelectElement>("challenge");
   const difficulty = el<HTMLSelectElement>("difficulty");
+  const backdrop = el<HTMLSelectElement>("backdrop");
+  backdrop.value = stage.backdropId;
+  backdrop.addEventListener("change", () => stage.setBackdrop(backdropOf(backdrop.value)));
   // 兼容试玩链接与灰盒验收：?d=intro|standard|guarded|origin 覆盖准备面板的默认档。
   // 没有参数时沿用 index.html 的默认（guarded 标准）。切档仍以面板下拉为准。
   const requestedTier = new URLSearchParams(location.search).get("d");
@@ -108,21 +114,49 @@ async function boot() {
   const replayId = new URLSearchParams(location.hash.slice(1)).get("replay");
   const replay = (encounterReplays as readonly Replay[]).find((route) => route.id === replayId);
   let replayCursor = 0;
+  // 闯关状态：必须在 readSetup() 首次调用前初始化，否则 readSetup 读到 TDZ 变量。
+  // 关号 / 入关时血量快照（失败重试）/ 是否已通关 / 是否处于闯关模式。
+  let campaignIndex = 0;
+  let campaignHp: number | undefined;
+  let campaignCleared = false;
+  const inCampaign = () => challenge.value === "campaign";
   function readSetup(): EncounterSetup {
     if (replay) return replay.setup;
-    const encounterId = challenge.value as EncounterId;
     const weapons = gear.filter((box) => box.checked).map((box) => box.value as WeaponId);
+    if (inCampaign()) return campaignSetup(campaignIndex, weapons, campaignHp);
+    const encounterId = challenge.value as EncounterId;
     return { encounterId, seed: encounters[encounterId].seed, weapons };
   }
   let setup = readSetup();
   let engine = createCombatEngine();
   let state = engine.start(setup);
   let decide = createOpponents();
-  let mode: "ready" | "play" | "paused" | "ended" = "ready";
+  let mode: "ready" | "play" | "paused" | "ended" | "trail" = "ready";
   function setMode(next: typeof mode) {
     mode = next;
     // 触控层只在 play 挂载（样式里按 body[data-mode] 显示），准备/暂停/结算界面不能有热区。
     document.body.dataset.mode = next;
+  }
+  let campaignBooted = false; // 本轮是否已从山脚启程（首段只走一次）
+  // 闯关行走：从山脚/当前关走到目标关的过场。目标关在行走开始前已经写进 campaignIndex，
+  // 到达后 openStage() 把引擎重开到该关的准备态；首段到达后自动入战。
+  function walkToStage(nextIndex: number, fromIndex: number, autoBegin = false) {
+    setMode("trail");
+    el("panel").hidden = true;
+    clear();
+    stage.enterTrail();
+    const stageName = campaignStages[nextIndex].name;
+    setText(el("trail-target"), fromIndex < 0
+      ? `从山脚启程 · 前往第 ${nextIndex + 1} 关 · ${stageName}`
+      : `前往第 ${nextIndex + 1} 关 · ${stageName}`);
+    el("trail").hidden = false;
+    stage.trail.beginWalk(fromIndex, nextIndex, () => openStage(autoBegin));
+  }
+  function openStage(autoBegin = false) {
+    stage.leaveTrail();
+    el("trail").hidden = true;
+    reset();
+    if (autoBegin) begin();
   }
   let strikeYaw = 0;
   let strikeWeapon: WeaponId = "sword";
@@ -173,7 +207,21 @@ async function boot() {
     message = "";
     until = 0;
     const encounter = encounters[setup.encounterId];
-    setText(el("encounter-name"), "山道驿站 · " + encounter.name);
+    const track = el("campaign-track");
+    track.hidden = !inCampaign();
+    if (inCampaign()) {
+      const stage = campaignStages[campaignIndex];
+      setText(el("encounter-name"), `上山剿匪 · 第 ${campaignIndex + 1}/${campaignStages.length} 关 · ${stage.name}`);
+      track.replaceChildren(...campaignStages.map((item, index) => {
+        const node = document.createElement("span");
+        node.textContent = String(index + 1);
+        node.title = item.name;
+        node.dataset.state = index < campaignIndex ? "done" : index === campaignIndex ? "current" : "todo";
+        return node;
+      }));
+    } else {
+      setText(el("encounter-name"), "山道驿站 · " + encounter.name);
+    }
     for (const box of gear) box.disabled = box.checked && setup.weapons.length === 1;
     el("enemies").replaceChildren();
     enemyCards.clear();
@@ -189,7 +237,14 @@ async function boot() {
       slots.set(weapon, slot);
     });
     if (replay) panel("实战回放", "观看固定输入的无伤路线，可按 V 切镜头。", "播放回放");
-    else panel("试兵", encounter.intro, "入场试兵");
+    else if (inCampaign()) {
+      const stage = campaignStages[campaignIndex];
+      panel(
+        `第 ${campaignIndex + 1} 关 · ${stage.name}`,
+        stage.intro + (campaignHp !== undefined ? `　带入气血 ${campaignHp}。` : ""),
+        "继续上山",
+      );
+    } else panel("试兵", encounter.intro, "入场试兵");
   }
   function pause() {
     if (mode !== "play") return;
@@ -198,7 +253,22 @@ async function boot() {
     panel("歇手", "继续后从同一刻交手。", "继续对练");
   }
   function begin() {
-    if (mode === "ended") reset();
+    if (mode === "ended") {
+      // 通关后再点按钮 = 从第一关重开；中途失败则带着入关时的血量重试本关。
+      if (campaignCleared) {
+        campaignIndex = 0;
+        campaignHp = undefined;
+        campaignCleared = false;
+        campaignBooted = false;
+      }
+      reset();
+    }
+    // 闯关首段：从山脚启程走到第 1 关，到达后自动入战；只在每轮开头走一次。
+    if (inCampaign() && campaignIndex === 0 && !campaignBooted) {
+      campaignBooted = true;
+      walkToStage(0, -1, true);
+      return;
+    }
     const entering = mode === "ready";
     void sound.unlock().then(() => {
       if (entering) sound.play("entry");
@@ -208,11 +278,52 @@ async function boot() {
     el("panel").hidden = true;
     canvas.focus();
   }
+  const guide = el("guide");
+  let guideResume = false;
+  function closeGuide() {
+    if (guide.hidden) return;
+    guide.hidden = true;
+    const resume = guideResume && mode === "paused" && !document.hidden && document.hasFocus();
+    guideResume = false;
+    if (resume) begin();
+  }
+  function openGuide() {
+    if (!guide.hidden) return;
+    guideResume = mode === "play";
+    if (guideResume) pause();
+    guide.hidden = false;
+    el<HTMLButtonElement>("guide-close").focus();
+  }
+  window.addEventListener("blur", () => { if (!guide.hidden) guideResume = false; });
+  window.addEventListener("keydown", (event) => {
+    if (event.code === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) guide.hidden ? openGuide() : closeGuide();
+    } else if (!guide.hidden) {
+      event.stopImmediatePropagation();
+      if (event.code === "Escape" && !event.repeat) {
+        event.preventDefault();
+        closeGuide();
+      }
+    }
+  }, true);
+  el("guide-close").onclick = closeGuide;
+  el("guide-open").onclick = openGuide;
   el("enter").onclick = begin;
   el("restart").onclick = reset;
+  el("trail-skip").onclick = () => { if (mode === "trail") stage.trail.skip(); };
   fixedButton.onclick = () => selectFixedView(!fixedView);
   el("sound").onclick = () => el("sound").setAttribute("aria-pressed", String(sound.toggle()));
-  challenge.addEventListener("change", reset);
+  challenge.addEventListener("change", () => {
+    campaignIndex = 0;
+    campaignHp = undefined;
+    campaignCleared = false;
+    campaignBooted = false;
+    stage.leaveTrail();
+    el("trail").hidden = true;
+    reset();
+  });
   difficulty.addEventListener("change", reset);
   loadout.addEventListener("change", reset);
   el("debug").onclick = () => {
@@ -249,6 +360,23 @@ async function boot() {
       lockId = lockedTarget(v) ? null : nearestEnemy(v)?.id ?? null;
     },
   };
+  // #108 横屏引导：微信 webview 无法用 JS 强制横屏（平台限制，非代码缺陷），
+  // 只在竖屏 + 粗指针时给一句可读提示，横屏或桌面端自动消失。文案按是否微信分流：
+  // 微信里明确指向「用浏览器打开」，其它触屏设备给出「旋转手机」提示。
+  const orientHint = el<HTMLDivElement>("orient-hint");
+  const coarsePointer = matchMedia("(pointer: coarse)");
+  const portraitQuery = matchMedia("(orientation: portrait)");
+  const inWeChat = /MicroMessenger/i.test(navigator.userAgent);
+  orientHint.textContent = inWeChat
+    ? "横屏游玩更佳 · 点右上角 … 用浏览器打开"
+    : "横屏游玩更佳 · 旋转手机至横向";
+  function updateOrientationHint() {
+    orientHint.style.display = coarsePointer.matches && portraitQuery.matches ? "block" : "none";
+  }
+  coarsePointer.addEventListener("change", updateOrientationHint);
+  portraitQuery.addEventListener("change", updateOrientationHint);
+  updateOrientationHint();
+
   const input = bindControls(canvas, () => setup.weapons, actions);
   const touch = mountTouch(document.body, canvas, {
     ...actions,
@@ -325,8 +453,16 @@ async function boot() {
       else if (e.kind === "parry") message = "拨开枪尖";
       else if (e.kind === "dodge") message = "闪开攻击";
       else if (e.kind === "interrupt") message = "打断蓄招";
-      else if (e.kind === "miss")
+      else if (e.kind === "miss") {
+        // #102 F4：只给玩家落空发声。四敌围攻时敌方 whiff 频繁，全响会糊成噪声、
+        // 反而降低「我打空了」的辨识度。pan 沿用事件方向，无明确来源时居中。
+        if (e.actorId === "player") {
+          const source = v.enemies.find((enemy) => enemy.id === e.targetId);
+          const angle = source ? yawTo(v.player.position, source.position) - cameraYaw : 0;
+          sound.play("miss", Math.sin(angle));
+        }
         message = e.actorId === "player" ? "未命中" : "避开了";
+      }
       else continue;
       until = v.tick + 35;
     }
@@ -337,6 +473,9 @@ async function boot() {
       clear();
       trace.dataset.events = JSON.stringify(history);
       const recap = recapBattle(view, history);
+      const summary =
+        `${recap.noHit ? "无伤　" : ""}${recap.seconds.toFixed(1)} 秒，伤害 ${recap.dealt}，受伤 ${recap.taken}。` +
+        `闪避 ${recap.dodges} 次，拨开 ${recap.parries} 次，换兵器 ${recap.equips} 次。`;
       el<HTMLDetailsElement>("recap").open = false;
       el("recap-events").replaceChildren(...recap.lines.map((event) => {
         const line = document.createElement("li");
@@ -344,11 +483,23 @@ async function boot() {
         line.textContent = event.text;
         return line;
       }));
+      // 闯关胜出且还有下一关：带剩余气血 + 本关回复，沿山路走到下一关再开战。
+      if (inCampaign() && view.outcome === "win" && campaignIndex < campaignStages.length - 1) {
+        campaignHp = Math.min(view.player.maxHp, view.player.hp + campaignStages[campaignIndex].heal);
+        const from = campaignIndex;
+        campaignIndex++;
+        walkToStage(campaignIndex, from);
+        return;
+      }
+      if (inCampaign() && view.outcome === "win") {
+        campaignCleared = true;
+        panel("通关 · 匪首伏诛", summary + "　五关全破。", "再闯一次");
+        return;
+      }
       panel(
         view.outcome === "win" ? "过关" : "再会一招",
-        `${recap.noHit ? "无伤　" : ""}${recap.seconds.toFixed(1)} 秒，伤害 ${recap.dealt}，受伤 ${recap.taken}。` +
-          `闪避 ${recap.dodges} 次，拨开 ${recap.parries} 次，换兵器 ${recap.equips} 次。`,
-        replay ? "再播一次" : "再试一次",
+        summary,
+        inCampaign() ? "重试本关" : replay ? "再播一次" : "再试一次",
       );
     }
   }
@@ -362,7 +513,19 @@ async function boot() {
     lock = el("lock-state"),
     combatRange = el("combat-range"),
     reticle = el("reticle");
+  let lastFrameAt = 0;
   function render() {
+    const now = performance.now();
+    const dt = lastFrameAt ? Math.min(100, now - lastFrameAt) : 16;
+    lastFrameAt = now;
+    if (mode === "trail") {
+      const active = stage.renderTrail(dt);
+      const progress = stage.trail.progress();
+      setText(el("trail-altitude"), progress.elevation.toFixed(1) + " 米");
+      el<HTMLElement>("trail-fill").style.width = Math.round(progress.ratio * 100) + "%";
+      void active;
+      return;
+    }
     const v = engine.view(state);
     const { cameraYaw, aim, target, viewMode } = headings(v);
     const distance = stage.render(
@@ -378,7 +541,9 @@ async function boot() {
       let card = enemyCards.get(enemy.id);
       if (!card) {
         card = enemyTemplate.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
-        card.querySelector("span")!.textContent = enemyNames[enemy.archetype] + (v.enemies.length > 1 ? " " + (index + 1) : "");
+        card.querySelector("span")!.textContent = enemy.boss
+          ? "匪首"
+          : enemyNames[enemy.archetype] + (v.enemies.length > 1 ? " " + (index + 1) : "");
         enemyCards.set(enemy.id, card);
         enemyList.append(card);
       }

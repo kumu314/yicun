@@ -7,6 +7,7 @@ import {
   FEINT_YAW_OFFSET,
   FLANK_REAR_BIAS,
   PRESS_MIN_GAP,
+  RETREAT_PREFERRED_DISTANCE,
   STANDARD_IMPACT_GAP,
   isRearSource,
   type TacticId,
@@ -142,7 +143,10 @@ export function createOpponents(
 
       let best = Infinity;
       let anchorId: string | undefined;
-      const preferred = preferredDistance(kind, tier);
+      // #下一轮：origin 档弓手被贴脸（range < shot.near）时主动后撤到最远环。
+      // 只挂在 tactics 分支——standard/intro/guarded 的 preferred 与回放逐 tick 完全一致。
+      const retreating = tactics && kind === "shot" && range < attacks.shot.near;
+      const preferred = retreating ? RETREAT_PREFERRED_DISTANCE : preferredDistance(kind, tier);
       for (const anchor of lane.reachableAnchors) {
         const crowded = battle.enemies.some((other) =>
           other.id !== enemy.id && other.hp > 0 && gap(other.position, anchor.position) < 0.8,

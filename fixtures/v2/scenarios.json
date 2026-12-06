@@ -73,7 +73,7 @@
         {"kind":"attackStart","actorId":"player","weapon":"sword","tick":0},
         {"kind":"equip","actorId":"player","weapon":"spear","tick":3},
         {"kind":"hit","actorId":"player","targetId":"guard","attackStartTick":0},
-        {"kind":"attackStart","actorId":"player","weapon":"spear","tick":25}
+        {"kind":"attackStart","actorId":"player","weapon":"spear","tick":22}
       ],
       "absentEvents": []
     },

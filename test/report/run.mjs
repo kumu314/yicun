@@ -139,16 +139,25 @@ const BASELINES = {
     dealt: 400,
     byWeapon: { sword: [1, 0, 1, 0, 0], spear: [8, 7, 1, 400, 8] },
   },
+  // 鞭伤害 18→26 后两个 bandit 提前倒下，AI 攻击占位冲突变化，guard-251 在 283 步命中一记 52。
+  // 事件数 83→76、箭命中 9→7、诊断多一条 unanswered；按实跑读数重录，口径不变。
   "four-bow-whip": {
     outcome: "win",
-    hp: 100,
-    events: 83,
-    kinds: { equip: 8, intent: 20, attackStart: 15, hit: 22, interrupt: 2, miss: 15, end: 1 },
+    hp: 48,
+    events: 76,
+    kinds: { equip: 8, intent: 17, attackStart: 15, hit: 18, interrupt: 3, miss: 14, end: 1 },
     attacks: 15,
-    hitIds: 15,
-    missIds: 0,
+    hitIds: 12,
+    missIds: 3,
     dealt: 400,
-    byWeapon: { bow: [9, 9, 0, 196, 9], whip: [6, 6, 0, 204, 13] },
+    byWeapon: { bow: [9, 7, 2, 148, 7], whip: [6, 5, 1, 252, 10] },
+  },
+};
+
+// 鞭伤害 18→26 后只有 four-bow-whip 挨打；把受击逐字段冻结，不允许「随便挨一下」混过去。
+const FROZEN_HURT = {
+  "four-bow-whip": {
+    ticks: [283], sourceId: "guard", damages: [52], attackIds: ["guard-251"],
   },
 };
 
@@ -178,12 +187,22 @@ for (const route of ROUTES) {
     assert.equal(run.metrics.misses, baseline.missIds);
   });
 
-  test(`${route.id} 零受伤，伤害全部来自玩家`, () => {
-    assert.equal(run.metrics.hurts, 0);
-    assert.equal(run.metrics.taken, 0);
-    assert.equal(run.metrics.noHit, true);
-    assert.equal(run.metrics.hurtLog.length, 0);
-    assert.equal(run.metrics.dangerSources.length, 0);
+  test(`${route.id} 受击口径与基线一致，伤害全部来自玩家`, () => {
+    const frozen = FROZEN_HURT[route.id];
+    const taken = frozen ? frozen.damages.reduce((sum, damage) => sum + damage, 0) : 0;
+    assert.equal(run.metrics.hurts, frozen ? frozen.damages.length : 0);
+    assert.equal(run.metrics.taken, taken);
+    assert.equal(run.metrics.noHit, !frozen);
+    assert.deepEqual(
+      run.metrics.hurtLog.map((row) => [row.tick, row.sourceId, row.damage, row.attackId]),
+      frozen
+        ? frozen.damages.map((damage, index) => [frozen.ticks[index], frozen.sourceId, damage, frozen.attackIds[index]])
+        : [],
+    );
+    assert.deepEqual(
+      run.metrics.dangerSources,
+      frozen ? [{ actorId: frozen.sourceId, hits: frozen.damages.length, damage: taken }] : [],
+    );
     assert.equal(run.metrics.dealt, baseline.dealt);
   });
 
@@ -249,7 +268,7 @@ const ARROW_BASELINES = {
     notLaunchedIds: [],
   },
   "four-bow-whip": {
-    counts: { total: 19, hit: 9, blocked: 0, unresolved: 9, pending: 0, interrupted: 0, notLaunched: 1 },
+    counts: { total: 19, hit: 7, blocked: 0, unresolved: 11, pending: 0, interrupted: 0, notLaunched: 1 },
     notLaunchedIds: ["archer-618"],
   },
 };
@@ -343,7 +362,19 @@ test("换武器后落空按实际读数记录，不编原因", () => {
   assert.deepEqual(four.diagnosis.items.map((item) => item.code), ["equip-miss", "equip-miss"]);
   assert.deepEqual(four.diagnosis.items.map((item) => item.ticks), [[200, 200], [228, 228]]);
   const bow = analyse(ROUTES.find((route) => route.id === "four-bow-whip"));
-  assert.deepEqual(bow.diagnosis.items, [], "four-bow-whip 不应该有诊断条目");
+  // 鞭加强后这条路线多出一条 unanswered：guard 251 步预告、283 步命中，中间没有拨挡或闪避。
+  // 另外三条 equip-miss 的 ticks 不变；逐条冻结 code/ticks，措辞仍只描述事实。
+  assert.deepEqual(
+    bow.diagnosis.items.map((item) => [item.code, item.ticks]),
+    [
+      ["unanswered", [251, 283]],
+      ["equip-miss", [248, 248]],
+      ["equip-miss", [332, 332]],
+      ["equip-miss", [464, 464]],
+    ],
+    "four-bow-whip 诊断条目应按鞭加强后的实跑读数冻结",
+  );
+  assert(bow.diagnosis.items.every((item) => !/造成|导致|因为/.test(item.detail)));
 });
 
 test("每条诊断都能用 eventIds 回到原始事件", () => {

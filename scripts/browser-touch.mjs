@@ -245,6 +245,20 @@ try {
   {
     const { ctx, page } = await fresh(portrait);
     assert.equal(await page.evaluate(() => matchMedia("(orientation: portrait)").matches), true);
+
+    // 触屏指南：准备界面有可点入口；打开后只显示触屏键位，不出现键鼠键位。
+    await page.locator("#guide-open").tap();
+    assert.equal(await page.locator("#guide").isVisible(), true, "触屏应能从按钮打开指南");
+    assert.equal(await page.locator("#guide-title").innerText(), "交手与触屏操作");
+    const touchKeys = await page.locator("#guide .guide-touch-only").first().isVisible();
+    const desktopKeys = await page.locator("#guide .guide-desktop-only").first().isVisible();
+    assert.equal(touchKeys, true, "触屏指南应显示摇杆与斩/兵/拨/闪");
+    assert.equal(desktopKeys, false, "触屏指南不应出现 WASD/鼠标键位");
+    // 顺序按 DOM 实际排列：摇杆→拖动场景→斩→兵→闪→拨→锁镜→停重。
+    assert.match(await page.locator("#guide").innerText(), /摇杆[\s\S]*斩[\s\S]*兵[\s\S]*闪[\s\S]*拨[\s\S]*锁 \/ 镜/);
+    await page.locator("#guide-close").tap();
+    assert.equal(await page.locator("#guide").isVisible(), false, "指南应能关闭");
+
     await enter(page);
     assert.equal(await padDisplay(page), "block");
 
@@ -290,7 +304,7 @@ try {
     assert.equal(await mode(page), "ended", "战斗应能分出胜负");
     assert.equal(await padDisplay(page), "none", "结算界面不能有触控热区遮挡");
     await ctx.close();
-    console.log("touch portrait PASS  热区不重叠/在视口内/收窄生效, 结算后触控层卸载");
+    console.log("touch portrait PASS  指南触屏键位/热区不重叠/在视口内/收窄生效, 结算后触控层卸载");
   }
 
   assert.deepEqual(errors, [], "不应有浏览器错误: " + errors.join(" | "));
