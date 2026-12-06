@@ -27,3 +27,51 @@
 - **三个镜头分批交付**。后上方第三人称先验单挑，随后接第一人称，双敌验收后接高位俯视。战中用 V 切换，至少保留位置、瞄准朝向、目标、模拟帧和当前招式。显示相机落在同一个真实 3D 场景。
 
 手感优先级是输入并发、命中可读、走位有价值。电影感来自短入场、兵器声、侧后预警、击中反应和收场镜头。交锋期间保持视角与操作可控。
+
+## 第三轮新增关卡与场景（v2.1 设计提案）
+
+### 设计缺口
+
+首轮交付的三场对决之外，《一寸》的设计闭环还缺两条关键链：一是「读招 → 反制 → 接招」没有写成一条连续回放链，二是「横扫贴脸」的威胁边界没有进 fixtures。第三轮把这两条线补齐，同时把新关卡的编组骨架冻进契约层。
+
+### 新关卡一 · 《短桥》与突进-回拉的场景承载
+
+- 候选 `EncounterId: "bridge"`：驿站东侧的断桥，长枪枪手守桥中段，剑手渡桥交锋。
+- 复用 `duel` 战斗回路与 `spear-far` 长枪招式，只新增关卡编组与开局位移。
+- 验收锚点：`thrust-parry-counter`（拨枪 → 接招）与 #34 突进-回拉回放叠加。
+
+### 新关卡二 · 《刀阵》全刀编组
+
+- 候选 `EncounterId: "four-blades"`：四刀兵协同压制，原 `four`（枪+弓）之外的全刀编组。
+- origin 档走位可胜 / 站桩必败；feint 在全刀编队上复验（sweep 扇面下佯攻需重算扇区）。
+
+### 新增场景（fixtures/v2/scenarios.json 已落地）
+
+| case | 设计点 | 验证结果 |
+|---|---|---|
+| thrust-parry-counter | 枪手直刺 → 剑拨 → 接招命中 | parry@24，起手@30，hit@37（伤害 26）；无 guard→player 命中 |
+| guard-sweep-close | 横扫贴脸吃招 | hit@23（伤害 48），贴近即中 |
+
+### 弓手与鞭的后续场景（设计待定）
+
+- 弓手 shot 绕低矮墙/柱廊射（`arrowBlockAt`，`sightHeight`）—— 待 A 引擎接 shot 事件流后落 fixtures。
+- 鞭打断特定蓄招（whip interrupt）—— 待 C 在 sweep 上开放打断边界后落 fixtures。
+
+### 与难度曲线表的接续
+
+- 两条新场景接入 `node scripts/check-v2.mjs` 与 `node scripts/replay-v2.mjs` 回归：`thrust-parry-counter` 与 `guard-sweep-close` 均 PASS，原四条回放零回归。
+
+### 战斗背景（v2.1 已落地，验收见 `docs/v2/backdrop-acceptance-2026-12-05.md`）
+
+- **交付三个主题**：`station`（默认驿站，零回归）、`bridge-snow`（断桥残雪）、`mountain-road`（崎岖山道）。准备面板下拉与 `?bg=` 都可切换，切换不重开战斗。
+- **《短桥》· 断桥残雪**：程序化石拱桥、断口、桥台雪坡、冰面、冷色雾；枪手守桥中段的叙事氛围，不实际开放桥面行走。
+- **《刀阵》· 崎岖山道**：三层锯齿山脊、松林、乱石、土路，供全刀编组的围攻背景。
+- **「雪径」** 为候选主题，尚未实现。
+- **分层**：主题只驱动渲染氛围（`clearColor`、雾、灯光、装饰网格），不改 `yard` / obstacles / 扇区，也不进 `contracts` 的战斗语义。若要真实雪道走位空间，另走 `yard` 放宽与碰撞评审。
+
+### 开源建模资源（v2.1 调研结论：仅作升级路径，当前未引入）
+
+- 本轮背景全部用 Babylon 程序化几何（box / sphere / cylinder / ground + 自建 `VertexData`），**未引入外部 GLB**：单文件构建体积不增，也没有第三方模型许可与署名负担。
+- **桥面升级候选**：3DAssets.dev「Imperial China Palace and Garden」pack（CC0 1.0）含 Arched Stone Bridge，63 GLB / 6.2 MB，Babylon 可用 GLTFLoader 直载；仅在需要更高精度时按主题替换，先过许可与体积评审。
+- **雪与山参考**：OpenGameArt「Winter Mountains 3D Low Poly Pack」（OGA-BY 3.0）、Kenney Nature Kit（CC0）。水墨质感可参考 Mamenr 的 Unity 水墨 shader，但 Unity 限定，Babylon 端需自行移植。
+- **结论**：程序化优先，GLB 只是升级路径，不是当前依赖。

@@ -19,7 +19,7 @@ export const practiceSetup: EncounterSetup = {
 type Blade = "sword" | "spear";
 // 替身只保留实现上的简化，时序/空间参数从兵器表派生，避免数值打磨后与真引擎分叉
 // （曾因剑收招 14→10 导致真引擎第 22 步出枪、替身仍是第 25 步，同一 fixture 两套读数）。
-import { weapons } from "../engine/weapons.ts";
+import { guardSweepDamage, threatDamage, weapons } from "../engine/weapons.ts";
 const bladeTiming = (id: Blade) => {
   const spec = weapons[id];
   return {
@@ -228,7 +228,9 @@ export const practiceEngine: BattleEngine<State> = {
         )
           emit("player", { kind: "parry", attackId: i.id, targetId: "guard" });
         else {
-          player.hp = Math.max(0, player.hp - 55);
+          // 伤害从兵器表派生，别写死：真引擎的枪卫横扫是 48，和 threatDamage.sweep 的通用值不同。
+          const power = i.kind === "sweep" ? guardSweepDamage : threatDamage[i.kind];
+          player.hp = Math.max(0, player.hp - power);
           emit("guard", {
             kind: "hit",
             attackId: i.id,

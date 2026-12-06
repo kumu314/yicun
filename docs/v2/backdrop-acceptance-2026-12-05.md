@@ -61,8 +61,8 @@ node scripts/browser-v2.mjs   # 键鼠/三机位/三条固定回放（需先 bui
 
 - `npx tsc --noEmit`：0 错误。
 - `npm run build`：0 错误，`dist/index.html` 3,157.63 kB（gzip 777.70 kB）；新增只有代码，没有新增 GLB。
-- `node scripts/check-v2.mjs`：25 篇 Markdown、62 个本地链接、4 条场景、3 个示例事件通过。
-- `node scripts/replay-v2.mjs`：4 条回放全部 PASS，7 条预警采样 PASS。
+- `node scripts/check-v2.mjs`：25 篇 Markdown、69 个本地链接、6 条场景、3 个示例事件通过。
+- `node scripts/replay-v2.mjs`：6 条回放全部 PASS，7 条预警采样 PASS。
 
 浏览器验收（Playwright + 本机 Chrome，SwiftShader；`dist/index.html` 离线打开）：
 

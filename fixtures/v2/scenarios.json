@@ -76,6 +76,44 @@
         {"kind":"attackStart","actorId":"player","weapon":"spear","tick":22}
       ],
       "absentEvents": []
+    },
+    {
+      "id": "thrust-parry-counter",
+      "duelStart": {"player":{"position":{"x":0,"z":0},"yaw":0},"guard":{"position":{"x":0,"z":1.2},"yaw":3.141592653589793},"selectedWeapon":"sword"},
+      "throughTick": 60,
+      "inputs": [
+        {"tick":0,"move":{"x":0,"z":0},"aimYaw":0,"edges":[]},
+        {"tick":19,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"parry"}]},
+        {"tick":30,"move":{"x":0,"z":0},"aimYaw":0,"edges":[{"kind":"attack"}]}
+      ],
+      "decisions": [
+        {"tick":0,"decision":{"kind":"telegraph","intent":{"id":"g1","actorId":"guard","targetId":"player","kind":"thrust","aimYaw":3.141592653589793,"startsAt":0,"aimLocksAt":0,"impactAt":24,"interruptibleUntil":18}}}
+      ],
+      "expectEvents": [
+        {"kind": "intent", "actorId": "guard", "tick": 0},
+        {"kind": "parry", "actorId": "player", "tick": 24, "attackId": "g1"},
+        {"kind": "attackStart", "actorId": "player", "weapon": "sword", "tick": 30},
+        {"kind": "hit", "actorId": "player", "attackStartTick": 30, "targetId": "guard", "damage": 26, "tick": 37}
+      ],
+      "absentEvents": [
+        {"kind": "hit", "actorId": "guard", "targetId": "player"}
+      ]
+    },
+    {
+      "id": "guard-sweep-close",
+      "duelStart": {"player":{"position":{"x":0,"z":0},"yaw":0},"guard":{"position":{"x":0,"z":1.3},"yaw":3.141592653589793},"selectedWeapon":"sword"},
+      "throughTick": 45,
+      "inputs": [
+        {"tick":0,"move":{"x":0,"z":0},"aimYaw":0,"edges":[]}
+      ],
+      "decisions": [
+        {"tick":0,"decision":{"kind":"telegraph","intent":{"id":"g1","actorId":"guard","targetId":"player","kind":"sweep","aimYaw":3.141592653589793,"startsAt":0,"aimLocksAt":11,"impactAt":23,"interruptibleUntil":11}}}
+      ],
+      "expectEvents": [
+        {"kind": "intent", "actorId": "guard", "tick": 0},
+        {"kind": "hit", "actorId": "guard", "targetId": "player", "tick": 23, "damage": 48}
+      ],
+      "absentEvents": []
     }
   ],
   "inputExample": {"tick":24,"move":{"x":-0.70710678,"z":-0.70710678},"aimYaw":0,"edges":[{"kind":"equip","weapon":"spear"},{"kind":"attack"}]},
