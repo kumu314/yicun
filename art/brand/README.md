@@ -37,7 +37,7 @@
 - 印章：`seal-{128,64,32,16}.png`
 - 图标：`favicon-{180,64,32,16}.png`
 - 大幅位图：`logo-1400.png`、`lockup-1600.png`、`lockup-tag-1600.png`
-- 布料贴花：`cloth-decal-1024.png`（纯白 + alpha，四周 8.5% 留白）
+- 布料贴花：`cloth-decal-1024.png`（纯白 + alpha，1024² 正方画布、标记居中；横向留白 6–8%，纵向约 31% —— 方形画布是为了保住刃的宽扁比例，不是四边均等留白）
 
 ### 评审页
 
@@ -68,29 +68,70 @@
 
 ### 2. 站点图标
 
+直觉写法是这样，但**上线会 404**：
+
 ```html
 <link rel="icon" type="image/svg+xml" href="/art/brand/svg/favicon.svg">
 <link rel="apple-touch-icon" href="/art/brand/png/favicon-180.png">
 ```
 
-> 这两行只在 `npm run dev` 下直接可用。`vite build` 只把 `public/` 打进产物，所以要让正式站点吃到图标，把 `art/brand/svg/favicon.svg` 复制一份到 `public/` 再引用。
+> 这两行在 `npm run dev` 下能用（Vite 直接服务项目根），但**上线不行**。`vite.config.js` 是 `publicDir: false` + `base: "./"` + `viteSingleFile()`，`dist/` 里只有一个自包含的 `index.html`，由 `deploy-pages.yml` 拷到 `https://kumu314.github.io/yicun/play/index.html`。于是：
+>
+> - `/art/brand/svg/favicon.svg` 这种根绝对路径在产物里不存在，线上会去请求 `https://kumu314.github.io/art/brand/...` → 404；
+> - 复制进 `public/` 也没用 —— `publicDir: false` 表示 `public/` 不会被拷进产物，它在这里只当源码目录（`traveller.glb` 靠 `?inline` 导入）；
+> - 部署闸门只数 `src="https://` / `href="https://`，根绝对路径拦不住，这个错会静默上线。
+>
+> 正确接法见本节末。
 
-现在的 `index.html` 用的是那个朱红 `寸` 字印。要换成新标记时，`.seal` 那一段直接换成：
+现在的 `index.html` 用的是那个朱红 `寸` 字印。**不要**把它换成 `<img>`：它是 CSS 画的（`.seal`：朱红渐变 + 内收双线 + 右下压痕 + 35×43 竖比例）。换成 SVG 会叠出两层印版 —— SVG 自带朱红方底，`.seal` 的 `background` 还在它后面；而且印会从 35×43 的竖长方变成 35×35 的正方，那股竖长的「印」比例就没了。
+
+要换就连 CSS 一起换，把 `.seal` 的 `background` / `border` / `box-shadow` / `text-shadow` 去掉，只留尺寸：
+
+```css
+.seal { width: 35px; height: 35px; }
+```
+
+标记用内联 `<svg>`（把 `yicun-seal.svg` 的 `<rect>` 和两条 `<path>` 直接贴进去），不要 `<img src="/art/...">` —— 那个路径在产物里不存在。
+
+没有替换的必要就别换：这个 CSS 印在任何分辨率下都清晰，色值也和朱红主色同链。
+
+上线后要真吃到图标，只有两条路：
+
+**favicon —— 内联成 data URI**（约 1 KB，零请求，单文件里天然成立）：
+
+```bash
+node -e "const s=require('fs').readFileSync('art/brand/svg/favicon.svg','utf8');console.log('<link rel=\"icon\" href=\"data:image/svg+xml,'+encodeURIComponent(s)+'\">')"
+```
+
+把输出整行贴进 `index.html` 的 `<head>`（命令在仓库根跑）。
+
+**apple-touch-icon —— 必须是同目录下的真文件**（iOS 不接受 data URI）。在 `deploy-pages.yml` 的 `Sync play/index.html` 那一步加一行，再用相对路径引用：
+
+```bash
+cp src/art/brand/png/favicon-180.png site/play/favicon-180.png
+```
 
 ```html
-<img class="seal" src="/art/brand/svg/yicun-seal.svg" alt="" width="30" height="30">
+<link rel="apple-touch-icon" href="favicon-180.png">
 ```
+
+相对路径才落得对（`/yicun/play/`）；写成 `/favicon-180.png` 会指到站点根。
 
 ### 3. 页头品牌块
 
+本项目没有「`<a>` + 标记 + 字标」这个位置 —— 页头已经是 `.identity` 的「印 + 一寸 + 山道驿站」。真要加一个可点的品牌块，注意两点：
+
+- `href` 写 `./` 或 `index.html`，别写 `/`：`/` 会跳到 `https://kumu314.github.io/`，不是游戏页；
+- 标记用内联 `<svg>`，不要 `<img src="/art/brand/...">` —— 理由同上一条，根绝对路径在产物里不存在。
+
 ```html
-<a class="brand" href="/">
-  <img src="/art/brand/svg/yicun-seal.svg" alt="" width="28" height="28">
+<a class="identity" href="./">
+  <svg viewBox="0 0 100 100" width="28" height="28" aria-hidden="true">…</svg>
   <span>一寸</span>
 </a>
 ```
 
-深色页头里，印章不用换 —— 朱红底上的白刃白滴在两种底色上都成立。
+深色页头里印章不用换色 —— 朱红底上的白刃白滴在两种底色上都成立。
 
 ### 4. 绣在人物身上
 
@@ -105,7 +146,7 @@
 
 引擎里我们走的是**几何**，不是 decal：人物所有材质都是纯色颜料块、没有 UV，`traveller.glb` 又守着「零贴图」的约定，所以在 `art/traveller_model.py` 里按衣料外壳长了一层薄壳（左胸 6 cm，随 `spine` 蒙皮）。做法与读数见 [docs/v2/traveller-seal.md](../../docs/v2/traveller-seal.md)。
 
-`cloth-decal-1024.png` 留给有 UV 的模型或别的引擎：它四周留了 8.5% 空白，直接贴上去不会切边。要不要烘进 diffuse 看项目：烘进去换门派、换装备、做旧都得重做，这是 decal 存在的理由。完整参数和落位图见 `cloth.html`。
+`cloth-decal-1024.png` 留给有 UV 的模型或别的引擎：1024² 正方画布、标记居中，横向留白 6–8%、纵向约 31%，按 1:1 贴上去不会切边也不会变形。要 6 cm 的印，别把平面设成 6 cm —— 标记只占横向 85.7%，落在布上是 5.1 cm；想印足 6 cm，平面给到 7.0 cm。要不要烘进 diffuse 看项目：烘进去换门派、换装备、做旧都得重做，这是 decal 存在的理由。完整参数和落位图见 `cloth.html`。
 
 ---
 

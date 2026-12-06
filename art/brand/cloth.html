@@ -311,7 +311,7 @@
 <h2>引擎里怎么贴</h2>
 <div class="warn"><b>不要</b>把它烘进角色的 diffuse 贴图。烘进去以后换门派、换装备、做旧、破损全都得重做，而且 UV 拉伸会把它拉歪。<br>
 当成 <b>decal / stamp</b>：一张带 alpha 的白图，叠在布料 shader 上，用它自己的一套 UV。</div>
-<pre>decal 贴图    png/cloth-decal-1024.png   <span class="c">// 1024²，纯白 + alpha，四周 8.5% 留白</span>
+<pre>decal 贴图    png/cloth-decal-1024.png   <span class="c">// 1024²，标记居中，横留白 6–8%</span>
 混合          alpha blend，不要 alpha test   <span class="c">// 硬切会把抗锯齿边缘切碎</span>
 不透明度      0.82 – 0.9                    <span class="c">// 满不透明像塑料贴纸，布会吸色</span>
 颜色          朱滴 #B3392C，墨刃 #1C2622     <span class="c">// 深衣上刃换成 #F2EFE6</span>
