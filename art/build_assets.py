@@ -265,8 +265,14 @@ def yard_box(name, x, y, z, w, h, d, finish):
 
 
 size = COURTYARD["yard"]
+# 地面尺寸直接取自 src/engine/yard.ts 的四边界（碰撞唯一依据），不再假设 halfWidth/halfDepth。
+# 之前艺术层按旧院子 13.6 m 铺地、碰撞按 18 m 放行，两翼各有 2.2 m 可走却无石板。
+width = size["maxX"] - size["minX"]
+depth = size["maxZ"] - size["minZ"]
+centre_x = (size["minX"] + size["maxX"]) / 2
+centre_z = (size["minZ"] + size["maxZ"]) / 2
 yard_box("mountain-road", 0,-.32,0,120,.45,110,outside)
-yard_box("courtyard", 0,-.085,0,size["halfWidth"]*2,.17,size["halfDepth"]*2,sand)
+yard_box("courtyard", centre_x,-.085,centre_z,width,.17,depth,sand)
 for obstacle in COURTYARD["obstacles"]:
     (x, z, w, h, d) = [obstacle[k] for k in ("x","z","width","height","depth")]
     yard_box(obstacle["id"], x,h*.5,z,w,h,d,wood if h > 2 else stone)

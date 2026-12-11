@@ -164,6 +164,135 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
         stroke("thumb "+tag,[(side*.266,.232,1.049,.021,.020),(side*.256,.255,1.035,.018,.017),
                 (side*.267,.274,1.019,.014,.014)],skin_tone,hand,12)
 
+    # The seal on the left breast: the character cun taken apart into its blade
+    # stroke and its blood drop, cut in a cinnabar patch. The patch is subdivided
+    # into rings and wrapped onto the jacket's own parametric surface, so the
+    # pleats and the torso curve carry through instead of a decal hovering over
+    # them. Geometry is used rather than a texture decal because every character
+    # material is flat pigment with no UV layout to hang one on.
+    jacket_rings = [(.78,0,.171,.111),(.85,.002,.176,.120),(.96,0,.165,.115),
+                    (1.07,.001,.195,.129),(1.16,.001,.216,.138),(1.20,-.004,.221,.129),
+                    (1.245,-.005,.160,.104),(1.272,0,.078,.074)]
+
+    def jacket_ring(z):
+        for (za,fa,wa,da),(zb,fb,wb,db) in zip(jacket_rings, jacket_rings[1:]):
+            if za <= z <= zb:
+                t = (z-za)/(zb-za)
+                return fa+(fb-fa)*t, wa+(wb-wa)*t, da+(db-da)*t
+        return jacket_rings[0][1:]
+
+    FACE = tau / 36  # the jacket shell's own facet width
+
+    def jacket_point(angle, z):
+        # Row of the jacket's faceted shell at this angle and height. The patch
+        # has to sit on the flat facets themselves, not on the ideal ellipse,
+        # or the ripple of the shell pokes through it.
+        front, width, depth = jacket_ring(z)
+        base = math.floor(angle / FACE) * FACE
+        s = (angle - base) / FACE
+        ends = []
+        for a in (base, base + FACE):
+            pleat = 1 + .025*math.cos(7*a + z*2)
+            ends.append((width*math.sin(a)*pleat, front + depth*math.cos(a)*pleat))
+        return (ends[0][0] + (ends[1][0] - ends[0][0])*s,
+                ends[0][1] + (ends[1][1] - ends[0][1])*s, z)
+
+    # 6 cm on the left breast, as specified for the cloth artwork. The model frame
+    # is (right, forward, up), so the left side is negative; SEAL_YAW is the angle
+    # around the torso and SEAL_Z the height of the patch centre.
+    SEAL_BOX, SEAL_Z, SEAL_YAW = .060, 1.100, -.50
+    _, _w, _d = jacket_ring(SEAL_Z)
+    ARC = math.hypot(_w*math.cos(SEAL_YAW), _d*math.sin(SEAL_YAW))
+
+    def on_chest(dx, dz, lift):
+        # dx across the chest and dz up, both in metres, then wrapped onto the shell.
+        z = SEAL_Z + dz
+        angle = SEAL_YAW + dx / ARC
+        x, front, _ = jacket_point(angle, z)
+        _, width, depth = jacket_ring(z)
+        nx, nf = math.sin(angle)/width, math.cos(angle)/depth
+        norm = math.hypot(nx, nf)
+        return (x + nx/norm*lift, front + nf/norm*lift, z)
+
+    def chest_pt(u, v, lift, scale=1.0, shift=0.0):
+        # Mark coordinates are a 100-unit box with v running down; the seal art
+        # sets the glyph at 74% inside a rounded square that fills the box.
+        return on_chest((u - 50)/100*SEAL_BOX*scale,
+                        (50 - v)/100*SEAL_BOX*scale + shift, lift)
+
+    def wound(points):
+        # The chest faces +Y of the model frame. Which way round the outline has
+        # to run for the surface normal to point out of the body depends on the
+        # side: wrapping runs toward +X on the right breast and toward -X on the
+        # left, which flips the tangent's forward component, so the winding rule
+        # flips with SEAL_YAW.
+        area = sum(p[0]*q[1] - q[0]*p[1] for p, q in zip(points, points[1:] + points[:1]))
+        return points[::-1] if (area > 0) == (SEAL_YAW > 0) else points
+
+    def seal_patch():
+        loop = [(13.0, 0.0), (87.0, 0.0)]
+        for cx, cy, a0 in ((87, 13, -90), (87, 87, 0), (13, 87, 90), (13, 13, 180)):
+            for k in range(1, 9):
+                a = math.radians(a0 + 90*k/8)
+                loop.append((cx + 13*math.cos(a), cy + 13*math.sin(a)))
+        loop = wound(loop)
+        n = len(loop)
+        TOP, FOOT = .0035, .0010
+        scales = (.24, .48, .72, 1.0)
+        coords = [chest_pt(50, 50, TOP)]
+        for s in scales:
+            coords += [chest_pt(u, v, TOP, s) for u, v in loop]
+        foot = len(coords)
+        # A rim down to the cloth makes the patch read as sewn on, not floating.
+        coords += [chest_pt(u, v, FOOT) for u, v in loop]
+        faces = [(0, 1 + (i + 1) % n, 1 + i) for i in range(n)]
+        for band in range(len(scales) - 1):
+            a0, b0 = 1 + band*n, 1 + (band + 1)*n
+            for i in range(n):
+                j = (i + 1) % n
+                faces.append((a0 + i, a0 + j, b0 + j))
+                faces.append((a0 + i, b0 + j, b0 + i))
+        a0 = 1 + (len(scales) - 1)*n
+        for i in range(n):
+            j = (i + 1) % n
+            faces.append((a0 + i, foot + i, foot + j))
+            faces.append((a0 + i, foot + j, a0 + j))
+        return part("seal patch", coords, faces, red, "spine", False)
+
+    def bezier(p0, p1, p2, p3, steps=7):
+        out = []
+        for i in range(1, steps + 1):
+            t = i / steps
+            u = 1 - t
+            out.append((u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0],
+                        u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1]))
+        return out
+
+    def seal_glyph(name, outline):
+        pts = [(13 + .74*u, 13 + .74*(v + 3)) for u, v in outline]
+        coords = [chest_pt(u, v, .0055) for u, v in wound(pts)]
+        centre = tuple(sum(c[k] for c in coords)/len(coords) for k in range(3))
+        faces = [(0, (i+1) % len(coords) + 1, i+1) for i in range(len(coords))]
+        return part(name, [centre] + coords, faces, linen, "spine", False)
+
+    blade = [(8.6, 29.4), (10.0, 29.1)]
+    for hook in (((28, 28.4), (48, 29.2), (63, 30.3)),
+                 ((73, 31.1), (85, 32.5), (93, 34.6)),
+                 ((85, 36.7), (73, 38.05), (63, 38.85)),
+                 ((48, 39.9), (28, 40.7), (10, 41.3))):
+        blade += bezier(blade[-1], *hook)
+    blade.append((8.6, 41.0))
+
+    drop = [(56.0, 48.4)]
+    drop += bezier((56, 48.4), (57.95, 51.84), (62.1, 58.03), (62.1, 59.5), 5)
+    drop += [(56 + 6.1*math.cos(math.pi*i/12), 59.5 + 6.1*math.sin(math.pi*i/12))
+             for i in range(1, 12)]
+    drop += bezier((49.9, 59.5), (49.9, 58.03), (54.05, 51.84), (56, 48.4), 5)
+
+    seal_patch()
+    seal_glyph("seal blade", blade)
+    seal_glyph("seal drop", drop)
+
     loft("linen under-sash",[(0,.001,.802,.184,.128),(0,.001,.821,.188,.129),
          (0,0,.913,.176,.121),(0,0,.922,.172,.119)],linen,"hips",32,.014)
     loft("cloth girdle",[(0,0,.817,.189,.130),(0,0,.835,.192,.134),
@@ -230,7 +359,7 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
 
     # Swept hairline, parted locks and a silk-bound topknot, visible from the rear camera.
     loops=[]
-    for level,radius in [(0,.99),(.12,1.025),(.28,1.025),(.42,1.01),(.67,.90),(.88,.65),(1,.20)]:
+    for level,radius in [(0,.99),(.12,1.025),(.28,1.025),(.42,1.01),(.67,.95),(.88,.65),(1,.20)]:
         loop=[]
         for i in range(48):
             a=tau*i/48
