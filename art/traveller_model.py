@@ -359,7 +359,7 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
 
     # Swept hairline, parted locks and a silk-bound topknot, visible from the rear camera.
     loops=[]
-    for level,radius in [(0,.99),(.12,1.025),(.28,1.025),(.42,1.01),(.67,.90),(.88,.65),(1,.20)]:
+    for level,radius in [(0,.99),(.12,1.025),(.28,1.025),(.42,1.01),(.67,.95),(.88,.65),(1,.20)]:
         loop=[]
         for i in range(48):
             a=tau*i/48
