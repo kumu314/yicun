@@ -32,6 +32,13 @@ export async function loadArtwork(scene: Scene) {
   return { station, figures, arms };
 }
 
+/** 山地模式只要人物与兵器，不加载驿站资产。 */
+export async function loadActors(scene: Scene) {
+  const figures = await readGlb(figureUri, "traveller.glb", scene);
+  const arms = await readGlb(weaponsUri, "arms.glb", scene);
+  return { figures, arms };
+}
+
 function mountedNode(roots: readonly TransformNode[], name: string) {
   const node = roots.flatMap((root) => [root, ...root.getDescendants()])
     .find((item) => item.name.endsWith("/" + name));

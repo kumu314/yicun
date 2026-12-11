@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#2b3a34" />
+    <title>一寸 · 山地</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%232b3a34'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/mountain/style.css" />
+  </head>
+  <body>
+    <canvas id="stage" tabindex="0" aria-label="一寸山地开放世界"></canvas>
+    <div id="tags" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <div class="identity">
+        <span class="seal">寸</span>
+        <div>
+          <h1>一寸</h1>
+          <small>山地</small>
+        </div>
+      </div>
+      <dl class="readout">
+        <div><dt>海拔</dt><dd id="altitude">5 m</dd></div>
+        <div><dt>所在</dt><dd id="region">山脚</dd></div>
+        <div><dt>据点</dt><dd id="cleared">0 / 6</dd></div>
+        <div><dt>存档</dt><dd id="save-dot" aria-label="存档状态">·</dd></div>
+      </dl>
+    </header>
+
+    <section class="vitals" aria-label="状态">
+      <div class="bar">
+        <span>气</span>
+        <meter id="hp-bar" max="100" value="100" low="35" high="70" optimum="100"></meter>
+        <b id="hp-text">100</b>
+      </div>
+      <div class="bar stamina">
+        <span>力</span>
+        <meter id="stamina-bar" max="100" value="100"></meter>
+      </div>
+    </section>
+
+    <nav id="weapons" aria-label="随身兵器"></nav>
+
+    <div id="banner" role="status">
+      <p class="overline" id="banner-title">山脚哨卡</p>
+      <p id="banner-copy">两个刀匪把着上山的唯一路口。</p>
+    </div>
+
+    <p id="toast" role="status"></p>
+
+    <section id="start" aria-label="开始">
+      <div class="card">
+        <p class="overline">开放世界 · 一座连续的山</p>
+        <h2>上山</h2>
+        <p class="copy">
+          从山脚走到山顶，没有换场。坡陡就走不上去，按住 <kbd>C</kbd> 可以贴着岩壁攀爬；
+          湖水没到胸口就得游。摔下来会受伤。
+        </p>
+        <ul class="keys">
+          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 行走</li>
+          <li><kbd>Shift</kbd> 疾行</li>
+          <li><kbd>空格</kbd> 跳</li>
+          <li><kbd>C</kbd> 攀爬</li>
+          <li><kbd>左键</kbd> 出手</li>
+          <li><kbd>右键</kbd> 格挡</li>
+          <li><kbd>1</kbd>–<kbd>4</kbd> 换兵器</li>
+          <li><kbd>F</kbd> 存档</li>
+        </ul>
+        <div class="actions">
+          <button id="start-go" disabled>上山</button>
+          <button id="start-continue" class="ghost" hidden>继续上次</button>
+        </div>
+        <p id="loading">正在生成山体…</p>
+      </div>
+    </section>
+
+    <section id="death" aria-live="assertive">
+      <h2>倒下</h2>
+      <p>回到最近的检查点。</p>
+    </section>
+
+    <div id="touch" aria-label="触屏操作">
+      <div id="stick"><i id="knob"></i></div>
+      <div class="pad">
+        <button id="touch-climb" class="small">攀</button>
+        <button id="touch-jump" class="small">跳</button>
+        <button id="touch-guard" class="small">守</button>
+        <button id="touch-attack">打</button>
+        <button id="touch-weapon" class="small">换</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/mountain/main.ts"></script>
+  </body>
+</html>
