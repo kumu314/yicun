@@ -1,0 +1,464 @@
+// 山地模式的确定性测试：地形、物理、战斗、世界推进。
+//
+// 只跑纯逻辑层（terrain / physics / combat / world），不需要浏览器，
+// 也不读 DOM。跑法：node test/mountain/logic.mjs
+
+import assert from "node:assert/strict";
+import {
+  LAKE,
+  START,
+  WORLD_HALF,
+  heightAt,
+  inWater,
+  normalAt,
+  pathDistanceAt,
+  pathSamples,
+  raycastTerrain,
+  slopeAt,
+  walkableAt,
+  waterDepthAt,
+  MAX_WALK_SLOPE,
+  heights,
+  VERTS,
+  GRID_STEP,
+} from "../../src/mountain/terrain.ts";
+import {
+  JUMP_SPEED,
+  SAFE_FALL,
+  makeBody,
+  stepBody,
+} from "../../src/mountain/physics.ts";
+import {
+  ballisticPitch,
+  launchArrow,
+  makeFighter,
+  meleeReach,
+  resolveMelee,
+  stepArrows,
+} from "../../src/mountain/combat.ts";
+import { CAMPS, SAVE_KEY, createWorld } from "../../src/mountain/world.ts";
+import { scatterProps } from "../../src/mountain/scatter.ts";
+
+let passed = 0;
+const failures = [];
+
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ok   ${name}`);
+  } catch (error) {
+    failures.push({ name, error });
+    console.log(`  FAIL ${name}\n       ${error.message}`);
+  }
+}
+
+const flat = (x, z) => {
+  void x;
+  void z;
+  return 0;
+};
+
+/** 用真实地形包一个 TerrainWorld。 */
+function realWorld(extra = {}) {
+  return {
+    heightAt,
+    slopeAt,
+    walkableAt,
+    waterDepthAt,
+    waterLevel: LAKE.level,
+    blocksSight(ax, ay, az, bx, by, bz) {
+      return raycastTerrain(ax, ay, az, bx, by, bz) !== null;
+    },
+    ...extra,
+  };
+}
+
+function input(over = {}) {
+  return {
+    forward: 0,
+    right: 0,
+    yaw: 0,
+    jump: false,
+    climb: false,
+    sprint: false,
+    ...over,
+  };
+}
+
+function run(body, world, frames, over = {}) {
+  const events = [];
+  for (let i = 0; i < frames; i++) {
+    events.push(...stepBody(body, input(over), world, 1 / 60));
+  }
+  return events;
+}
+
+console.log("地形");
+
+test("高度场与导出网格逐点一致", () => {
+  for (let i = 0; i < 60; i++) {
+    const x = -240 + i * 8;
+    const z = 200 - i * 6;
+    const gx = Math.round((x + WORLD_HALF) / GRID_STEP);
+    const gz = Math.round((z + WORLD_HALF) / GRID_STEP);
+    const fromGrid = heights[gz * VERTS + gx];
+    assert.ok(Math.abs(heightAt(x, z) - fromGrid) < 1e-6, `${x},${z}`);
+  }
+});
+
+test("确定性：同一调用顺序下结果完全重复", () => {
+  const a = [];
+  for (let i = 0; i < 200; i++) a.push(heightAt((i * 37) % 512 - 256, (i * 91) % 512 - 256));
+  const b = [];
+  for (let i = 0; i < 200; i++) b.push(heightAt((i * 37) % 512 - 256, (i * 91) % 512 - 256));
+  assert.deepEqual(a, b);
+  assert.ok(a.every((h) => Number.isFinite(h)));
+});
+
+test("法线是单位向量且朝上", () => {
+  for (let i = 0; i < 40; i++) {
+    const n = normalAt(-200 + i * 10, -180 + i * 9);
+    const len = Math.hypot(n.x, n.y, n.z);
+    assert.ok(Math.abs(len - 1) < 1e-6, `len=${len}`);
+    assert.ok(n.y > 0, `ny=${n.y}`);
+  }
+});
+
+test("起点在山脚、主峰显著更高", () => {
+  const start = heightAt(START.x, START.z);
+  const summit = heightAt(0, -148);
+  assert.ok(Math.abs(start - 5) < 4, `起点 ${start.toFixed(1)}`);
+  assert.ok(summit > 120, `山顶 ${summit.toFixed(1)}`);
+  assert.ok(summit - start > 110, `落差 ${(summit - start).toFixed(1)}`);
+});
+
+test("山路连续可走，最大坡度不超过 43°", () => {
+  assert.ok(pathSamples.length > 200);
+  let worst = 0;
+  for (let i = 1; i < pathSamples.length; i++) {
+    const a = pathSamples[i - 1];
+    const b = pathSamples[i];
+    const run = Math.hypot(b.x - a.x, b.z - a.z);
+    if (run < 1e-6) continue;
+    const grade = Math.atan2(Math.abs(b.y - a.y), run);
+    worst = Math.max(worst, grade);
+    assert.ok(grade <= MAX_WALK_SLOPE + 0.02, `第 ${i} 段 ${(grade * 180 / Math.PI).toFixed(1)}°`);
+  }
+  assert.ok(worst > 0.25, "路要有起伏");
+  assert.ok(pathSamples[0].y < 12, `路口 ${pathSamples[0].y.toFixed(1)} m`);
+  assert.ok(pathSamples.at(-1).y > 125, `路口终点 ${pathSamples.at(-1).y.toFixed(1)} m`);
+});
+
+test("路面比路外好走：路面坡度显著低于同高处的野坡", () => {
+  let onPath = 0;
+  let offPath = 0;
+  for (const p of pathSamples) {
+    if (p.y < 20 || p.y > 100) continue;
+    onPath += Math.cos(slopeAt(p.x, p.z));
+    const offX = p.x + 18;
+    offPath += Math.cos(slopeAt(offX, p.z));
+  }
+  assert.ok(onPath > offPath * 1.08, `路面 ${onPath.toFixed(1)} vs 野坡 ${offPath.toFixed(1)}`);
+});
+
+test("冰蚀湖：盆底低于水面，全周盆缘高于水面", () => {
+  assert.ok(waterDepthAt(LAKE.x, LAKE.z) > 5, `湖心深 ${waterDepthAt(LAKE.x, LAKE.z).toFixed(1)}`);
+  let minRim = Infinity;
+  let at = 0;
+  for (let a = 0; a < 360; a += 3) {
+    const rad = (a * Math.PI) / 180;
+    const x = LAKE.x + Math.cos(rad) * (LAKE.radius + 6);
+    const z = LAKE.z + Math.sin(rad) * (LAKE.radius + 6);
+    const h = heightAt(x, z);
+    if (h < minRim) {
+      minRim = h;
+      at = a;
+    }
+  }
+  assert.ok(minRim > LAKE.level + 0.3, `最低盆缘 ${minRim.toFixed(1)} @ ${at}°, 水位 ${LAKE.level}`);
+  // 水面圆盘不能戳出岸外：半径内一圈都该在水面之上（除了湖心本身）。
+  for (let a = 0; a < 360; a += 15) {
+    const rad = (a * Math.PI) / 180;
+    const x = LAKE.x + Math.cos(rad) * (LAKE.radius + 4);
+    const z = LAKE.z + Math.sin(rad) * (LAKE.radius + 4);
+    assert.ok(heightAt(x, z) > LAKE.level - 1.5, `岸线 ${a}°`);
+  }
+});
+
+test("湖心在水里，山脚不在水里", () => {
+  assert.ok(inWater(LAKE.x, LAKE.z));
+  assert.ok(!inWater(START.x, START.z));
+});
+
+test("地形射线：隔着山看不到山后", () => {
+  const a = { x: 0, z: 200, y: heightAt(0, 200) + 1.6 };
+  const b = { x: 0, z: -160, y: heightAt(0, -160) + 1.6 };
+  assert.notEqual(raycastTerrain(a.x, a.y, a.z, b.x, b.y, b.z), null);
+  const near = raycastTerrain(a.x, a.y, a.z, a.x, a.y, a.z + 40);
+  assert.equal(near, null);
+});
+
+test("路距场与路-sample 一致", () => {
+  for (const p of pathSamples.filter((_, i) => i % 30 === 0)) {
+    assert.ok(pathDistanceAt(p.x, p.z) < 1.2, `${p.x},${p.z}`);
+  }
+});
+
+console.log("物理");
+
+test("站立时贴地，不抖", () => {
+  const body = makeBody(START.x, heightAt(START.x, START.z), START.z);
+  const world = realWorld();
+  run(body, world, 120);
+  assert.ok(body.grounded);
+  assert.ok(Math.abs(body.y - heightAt(body.x, body.z)) < 0.02);
+});
+
+test("跳跃高度接近 v²/2g（约 1.15 m）", () => {
+  const ground = heightAt(START.x, START.z);
+  const body = makeBody(START.x, ground, START.z);
+  const world = realWorld();
+  let apex = ground;
+  const expected = (JUMP_SPEED * JUMP_SPEED) / (2 * 9.81);
+  for (let i = 0; i < 45; i++) {
+    stepBody(body, input({ jump: i === 0 }), world, 1 / 60);
+    apex = Math.max(apex, body.y);
+  }
+  assert.ok(Math.abs(apex - ground - expected) < 0.12, `跳 ${(apex - ground).toFixed(2)} vs ${expected.toFixed(2)}`);
+});
+
+test("摔落超过 5 m 会受伤，越高越重", () => {
+  const ground = heightAt(START.x, START.z);
+  const small = makeBody(START.x, ground + SAFE_FALL - 1, START.z);
+  const big = makeBody(START.x, ground + 14, START.z);
+  const world = realWorld();
+  const smallEvents = run(small, world, 180);
+  const bigEvents = run(big, world, 180);
+  assert.ok(!smallEvents.some((e) => e.kind === "landed" && e.damage > 0), "5 m 内不该受伤");
+  const hit = bigEvents.find((e) => e.kind === "landed" && e.damage > 0);
+  assert.ok(hit, "14 m 应该摔伤");
+  assert.ok(hit.damage > 20, `伤害 ${hit.damage}`);
+});
+
+test("43° 以上走不上去，按住攀爬才能上", () => {
+  const steepX = 0;
+  const steepZ = -60; // 靠近主峰
+  assert.ok(slopeAt(steepX, steepZ) > MAX_WALK_SLOPE, "取点要够陡");
+  const body = makeBody(steepX, heightAt(steepX, steepZ), steepZ);
+  const world = realWorld();
+  const before = body.y;
+  run(body, world, 90, { forward: 1, yaw: Math.PI });
+  assert.ok(body.y - before < 0.6, `硬走升高 ${(body.y - before).toFixed(2)} m`);
+
+  const climber = makeBody(steepX, heightAt(steepX, steepZ), steepZ);
+  run(climber, world, 90, { forward: 1, yaw: Math.PI, climb: true });
+  assert.ok(climber.y > before + 0.4, `攀爬升高 ${(climber.y - before).toFixed(2)} m`);
+});
+
+test("湖里会游泳，且不会沉底", () => {
+  const body = makeBody(LAKE.x, LAKE.level + 0.6, LAKE.z);
+  const world = realWorld();
+  run(body, world, 120);
+  assert.ok(body.swimming, "应进入游泳");
+  assert.ok(body.y > LAKE.level - 1.5, `水面下 ${body.y.toFixed(2)}`);
+  assert.ok(!body.grounded);
+});
+
+test("岸边不会被吸进湖心（水平移动被地形约束）", () => {
+  const body = makeBody(LAKE.x + LAKE.radius + 12, heightAt(LAKE.x + LAKE.radius + 12, LAKE.z), LAKE.z);
+  const world = realWorld();
+  const startDepth = waterDepthAt(body.x, body.z);
+  run(body, world, 60, { forward: 1, yaw: -Math.PI / 2 });
+  assert.ok(waterDepthAt(body.x, body.z) <= Math.max(startDepth, 0.4) + 0.2);
+});
+
+test("世界边界挡住人", () => {
+  const body = makeBody(WORLD_HALF - 8, heightAt(WORLD_HALF - 8, 0), 0);
+  const world = realWorld();
+  run(body, world, 90, { forward: 1, yaw: Math.PI / 2 });
+  assert.ok(body.x > WORLD_HALF - 12);
+  assert.ok(body.x <= WORLD_HALF - 5.9);
+});
+
+test("树干会挡住人", () => {
+  const scatter = scatterProps([]);
+  const trees = scatter.props.filter((p) => p.kind === "pine");
+  assert.ok(trees.length > 40, `松树 ${trees.length}`);
+  const tree = trees[0];
+  const body = makeBody(tree.x - 2.4, heightAt(tree.x - 2.4, tree.z), tree.z);
+  const world = realWorld({ blockedAt: scatter.blockedAt });
+  run(body, world, 90, { forward: 1, yaw: Math.PI / 2 });
+  assert.ok(body.x < tree.x - tree.radius, "不应穿过树干");
+});
+
+console.log("战斗");
+
+test("兵器长度按高差扣减：站在下方够不到上方", () => {
+  const flatReach = meleeReach("spear", 0);
+  const upReach = meleeReach("spear", 2.2);
+  assert.ok(flatReach > upReach);
+  assert.ok(Math.abs(upReach - (Math.sqrt(3.15 ** 2 - 2.2 ** 2) + 0.3)) < 0.02);
+  assert.ok(meleeReach("sword", 2.2) < 0.9, "高差 2.2 m 时剑几乎够不着");
+});
+
+test("近战按三维距离与扇面结算", () => {
+  const world = realWorld();
+  const events = [];
+  const attacker = makeFighter({ id: "a", team: "player", x: 0, z: 0, y: heightAt(0, 0), weapon: "sword", hp: 100 });
+  const target = makeFighter({ id: "b", team: "bandit", x: 0, z: 1.6, y: heightAt(0, 1.6), weapon: "sword", hp: 100 });
+  attacker.yaw = 0;
+  resolveMelee(attacker, [attacker, target], world, events);
+  assert.ok(events.some((e) => e.kind === "hit"), "正前方 1.6 m 应命中");
+  assert.ok(target.hp < 100);
+
+  const behind = makeFighter({ id: "c", team: "bandit", x: 0, z: -1.6, y: heightAt(0, -1.6), weapon: "sword", hp: 100 });
+  const events2 = [];
+  resolveMelee(attacker, [attacker, behind], world, events2);
+  assert.equal(events2.filter((e) => e.kind === "hit").length, 0, "背后不该命中");
+});
+
+test("高差过大时同一把剑够不着", () => {
+  const world = realWorld();
+  const attacker = makeFighter({ id: "a", team: "player", x: 0, z: 0, y: heightAt(0, 0), weapon: "sword" });
+  const high = makeFighter({ id: "h", team: "bandit", x: 0, z: 1.5, y: heightAt(0, 0) + 3.2, weapon: "sword" });
+  const events = [];
+  resolveMelee(attacker, [attacker, high], world, events);
+  assert.equal(events.filter((e) => e.kind === "hit").length, 0);
+});
+
+test("格挡把伤害压到两成", () => {
+  const world = realWorld();
+  const attacker = makeFighter({ id: "a", team: "player", x: 0, z: 0, y: heightAt(0, 0), weapon: "sword" });
+  const target = makeFighter({ id: "b", team: "bandit", x: 0, z: 1.6, y: heightAt(0, 1.6), weapon: "sword" });
+  target.guard = true;
+  target.yaw = Math.PI; // 面对攻击者
+  const events = [];
+  resolveMelee(attacker, [attacker, target], world, events);
+  assert.ok(events.some((e) => e.kind === "block"));
+  assert.ok(target.hp > 88, `格挡后 ${target.hp}`);
+});
+
+test("弹道解算：给定距离与高差能命中", () => {
+  for (const [d, rise] of [[6, 0], [14, 3], [20, -4], [10, 8]]) {
+    const pitch = ballisticPitch(d, rise);
+    assert.ok(pitch !== null, `${d} m 高差 ${rise}`);
+    const speed = 38;
+    const vh = Math.cos(pitch) * speed;
+    const vy = Math.sin(pitch) * speed;
+    const t = d / vh;
+    const y = vy * t - 0.5 * 9.81 * t * t;
+    assert.ok(Math.abs(y - rise) < 0.05, `落点偏差 ${(y - rise).toFixed(3)}`);
+  }
+});
+
+test("超出射程返回 null", () => {
+  assert.equal(ballisticPitch(220, 0), null);
+});
+
+test("箭矢会被山体挡住，命中判定按球体", () => {
+  const world = realWorld();
+  const owner = makeFighter({ id: "o", team: "bandit", x: 0, z: 200, y: heightAt(0, 200), weapon: "bow" });
+  const events = [];
+  const arrow = launchArrow("x", owner, { x: 0, y: heightAt(0, 200) + 1.2, z: 260 }, 24);
+  for (let i = 0; i < 120 && events.length === 0; i++) {
+    stepArrows([arrow], [owner], world, 1 / 60, events);
+  }
+  assert.ok(events.length > 0, "箭应落地或命中");
+});
+
+console.log("世界");
+
+test("六个据点、敌人数量正确", () => {
+  const world = createWorld(null);
+  assert.equal(world.camps.length, CAMPS.length);
+  const expected = CAMPS.reduce((n, c) => n + c.enemies.length, 0);
+  assert.equal(world.enemies.length, expected);
+  assert.ok(world.enemies.every((e) => Number.isFinite(e.body.y)));
+});
+
+test("据点内部清剿后存档、检查点前移", () => {
+  const world = createWorld(null);
+  const camp = world.camps[0];
+  // 把玩家挪到据点中心，并直接清掉这伙人，模拟打完。
+  const p = world.player.body;
+  p.x = camp.x;
+  p.z = camp.z;
+  p.y = heightAt(camp.x, camp.z);
+  for (const enemy of world.enemies) {
+    if (enemy.id.startsWith(camp.id + "-")) enemy.dead = true;
+  }
+  const events = world.update(1 / 60, {
+    forward: 0, right: 0, sprint: false, jump: false, climb: false,
+    attack: false, guard: false, aimYaw: 0, weapon: null,
+  });
+  assert.ok(events.some((e) => e.kind === "camp" && e.state === "cleared"));
+  assert.ok(camp.cleared);
+  assert.deepEqual(world.checkpoint, { x: camp.x, z: camp.z });
+});
+
+test("向前走 8 秒不会穿地、不会 NaN、会靠近山脚哨卡", () => {
+  const world = createWorld(null);
+  const control = {
+    forward: 1, right: 0, sprint: false, jump: false, climb: false,
+    attack: false, guard: false, aimYaw: Math.PI, weapon: null,
+  };
+  let engaged = false;
+  for (let i = 0; i < 480; i++) {
+    const events = world.update(1 / 60, control);
+    if (events.some((e) => e.kind === "camp" && e.state === "engaged")) engaged = true;
+    assert.ok(Number.isFinite(world.player.body.x));
+    assert.ok(Number.isFinite(world.player.body.y));
+  }
+  assert.ok(world.player.body.z < START.z - 20, `z=${world.player.body.z.toFixed(1)}`);
+  assert.ok(engaged, "走到哨卡应触发战斗");
+});
+
+test("死亡会回到检查点、未清据点复原", () => {
+  const world = createWorld(null);
+  world.player.hp = 0;
+  world.player.dead = true;
+  for (let i = 0; i < 90; i++) {
+    world.update(1 / 60, {
+      forward: 0, right: 0, sprint: false, jump: false, climb: false,
+      attack: false, guard: false, aimYaw: 0, weapon: null,
+    });
+  }
+  assert.equal(world.player.hp, world.player.maxHp);
+  assert.ok(!world.player.dead);
+  assert.ok(world.enemies.length > 0, "未清据点应复原");
+  assert.ok(Math.hypot(world.player.body.x - world.checkpoint.x, world.player.body.z - world.checkpoint.z) < 1);
+});
+
+test("存档键名固定，坏存档被丢弃", () => {
+  assert.equal(SAVE_KEY, "yicun.mountain.save.v2");
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => store.get(key(k)) ?? null,
+    setItem: (k, v) => store.set(key(k), String(v)),
+    removeItem: (k) => store.delete(key(k)),
+  };
+  function key(k) {
+    return k;
+  }
+  const world = createWorld(null);
+  world.player.body.x = 12;
+  world.player.body.z = 180;
+  assert.equal(world.save(), true);
+  const raw = JSON.parse(store.get(SAVE_KEY));
+  assert.equal(raw.version, 2);
+  assert.equal(raw.x, 12);
+  store.set(SAVE_KEY, "{坏数据");
+  // 重新建世界时读不到合法存档，应从起点出发。
+  const second = createWorld(null);
+  assert.equal(second.player.body.x, START.x);
+  delete globalThis.localStorage;
+});
+
+console.log("");
+
+if (failures.length) {
+  console.log(`${passed} 项通过，${failures.length} 项失败`);
+  process.exit(1);
+}
+console.log(`${passed} 项全部通过`);

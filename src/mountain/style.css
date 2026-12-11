@@ -1,0 +1,533 @@
+:root {
+  --ink: #e8e4d6;
+  --muted: #9aa492;
+  --seal: #b5462f;
+  --panel: rgba(22, 30, 27, 0.82);
+  --line: rgba(232, 228, 214, 0.16);
+  --gold: #c8a23c;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #22302b;
+  color: var(--ink);
+  font: 15px/1.55 "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+
+#tags {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* —— 顶栏 —— */
+.topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px clamp(14px, 3vw, 28px);
+  background: linear-gradient(to bottom, rgba(18, 26, 23, 0.72), transparent);
+  pointer-events: none;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.seal {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  background: var(--seal);
+  color: #f4efe2;
+  font-size: 19px;
+  letter-spacing: 0;
+}
+
+.identity h1 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: 0.16em;
+  font-weight: 500;
+}
+
+.identity small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.3em;
+}
+
+.readout {
+  display: flex;
+  gap: clamp(12px, 2.4vw, 26px);
+  margin: 0;
+  text-align: right;
+}
+
+.readout div { display: flex; flex-direction: column; }
+.readout dt {
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  color: var(--muted);
+}
+.readout dd {
+  margin: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#save-dot { color: var(--muted); }
+#save-dot.on { color: var(--gold); }
+
+/* —— 气血 —— */
+.vitals {
+  position: fixed;
+  left: clamp(14px, 3vw, 28px);
+  top: 74px;
+  width: min(230px, 42vw);
+  display: grid;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.bar {
+  display: grid;
+  grid-template-columns: 16px 1fr 30px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.bar b {
+  text-align: right;
+  font-size: 12px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+meter {
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.42);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+meter::-webkit-meter-bar {
+  background: rgba(0, 0, 0, 0.42);
+  border: 0;
+  border-radius: 99px;
+  height: 6px;
+}
+
+meter::-webkit-meter-optimum-value { background: #a8bfa4; }
+meter::-webkit-meter-suboptimum-value { background: #c8a23c; }
+meter::-webkit-meter-even-less-good-value { background: #b5462f; }
+meter::-moz-meter-bar { background: #a8bfa4; }
+
+.stamina { grid-template-columns: 16px 1fr; }
+.stamina meter { height: 4px; }
+.stamina meter::-webkit-meter-optimum-value { background: #7f9ab0; }
+.stamina meter::-webkit-meter-bar { height: 4px; }
+
+/* —— 兵器 —— */
+#weapons {
+  position: fixed;
+  left: 50%;
+  bottom: clamp(14px, 3vh, 26px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+}
+
+#weapons .slot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+#weapons .slot kbd {
+  font-size: 9px;
+  opacity: 0.6;
+}
+
+#weapons .slot[aria-pressed="true"] {
+  background: rgba(200, 162, 60, 0.16);
+  border-color: rgba(200, 162, 60, 0.5);
+  color: #f3e6c4;
+}
+
+/* —— 据点横幅 —— */
+#banner {
+  position: fixed;
+  top: 18%;
+  left: 50%;
+  transform: translate(-50%, -8px);
+  text-align: center;
+  opacity: 0;
+  transition: opacity 320ms ease, transform 320ms ease;
+  pointer-events: none;
+  max-width: 78vw;
+}
+
+#banner.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+#banner .overline {
+  margin: 0 0 4px;
+  color: var(--gold);
+  font-size: 10px;
+  letter-spacing: 0.42em;
+}
+
+#banner #banner-title {
+  margin: 0;
+  font-size: clamp(19px, 3.4vw, 27px);
+  letter-spacing: 0.12em;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.6);
+}
+
+#banner #banner-copy {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: #cfd3c4;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.6);
+}
+
+#banner.cleared .overline { color: #9fc39a; }
+
+/* —— 提示 —— */
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%) translateY(6px);
+  margin: 0;
+  padding: 7px 16px;
+  border-radius: 99px;
+  background: rgba(16, 22, 20, 0.8);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: #d5d9cb;
+  opacity: 0;
+  transition: opacity 220ms ease, transform 220ms ease;
+  pointer-events: none;
+  max-width: 82vw;
+  text-align: center;
+}
+
+#toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* —— 开场 —— */
+#start {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(70% 60% at 50% 20%, rgba(58, 74, 66, 0.55), transparent 70%),
+    linear-gradient(160deg, #1b2622 0%, #131a17 70%, #0d1210 100%);
+  transition: opacity 420ms ease, visibility 420ms;
+  z-index: 20;
+}
+
+#start.hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+#start .card {
+  width: min(560px, 100%);
+  padding: clamp(24px, 4vw, 40px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(20, 27, 24, 0.72);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.45);
+}
+
+#start .overline {
+  margin: 0 0 10px;
+  color: var(--gold);
+  font-size: 10px;
+  letter-spacing: 0.4em;
+}
+
+#start h2 {
+  margin: 0;
+  font-size: clamp(30px, 6vw, 44px);
+  letter-spacing: 0.22em;
+  font-weight: 500;
+}
+
+#start .copy {
+  margin: 14px 0 20px;
+  color: #b9c0b2;
+  font-size: 13.5px;
+  line-height: 1.8;
+}
+
+#start .keys {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 7px 18px;
+  margin: 0 0 24px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#start .keys kbd {
+  display: inline-block;
+  min-width: 20px;
+  margin-right: 3px;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #dfdccc;
+  font-size: 10.5px;
+  text-align: center;
+}
+
+#start .actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#start button {
+  padding: 11px 30px;
+  border: 1px solid var(--seal);
+  border-radius: 5px;
+  background: var(--seal);
+  color: #f6f1e4;
+  font: inherit;
+  font-size: 14px;
+  letter-spacing: 0.22em;
+  cursor: pointer;
+  transition: transform 140ms ease, opacity 140ms ease, background 140ms ease;
+}
+
+#start button:hover:not(:disabled) { transform: translateY(-1px); }
+#start button:disabled { opacity: 0.45; cursor: progress; }
+#start button.ghost {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+#loading {
+  margin: 14px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+}
+
+/* —— 死亡 —— */
+#death {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 6px;
+  text-align: center;
+  background: radial-gradient(60% 60% at 50% 50%, rgba(80, 24, 16, 0.5), rgba(8, 10, 9, 0.88));
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 360ms ease, visibility 360ms;
+  pointer-events: none;
+  z-index: 15;
+}
+
+#death.show { opacity: 1; visibility: visible; }
+
+#death h2 {
+  margin: 0;
+  font-size: 40px;
+  letter-spacing: 0.5em;
+  font-weight: 500;
+  color: #e2c9c2;
+}
+
+#death p { margin: 0; color: var(--muted); font-size: 12.5px; letter-spacing: 0.16em; }
+
+/* —— 敌人名牌 / 飘字 —— */
+.enemy-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.enemy-tag span {
+  font-size: 10.5px;
+  color: #e7dcc6;
+  text-shadow: 0 1px 6px #000;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+.enemy-tag i {
+  display: block;
+  width: 44px;
+  height: 3px;
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.enemy-tag b {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: #c46a52;
+  transition: width 120ms linear;
+}
+
+.float-number {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #f0d9a8;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+  will-change: transform, opacity;
+  transform-origin: 0 0;
+}
+
+.float-number.block { color: #b9c8d6; }
+.float-number.heal { color: #a9cf9f; }
+
+/* —— 触屏 —— */
+#touch {
+  position: fixed;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+  z-index: 12;
+}
+
+#touch.show { display: block; }
+
+#stick {
+  position: absolute;
+  left: clamp(18px, 6vw, 42px);
+  bottom: clamp(24px, 8vh, 64px);
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  border: 1px solid rgba(232, 228, 214, 0.24);
+  background: rgba(18, 24, 21, 0.34);
+  touch-action: none;
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+}
+
+#knob {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(232, 228, 214, 0.34);
+  border: 1px solid rgba(232, 228, 214, 0.45);
+  transition: transform 60ms linear;
+}
+
+#touch .pad {
+  position: absolute;
+  right: clamp(16px, 5vw, 34px);
+  bottom: clamp(22px, 7vh, 56px);
+  display: grid;
+  grid-template-columns: repeat(2, 58px);
+  gap: 9px;
+  justify-items: center;
+  align-items: center;
+  pointer-events: auto;
+}
+
+#touch button {
+  border-radius: 50%;
+  border: 1px solid rgba(232, 228, 214, 0.3);
+  background: rgba(24, 32, 28, 0.6);
+  color: #e6e1d2;
+  font: inherit;
+  font-size: 15px;
+  touch-action: none;
+  user-select: none;
+}
+
+#touch button.small { width: 46px; height: 46px; font-size: 12px; }
+#touch-attack { width: 66px; height: 66px; grid-column: 2; grid-row: 2; }
+#touch-jump { grid-column: 1; grid-row: 2; }
+#touch-guard { grid-column: 2; grid-row: 1; }
+#touch-climb { grid-column: 1; grid-row: 1; }
+#touch-weapon { position: absolute; right: 0; bottom: 100%; margin-bottom: 10px; }
+
+@media (max-width: 640px) {
+  .readout { gap: 10px; }
+  .readout div:nth-child(3) { display: none; }
+  /* 竖屏：兵器条让到右上，血条留在左上，两者不再互相压字。 */
+  #weapons { bottom: auto; top: 92px; left: auto; right: 12px; padding: 4px; transform: none; }
+  #weapons .slot { padding: 5px 9px; font-size: 12px; }
+  #weapons .slot kbd { display: none; }
+  .vitals { top: 70px; }
+  #toast { bottom: 236px; }
+  #start .keys { grid-template-columns: repeat(2, 1fr); }
+}

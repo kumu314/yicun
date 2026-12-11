@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
 import { chromium } from "playwright-core";
 
-export async function launchGameBrowser() {
-  const args = process.env.GAME_HARDWARE === "1"
-    ? []
+export async function launchGameBrowser(options = {}) {
+  // 无头默认走 swiftshader（CI 无 GPU）；本地肉眼验收可用 { headless: false } 走真显卡。
+  const headless = options.headless ?? true;
+  const args = process.env.GAME_HARDWARE === "1" || !headless
+    ? ["--no-sandbox", "--disable-dev-shm-usage"]
     : [
         "--no-sandbox",
         "--disable-dev-shm-usage",
@@ -13,7 +15,7 @@ export async function launchGameBrowser() {
   const launch = (path) =>
     chromium.launch({
       ...(path ? { executablePath: path } : {}),
-      headless: true,
+      headless,
       args,
     });
 

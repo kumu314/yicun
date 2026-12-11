@@ -1,0 +1,557 @@
+// 山地模式的世界状态：据点、敌人编组、存档、死亡重生。
+//
+// 关卡不再「切场景」：整座山是一个坐标系，玩家走到哪、打到哪。
+// 六个据点沿上山路布置，清掉一个就地存档；死亡从最后一个已清据点重来。
+//
+// 存档只写 localStorage：原型阶段不动后端，也不碰仓库里的回放/契约。
+
+import type { WeaponId } from "../../contracts/v2/realtime.ts";
+import {
+  makeFighter,
+  pickTarget,
+  launchArrow,
+  stepArrows,
+  stepFighter,
+  startAttack,
+  updateAI,
+  type Arrow,
+  type CombatEvent,
+  type CombatWorld,
+  type Fighter,
+} from "./combat.ts";
+import { makeBody, stepBody } from "./physics.ts";
+import { scatterProps, type Scatter } from "./scatter.ts";
+import {
+  heightAt,
+  inWater,
+  LAKE,
+  raycastTerrain,
+  slopeAt,
+  START,
+  walkableAt,
+  waterDepthAt,
+  WORLD_HALF,
+} from "./terrain.ts";
+
+export const SAVE_KEY = "yicun.mountain.save.v2";
+const SAVE_VERSION = 2;
+
+export type EnemySpec = Readonly<{
+  kind: "spear-guard" | "saber-bandit" | "archer";
+  dx: number;
+  dz: number;
+  hp?: number;
+  boss?: boolean;
+}>;
+
+export type Camp = {
+  id: string;
+  name: string;
+  story: string;
+  x: number;
+  z: number;
+  radius: number;
+  enemies: readonly EnemySpec[];
+  cleared: boolean;
+};
+
+export const CAMPS: readonly Omit<Camp, "cleared">[] = [
+  {
+    id: "foothill",
+    name: "山脚哨卡",
+    story: "两个刀匪把着上山的唯一路口。",
+    x: 0, z: 156, radius: 16,
+    enemies: [
+      { kind: "saber-bandit", dx: 2.4, dz: 1.6 },
+      { kind: "saber-bandit", dx: -2.6, dz: -1.2 },
+    ],
+  },
+  {
+    id: "pine-ambush",
+    name: "松林伏击",
+    story: "松林里埋了绊索，弓手藏在坡上。",
+    x: 24, z: 84, radius: 19,
+    enemies: [
+      { kind: "spear-guard", dx: 3.5, dz: 0.5 },
+      { kind: "spear-guard", dx: -3.2, dz: 2.4 },
+      { kind: "archer", dx: 1.2, dz: -4.2, hp: 70 },
+    ],
+  },
+  {
+    id: "creek-ford",
+    name: "溪谷渡口",
+    story: "过溪只有一条石梁，对岸有人守着。",
+    x: -12, z: 2, radius: 19,
+    enemies: [
+      { kind: "archer", dx: 3.8, dz: -2.4, hp: 70 },
+      { kind: "saber-bandit", dx: -2.2, dz: 2.2 },
+      { kind: "saber-bandit", dx: -4.4, dz: -2.6 },
+    ],
+  },
+  {
+    id: "cliff-pass",
+    name: "断崖隘口",
+    story: "风从崖口灌上来，枪手占了上坡。",
+    x: -32, z: -42, radius: 20,
+    enemies: [
+      { kind: "spear-guard", dx: 2.8, dz: -1.4 },
+      { kind: "spear-guard", dx: -2.4, dz: 2.6 },
+      { kind: "saber-bandit", dx: 4.6, dz: 3.2 },
+    ],
+  },
+  {
+    id: "stockade",
+    name: "寨门",
+    story: "木栅拦住了最后一段路，四个匪徒轮班。",
+    x: 18, z: -92, radius: 22,
+    enemies: [
+      { kind: "spear-guard", dx: 3.2, dz: 2.2, hp: 120 },
+      { kind: "saber-bandit", dx: -3.4, dz: 1.4, hp: 120 },
+      { kind: "archer", dx: 1.4, dz: -4.4, hp: 80 },
+      { kind: "saber-bandit", dx: -1.2, dz: -2.6, hp: 120 },
+    ],
+  },
+  {
+    id: "summit",
+    name: "山顶寨",
+    story: "匪首在山顶等着，最后一战没有退路。",
+    x: 0, z: -148, radius: 26,
+    enemies: [
+      { kind: "spear-guard", dx: 3.6, dz: -2.0, hp: 260, boss: true },
+      { kind: "saber-bandit", dx: -3.8, dz: -1.2, hp: 140 },
+      { kind: "archer", dx: 0.6, dz: -5.2, hp: 90 },
+    ],
+  },
+];
+
+export type Control = Readonly<{
+  forward: number;
+  right: number;
+  sprint: boolean;
+  jump: boolean;
+  climb: boolean;
+  attack: boolean;
+  guard: boolean;
+  aimYaw: number;
+  weapon: WeaponId | null;
+}>;
+
+export type WorldEvent =
+  | CombatEvent
+  | Readonly<{ kind: "camp"; camp: Camp; state: "engaged" | "cleared" }>
+  | Readonly<{ kind: "died" }>
+  | Readonly<{ kind: "respawn" }>
+  | Readonly<{ kind: "saved"; at: number }>
+  | Readonly<{ kind: "message"; text: string }>
+  | Readonly<{ kind: "weapon"; weapon: WeaponId }>;
+
+export type SaveData = Readonly<{
+  version: number;
+  x: number;
+  z: number;
+  hp: number;
+  weapon: WeaponId;
+  cleared: readonly string[];
+  checkpoint: Readonly<{ x: number; z: number }>;
+  playSeconds: number;
+}>;
+
+export type World = Readonly<{
+  player: Fighter;
+  enemies: Fighter[];
+  arrows: Arrow[];
+  camps: Camp[];
+  scatter: Scatter;
+  world: CombatWorld;
+  time: number;
+  checkpoint: Readonly<{ x: number; z: number }>;
+  weapon: WeaponId;
+  /** 当前已进入战斗的据点（用于顶部横幅与音乐）。 */
+  engaged: Camp | null;
+  lastEventText: string;
+  update(dt: number, control: Control): WorldEvent[];
+  setWeapon(weapon: WeaponId): void;
+  save(): boolean;
+  respawn(): void;
+  reset(): void;
+}>;
+
+function makeWorldTerrain(scatter: Scatter): CombatWorld {
+  return {
+    heightAt,
+    slopeAt,
+    walkableAt,
+    waterDepthAt,
+    waterLevel: LAKE.level,
+    blockedAt: scatter.blockedAt,
+    bounds: { minX: -WORLD_HALF + 6, maxX: WORLD_HALF - 6, minZ: -WORLD_HALF + 6, maxZ: WORLD_HALF - 6 },
+    blocksSight(ax, ay, az, bx, by, bz) {
+      return raycastTerrain(ax, ay, az, bx, by, bz) !== null;
+    },
+  };
+}
+
+function spawnPoint(camp: Omit<Camp, "cleared">, spec: EnemySpec) {
+  const baseX = camp.x + spec.dx;
+  const baseZ = camp.z + spec.dz;
+  const candidates = [
+    [baseX, baseZ],
+    [baseX + 2, baseZ],
+    [baseX - 2, baseZ],
+    [baseX, baseZ + 2],
+    [baseX, baseZ - 2],
+    [baseX + 3, baseZ + 2],
+    [baseX - 3, baseZ - 2],
+  ];
+  for (const [x, z] of candidates) {
+    if (Math.abs(x) > WORLD_HALF - 8 || Math.abs(z) > WORLD_HALF - 8) continue;
+    if (walkableAt(x, z) && !inWater(x, z)) return { x, z, y: heightAt(x, z) };
+  }
+  return { x: baseX, z: baseZ, y: heightAt(baseX, baseZ) };
+}
+
+function weaponOf(kind: EnemySpec["kind"]): WeaponId {
+  if (kind === "spear-guard") return "spear";
+  if (kind === "archer") return "bow";
+  return "sword";
+}
+
+function readSave(): SaveData | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as SaveData;
+    if (data.version !== SAVE_VERSION) return null;
+    if (!Number.isFinite(data.x) || !Number.isFinite(data.z)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function loadSave(): SaveData | null {
+  return readSave();
+}
+
+export function createWorld(save: SaveData | null = readSave()): World {
+  const camps: Camp[] = CAMPS.map((camp) => ({
+    ...camp,
+    cleared: save ? save.cleared.includes(camp.id) : false,
+  }));
+  // 出生点留一块空地：一睁眼先看见主峰，而不是先撞上一堵树墙。
+  const clearings = [
+    ...CAMPS.map((camp) => ({ x: camp.x, z: camp.z, radius: camp.radius * 0.42 })),
+    { x: START.x, z: START.z, radius: 13 },
+  ];
+  const scatter = scatterProps(clearings);
+  const terrain = makeWorldTerrain(scatter);
+
+  const startX = save?.x ?? START.x;
+  const startZ = save?.z ?? START.z;
+  const startY = heightAt(startX, startZ);
+  const player = makeFighter({
+    id: "player",
+    name: "旅人",
+    team: "player",
+    x: startX, z: startZ, y: startY,
+    weapon: save?.weapon ?? "sword",
+    hp: 100,
+    aggro: 999,
+    yaw: Math.PI,
+  });
+  player.body = makeBody(startX, startY, startZ, 100);
+  player.hp = save ? Math.max(20, save.hp) : 100;
+  player.body.hp = player.hp;
+
+  const enemies: Fighter[] = [];
+  let seq = 0;
+  for (const camp of camps) {
+    if (camp.cleared) continue;
+    for (const spec of camp.enemies) {
+      const point = spawnPoint(camp, spec);
+      const enemy = makeFighter({
+        id: `${camp.id}-${seq++}`,
+        name: spec.kind === "archer" ? "弓手" : spec.kind === "spear-guard" ? "枪手" : "刀匪",
+        team: "bandit",
+        x: point.x, z: point.z, y: point.y,
+        weapon: weaponOf(spec.kind),
+        hp: spec.hp ?? 100,
+        boss: spec.boss,
+        damageScale: spec.boss ? 0.7 : 0.4,
+        aggro: camp.radius + 10,
+      });
+      enemy.home = { x: camp.x, z: camp.z };
+      enemies.push(enemy);
+    }
+  }
+
+  const state = {
+    player,
+    enemies,
+    arrows: [] as Arrow[],
+    camps,
+    scatter,
+    world: terrain,
+    time: 0,
+    checkpoint: save?.checkpoint ?? { x: START.x, z: START.z },
+    weapon: (save?.weapon ?? "sword") as WeaponId,
+    engaged: null as Camp | null,
+    lastEventText: "",
+    saveTimer: 0,
+    arrowSeq: 0,
+    died: false,
+    diedAt: undefined as number | undefined,
+  };
+
+  const api: World = {
+    get player() {
+      return player;
+    },
+    get enemies() {
+      return enemies;
+    },
+    get arrows() {
+      return state.arrows;
+    },
+    get camps() {
+      return camps;
+    },
+    get scatter() {
+      return scatter;
+    },
+    get world() {
+      return terrain;
+    },
+    get time() {
+      return state.time;
+    },
+    get checkpoint() {
+      return state.checkpoint;
+    },
+    get weapon() {
+      return state.weapon;
+    },
+    get engaged() {
+      return state.engaged;
+    },
+    get lastEventText() {
+      return state.lastEventText;
+    },
+    update(dt, control) {
+      const events: WorldEvent[] = [];
+      const combat: CombatEvent[] = [];
+      state.time += dt;
+      state.saveTimer += dt;
+
+      if (control.weapon && control.weapon !== state.weapon) {
+        state.weapon = control.weapon;
+        player.weapon = control.weapon;
+        player.phase = "idle";
+        player.timer = 0;
+        player.cooldown = 0.2;
+        events.push({ kind: "weapon", weapon: control.weapon });
+      }
+
+      // —— 玩家移动 ——
+      if (!player.dead) {
+        const input = {
+          forward: control.forward,
+          right: control.right,
+          yaw: control.aimYaw,
+          jump: control.jump,
+          climb: control.climb,
+          sprint: control.sprint,
+        };
+        const bodyEvents = stepBody(player.body, input, terrain, dt);
+        for (const event of bodyEvents) {
+          if (event.kind === "landed" && event.damage > 0) {
+            player.hp = Math.max(0, player.hp - event.damage);
+            events.push({ kind: "message", text: `坠落 ${event.drop.toFixed(1)} m，伤 ${Math.round(event.damage)}` });
+          }
+          if (event.kind === "entered-water") events.push({ kind: "message", text: "入水：WASD 游泳，空格可扒岸" });
+        }
+
+        const moving = Math.hypot(player.body.vx, player.body.vz) > 0.4;
+        if (control.attack || control.guard || player.phase !== "idle") {
+          player.yaw = control.aimYaw;
+        } else if (moving) {
+          const target = Math.atan2(player.body.vx, player.body.vz);
+          player.yaw = turn(player.yaw, target, 10 * dt);
+        }
+        player.guard = control.guard && player.phase === "idle";
+
+        if (control.attack && player.phase === "idle") {
+          startAttack(player, control.aimYaw);
+        }
+      }
+      player.body.hp = player.hp;
+
+      // —— 战斗者与箭矢 ——
+      for (const enemy of enemies) {
+        if (enemy.dead) continue;
+        if (Math.hypot(enemy.body.x - player.body.x, enemy.body.z - player.body.z) > 70) continue;
+        stepFighter(enemy, [player, ...enemies], terrain, dt, combat);
+        updateAI(enemy, player, [player, ...enemies], terrain, dt, combat);
+      }
+      stepFighter(player, [player, ...enemies], terrain, dt, combat);
+      stepArrows(state.arrows, [player, ...enemies], terrain, dt, combat);
+
+      for (const event of combat) {
+        if (event.kind !== "shot") continue;
+        const owner = event.owner === player.id ? player : enemies.find((e) => e.id === event.owner);
+        if (!owner) continue;
+        const target = pickTarget(owner, [player, ...enemies], terrain);
+        let aim: { x: number; y: number; z: number };
+        if (target) {
+          aim = { x: target.body.x, y: target.body.y + 1.05, z: target.body.z };
+        } else {
+          aim = {
+            x: owner.body.x + Math.sin(owner.yaw) * 14,
+            y: owner.body.y + 1.2,
+            z: owner.body.z + Math.cos(owner.yaw) * 14,
+          };
+        }
+        state.arrows.push(launchArrow(`arrow-${state.arrowSeq++}`, owner, aim, 24 * owner.damageScale));
+      }
+      for (const event of combat) events.push(event);
+
+      // —— 据点触发与清剿 ——
+      let nearCamp: Camp | null = null;
+      for (const camp of camps) {
+        if (camp.cleared) continue;
+        const d = Math.hypot(player.body.x - camp.x, player.body.z - camp.z);
+        const alive = enemies.some((e) => e.id.startsWith(camp.id + "-") && !e.dead);
+        if (d < camp.radius) {
+          nearCamp = camp;
+          if (alive && state.engaged !== camp) {
+            state.engaged = camp;
+            events.push({ kind: "camp", camp, state: "engaged" });
+          }
+        }
+        // 收官判定比触发放宽 6 m：最后一刀常常把敌人推倒在圈外，不该因为差半步就白打。
+        if (!alive && d < camp.radius + 6) {
+          camp.cleared = true;
+          state.engaged = null;
+          state.checkpoint = { x: camp.x, z: camp.z };
+          player.hp = Math.min(player.maxHp, player.hp + 25);
+          events.push({ kind: "camp", camp, state: "cleared" });
+          api.save();
+        }
+      }
+      if (!nearCamp) state.engaged = null;
+
+      // —— 死亡与重生 ——
+      if (player.hp <= 0 && !state.died) {
+        state.died = true;
+        events.push({ kind: "died" });
+      }
+      if (state.died) {
+        // 保持镜头 0.8 s，然后回到检查点。
+        if (state.diedAt === undefined) state.diedAt = state.time;
+        if (state.time - state.diedAt > 0.9) {
+          api.respawn();
+          state.died = false;
+          state.diedAt = undefined;
+          events.push({ kind: "respawn" });
+        }
+      }
+
+      // —— 自动存档 ——
+      if (state.saveTimer > 20) {
+        state.saveTimer = 0;
+        if (api.save()) events.push({ kind: "saved", at: state.time });
+      }
+
+      if (events.length) {
+        const last = events[events.length - 1];
+        if (last.kind === "message") state.lastEventText = last.text;
+      }
+      return events;
+    },
+    setWeapon(weapon) {
+      state.weapon = weapon;
+      player.weapon = weapon;
+    },
+    save() {
+      if (typeof localStorage === "undefined") return false;
+      if (player.dead || player.hp <= 0) return false;
+      const data: SaveData = {
+        version: SAVE_VERSION,
+        x: player.body.x,
+        z: player.body.z,
+        hp: Math.round(player.hp),
+        weapon: state.weapon,
+        cleared: camps.filter((c) => c.cleared).map((c) => c.id),
+        checkpoint: state.checkpoint,
+        playSeconds: Math.round(state.time),
+      };
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    respawn() {
+      const x = state.checkpoint.x;
+      const z = state.checkpoint.z;
+      player.hp = player.maxHp;
+      player.dead = false;
+      player.phase = "idle";
+      player.timer = 0;
+      player.cooldown = 0;
+      player.body = makeBody(x, heightAt(x, z), z, player.maxHp);
+      player.body.radius = 0.3;
+      // 未清掉的据点全部复原：死亡要有代价，但不能把已清的战果清零。
+      enemies.length = 0;
+      let seq = 0;
+      for (const camp of camps) {
+        if (camp.cleared) continue;
+        for (const spec of camp.enemies) {
+          const point = spawnPoint(camp, spec);
+          const enemy = makeFighter({
+            id: `${camp.id}-${seq++}`,
+            name: spec.kind === "archer" ? "弓手" : spec.kind === "spear-guard" ? "枪手" : "刀匪",
+            team: "bandit",
+            x: point.x, z: point.z, y: point.y,
+            weapon: weaponOf(spec.kind),
+            hp: spec.hp ?? 100,
+            boss: spec.boss,
+            damageScale: spec.boss ? 0.7 : 0.4,
+            aggro: camp.radius + 10,
+          });
+          enemy.home = { x: camp.x, z: camp.z };
+          enemies.push(enemy);
+        }
+      }
+      state.arrows.length = 0;
+      state.engaged = null;
+    },
+    reset() {
+      try {
+        localStorage.removeItem(SAVE_KEY);
+      } catch {
+        // 忽略：隐私模式下 localStorage 会抛错，重置内存状态仍然有效。
+      }
+      const x = START.x;
+      const z = START.z;
+      state.checkpoint = { x, z };
+      player.hp = player.maxHp;
+      player.dead = false;
+      player.body = makeBody(x, heightAt(x, z), z, player.maxHp);
+      for (const camp of camps) camp.cleared = false;
+      state.weapon = "sword";
+      player.weapon = "sword";
+      api.respawn();
+    },
+  };
+  return api;
+}
+
+function turn(from: number, to: number, maxStep: number) {
+  let gap = to - from;
+  while (gap > Math.PI) gap -= Math.PI * 2;
+  while (gap < -Math.PI) gap += Math.PI * 2;
+  return from + Math.sign(gap) * Math.min(Math.abs(gap), maxStep);
+}
