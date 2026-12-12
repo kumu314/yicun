@@ -46,36 +46,45 @@
 - 敌人只在确实拉开 14 m 以上才回血，玩家在 6 s 后以 3 hp/s 缓慢回复，据点回 25 hp。
 - 追出据点 2 m 即回头（`leash = radius + 2`），玩家可以退到圈外喘气。
 
+### 敌人绕行
+
+`walkFighter` 每帧比较「想走的距离」和「实际走出的距离」：连续 0.28 s 走不动，就按地形挑一侧沿切线绕 0.85 s（能走加分、有树石扣分、上坡扣分）；同一处再卡住就换另一侧。这样敌人不会在陡坎、树干、木栅前拿胸口顶石头，而是自己找坡道上去。
+
+## 据点地标
+
+每个据点有一根 4.2 m 旗杆、一面按据点配色的旗、一座石火盆（火炭自发光）；寨门额外用两柱一梁加两列矮栅拼出一道门，立在玩家上山的那一侧。全部是程序化几何，不引入外部 GLB，栅栏合并成一个网格（6 个据点共 25 个网格）。
+
+
 ## 验收记录
 
 本地 dev server：`npm run dev -- --port 5391`，页面 `/mountain.html`。
 
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
-| 纯逻辑 | `node test/mountain/logic.mjs` | 34 项全绿（地形/物理/战斗/AI/存档） |
+| 纯逻辑 | `node test/mountain/logic.mjs` | 35 项全绿（地形/物理/战斗/AI 绕行/存档） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
 | 构建 | `npm run build` | 通过，`dist/mountain.html` 2.99 MB（gzip 743 kB） |
-| 渲染冒烟 | `MOUNTAIN_HEADED=1 node scripts/mountain-check.mjs` | 通过：16 敌人 / 6 据点 / 1841 道具 / 254 网格，移动 7.65 m，零报错 |
+| 渲染冒烟 | `MOUNTAIN_HEADED=1 node scripts/mountain-check.mjs` | 通过：16 敌人 / 6 据点 / 1841 道具，移动 7.65 m，零报错 |
 | 湖泊 | `probe-lake4.mjs` | 全周岸线 72/72 可走，入水即游泳，能自行上岸 |
-| 全山通关 | `MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs` | 从山脚 reset 起跑，六据点全部清完，两次独立跑分别为 1 次和 2 次死亡，零报错 |
+| 全山通关 | `MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs` | 从山脚 reset 起跑，六据点全部清完；三次独立跑分别为 1、2、0 次死亡，零报错 |
 | 手机 | 390 × 844 + `hasTouch` | 摇杆推进 13.84 m、触屏出手、守/跳/攀/换均生效，HUD 不重叠 |
 | 存档 | 清据点 → 死亡 → 重开 | 「继续上次」恢复位置/据点/血量 |
 
 全山探针（`scripts/mountain-campaign.mjs`）一次连续跑完的实测轨迹：
 
 ```
-foothill    CLEARED hp=98  deaths=0
-pine-ambush CLEARED hp=38  deaths=2
-creek-ford  CLEARED hp=75  deaths=0
-cliff-pass  CLEARED hp=48  deaths=0
-stockade    CLEARED hp=84  deaths=0
-summit      CLEARED hp=96  deaths=0
-end: missing=- deaths=2
+foothill    CLEARED hp=100 deaths=0
+pine-ambush CLEARED hp=53  deaths=0
+creek-ford  CLEARED hp=91  deaths=0
+cliff-pass  CLEARED hp=76  deaths=0
+stockade    CLEARED hp=83  deaths=0
+summit      CLEARED hp=68  deaths=0
+end: missing=- deaths=0
 ```
 
 ## 已知限制
 
-- 敌人没有寻路，遇到陡坎、树干、木栅会顶住；玩家绕过去即可，探针靠侧移脱困。
+- 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
 - 一次攀爬在 46° 以上陡坡只能上约 4.6 m（体力 100、消耗 16/s），掉下崖必须沿山路绕回。
 - 没有音效、任务、对话；据点清除只有一行 HUD 文本。
 - 性能只在开发机 headed 下短时看过，没做长时间帧率压测。
@@ -83,7 +92,9 @@ end: missing=- deaths=2
 
 ## 下一步（若继续）
 
-1. 敌人加一次「沿等高线绕行」的简易寻路，减少卡坡。
-2. 据点做成可辨认的地标（旗、火堆、木栅），现在只有数值上的据点。
-3. 决定是否把 `engine/` 的武器表与山地共用，还是各自维护。
+1. 决定是否把 `engine/` 的武器表与山地共用，还是各自维护。
+2. 据点清掉之后换成己方旗帜，现在旗色不随战况变。
+3. 敌人绕行只做局部切线，长断崖仍会放弃；要更远的追击需要一张导航图。
 4. 真机（iOS Safari / Android Chrome）各跑一遍触屏。
+
+

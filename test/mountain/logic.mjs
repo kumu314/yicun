@@ -396,6 +396,31 @@ test("高差吃掉水平射程时，敌人会贴上来而不是原地空挥", ()
   assert.ok(attackedAt <= reach + 0.05, `出手距离 ${attackedAt.toFixed(2)} 应在射程 ${reach.toFixed(2)} 内`);
 });
 
+test("撞上陡坎的敌人会沿等高线绕上去，而不是原地顶", () => {
+  const world = realWorld();
+  // (-90,-180) 到 (-78,-180) 是一条 12 m 内抬升 11 m 的陡坎：直线走不上去。
+  const ax = -90;
+  const az = -180;
+  const bx = -78;
+  const bz = -180;
+  const player = makeFighter({ id: "p", team: "player", x: bx, z: bz, y: heightAt(bx, bz), weapon: "spear" });
+  const foe = makeFighter({ id: "e", team: "bandit", x: ax, z: az, y: heightAt(ax, az), weapon: "sword", aggro: 18, leash: 22 });
+  const d0 = Math.hypot(bx - ax, bz - az);
+  const ux = (bx - ax) / d0;
+  const uz = (bz - az) / d0;
+  let maxOff = 0;
+  for (let i = 0; i < 600; i++) {
+    updateAI(foe, player, [player, foe], world, 1 / 60, []);
+    const cross = Math.abs((foe.body.x - ax) * uz - (foe.body.z - az) * ux);
+    if (cross > maxOff) maxOff = cross;
+  }
+  const left = Math.hypot(player.body.x - foe.body.x, player.body.z - foe.body.z);
+  assert.ok(maxOff > 2.5, `应该横向绕开坎，实际最大偏离 ${maxOff.toFixed(1)} m`);
+  assert.ok(left < d0 * 0.7, `十秒内应明显靠近，实际 ${d0.toFixed(1)} → ${left.toFixed(1)} m`);
+  assert.ok(foe.body.y > heightAt(ax, az) + 4, `应该爬上去了，实际只到 ${foe.body.y.toFixed(1)} m`);
+  assert.ok(foe.detourCount > 0, "绕行计数应被触发");
+});
+
 test("敌人只在真脱战时回血，玩家在旁边时不会偷偷回满", () => {
   const world = realWorld();
   const player = makeFighter({ id: "p", team: "player", x: 0, z: 156, y: heightAt(0, 156), weapon: "spear" });

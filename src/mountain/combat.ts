@@ -13,6 +13,7 @@ import { weapons } from "../engine/weapons.ts";
 import {
   BODY_RADIUS,
   type Body,
+  WALK_SPEED,
   makeBody,
   stepBody,
   type TerrainWorld,
@@ -47,6 +48,12 @@ export type Fighter = {
   wander: number;
   strafe: number;
   lastHitAt: number;
+  /** 想走却没走动的时间（秒）：攒够就沿等高线绕一段，别在陡坎前原地磨。 */
+  stall: number;
+  /** 绕行剩余时间（秒）；> 0 时朝向改成切线方向。 */
+  detour: number;
+  detourSign: 1 | -1;
+  detourCount: number;
 };
 
 export type Arrow = {
@@ -132,6 +139,10 @@ export function makeFighter(input: {
     wander: 0,
     strafe: input.id.length % 2 === 0 ? 1 : -1,
     lastHitAt: -99,
+    stall: 0,
+    detour: 0,
+    detourSign: 1,
+    detourCount: 0,
   };
 }
 
@@ -397,6 +408,8 @@ export function pickTarget(
 
 // —— 敌人 AI ——
 const AI_TURN = 4.5; // 弧度/秒
+/** 卡住时的绕行夹角（约 66°）：贴着障碍物侧移，而不是掉头往回走。 */
+const DETOUR_ANGLE = 1.15;
 
 export function updateAI(
   f: Fighter,
@@ -423,6 +436,9 @@ export function updateAI(
     f.ai = "return";
     if (Math.hypot(f.home.x - f.body.x, f.home.z - f.body.z) > 1.6) {
       walkFighter(f, f.home, world, dt, 0.55);
+    } else {
+      f.detour = 0;
+      f.detourCount = 0;
     }
     f.guard = false;
     return;
@@ -469,6 +485,8 @@ export function updateAI(
 
   if (distance < reach * 0.95 && !blockingSight && f.phase === "idle" && f.cooldown <= 0) {
     f.guard = false;
+    f.detour = 0;
+    f.detourCount = 0;
     startAttack(f, yawTo);
   } else if (f.phase === "windup" && distance > reach * 1.05) {
     // 起手后玩家跑出射程：不追着结算，收招。
@@ -503,7 +521,16 @@ function walkFighter(
   const dz = target.z - f.body.z;
   const d = Math.hypot(dx, dz);
   if (d < 0.08) return;
-  const yaw = Math.atan2(dx, dz);
+  const desired = Math.atan2(dx, dz);
+
+  let yaw = desired;
+  if (f.detour > 0) {
+    f.detour = Math.max(0, f.detour - dt);
+    yaw = desired + f.detourSign * DETOUR_ANGLE;
+  }
+
+  const bx = f.body.x;
+  const bz = f.body.z;
   const input = {
     forward: Math.min(1, scale),
     right: 0,
@@ -514,6 +541,39 @@ function walkFighter(
   };
   stepBody(f.body, input, world, dt);
   turnTo(f, yaw, dt);
+
+  // 卡住判定：想走却没走出去。陡坎、树干、木栅都会这样顶住。
+  // 攒够 0.28 s 就沿切线绕 0.85 s，而不是继续拿胸口顶石头。
+  const moved = Math.hypot(f.body.x - bx, f.body.z - bz);
+  const want = Math.min(1, scale) * WALK_SPEED * dt;
+  if (moved < want * 0.35) f.stall += dt;
+  else f.stall = Math.max(0, f.stall - dt * 2);
+  if (f.stall > 0.28 && f.detour <= 0) {
+    f.detourSign = f.detourCount === 0 ? detourSide(f, desired, world) : (-f.detourSign as 1 | -1);
+    f.detourCount++;
+    f.detour = 0.85;
+    f.stall = 0;
+  }
+}
+
+/** 往哪边绕：先按地形挑（能走、下坡优先），走不通再换边。 */
+function detourSide(f: Fighter, desired: number, world: CombatWorld) {
+  let best: 1 | -1 = 1;
+  let bestScore = -Infinity;
+  for (const sign of [1, -1] as const) {
+    const a = desired + sign * DETOUR_ANGLE;
+    const px = f.body.x + Math.sin(a) * 2.4;
+    const pz = f.body.z + Math.cos(a) * 2.4;
+    // 能走 +10；有树/石头 −40；上坡每米扣 2.4（下山绕路比爬坎快）。
+    let score = world.walkableAt(px, pz) ? 10 : 0;
+    if (world.blockedAt?.(px, pz, BODY_RADIUS)) score -= 40;
+    score -= (world.heightAt(px, pz) - f.body.y) * 2.4;
+    if (score > bestScore) {
+      bestScore = score;
+      best = sign;
+    }
+  }
+  return best;
 }
 
 // —— 供 UI 用的伤害/名字表 ——
