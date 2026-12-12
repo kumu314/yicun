@@ -278,8 +278,10 @@ export function createWorld(save: SaveData | null = readSave()): World {
         weapon: weaponOf(spec.kind),
         hp: spec.hp ?? 100,
         boss: spec.boss,
-        damageScale: spec.boss ? 0.7 : 0.4,
+        damageScale: spec.boss ? 0.66 : 0.34,
         aggro: camp.radius + 10,
+        // 追出据点 2 m 就回头：玩家退到圈外能脱战回血，而不是被一路追杀到山脚。
+        leash: camp.radius + 2,
       });
       enemy.home = { x: camp.x, z: camp.z };
       enemies.push(enemy);
@@ -518,8 +520,9 @@ export function createWorld(save: SaveData | null = readSave()): World {
             weapon: weaponOf(spec.kind),
             hp: spec.hp ?? 100,
             boss: spec.boss,
-            damageScale: spec.boss ? 0.7 : 0.4,
+            damageScale: spec.boss ? 0.66 : 0.34,
             aggro: camp.radius + 10,
+            leash: camp.radius + 2,
           });
           enemy.home = { x: camp.x, z: camp.z };
           enemies.push(enemy);
