@@ -466,6 +466,97 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     }
   }
 
+  // —— 据点地标：旗杆 + 火盆；寨门再补一道栅栏 ——
+  // 据点位置来自 world，不在这里重算；只负责让它「看得见」。
+  const FLAG_COLORS: Record<string, string> = {
+    foothill: "#A8452F",
+    "pine-ambush": "#6B7A3A",
+    "creek-ford": "#3A6B7A",
+    "cliff-pass": "#6E5B7A",
+    stockade: "#8A5A2B",
+    summit: "#C8A23C",
+  };
+  const flags: { pivot: TransformNode; phase: number }[] = [];
+
+  function markMaterial(name: string, hex: string, glow = 0) {
+    const mat = new StandardMaterial(name, scene);
+    const color = Color3.FromHexString(hex);
+    mat.diffuseColor = color;
+    mat.specularColor = Color3.Black();
+    if (glow) mat.emissiveColor = color.scale(glow);
+    return mat;
+  }
+
+  function campMarks(camps: World["camps"]) {
+    const wood = markMaterial("mark-wood", "#4a3d30");
+    const stone = markMaterial("mark-stone", "#5a5750");
+    const ember = markMaterial("mark-ember", "#e8702a", 0.9);
+
+    for (const camp of camps) {
+      const px = camp.x - 2.8;
+      const pz = camp.z + 2.2;
+      const base = heightAt(px, pz);
+      const pole = CreateBox("camp-pole", { width: 0.14, height: 4.2, depth: 0.14 }, scene);
+      pole.position.set(px, base + 2.1, pz);
+      pole.material = wood;
+      pole.isPickable = false;
+
+      // 旗面挂在杆顶的枢轴上，渲染时按时间轻轻摆一下。
+      const pivot = new TransformNode(`camp-flag-${camp.id}`, scene);
+      pivot.position.set(px, base + 3.7, pz);
+      const cloth = CreateBox("camp-cloth", { width: 1.5, height: 0.82, depth: 0.05 }, scene);
+      cloth.position.set(0.82, -0.1, 0);
+      cloth.material = markMaterial(`flag-${camp.id}`, FLAG_COLORS[camp.id] ?? "#A8452F", 0.42);
+      cloth.parent = pivot;
+      cloth.isPickable = false;
+      flags.push({ pivot, phase: camp.x * 0.13 + camp.z * 0.07 });
+
+      const fx = camp.x + 2.4;
+      const fz = camp.z - 1.6;
+      const fireBase = heightAt(fx, fz);
+      const pan = CreateBox("camp-brazier", { width: 0.8, height: 0.5, depth: 0.8 }, scene);
+      pan.position.set(fx, fireBase + 0.25, fz);
+      pan.material = stone;
+      pan.isPickable = false;
+      const glow = CreateSphere("camp-ember", { diameter: 0.5, segments: 6 }, scene);
+      glow.position.set(fx, fireBase + 0.52, fz);
+      glow.material = ember;
+      glow.isPickable = false;
+    }
+
+    // 寨门：两根门柱 + 横梁 + 两侧矮栅，立在南面（玩家上山的方向）。
+    const gate = camps.find((c) => c.id === "stockade");
+    if (!gate) return;
+    const parts: Mesh[] = [];
+    const gz = gate.z + 6.2;
+    const stake = (x: number, z: number, w: number, h: number) => {
+      const box = CreateBox("stake", { width: w, height: h, depth: w }, scene);
+      box.position.set(x, heightAt(x, z) + h / 2, z);
+      parts.push(box);
+    };
+    // 横梁压在两柱顶上：柱子各自从地面长到梁底，坡地上一长一短，但不会露出断口。
+    const postX = 2.1;
+    const leftBase = heightAt(gate.x - postX, gz);
+    const rightBase = heightAt(gate.x + postX, gz);
+    const beamY = Math.max(leftBase, rightBase) + 3.2;
+    stake(gate.x - postX, gz, 0.36, beamY - leftBase);
+    stake(gate.x + postX, gz, 0.36, beamY - rightBase);
+    for (const side of [-1, 1]) {
+      for (let i = 1; i <= 4; i++) {
+        stake(gate.x + side * (postX + i * 1.05), gz - i * 0.12, 0.28, 1.9 - i * 0.12);
+      }
+    }
+    const beam = CreateBox("gate-beam", { width: 5.4, height: 0.28, depth: 0.32 }, scene);
+    beam.position.set(gate.x, beamY + 0.14, gz);
+    parts.push(beam);
+    const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, true);
+    if (merged) {
+      merged.name = "stockade-gate";
+      merged.material = wood;
+      merged.isPickable = false;
+    }
+  }
+
   // —— 人物 ——
   const art = await loadActors(scene);
   const shadowMat = new StandardMaterial("contact", scene);
@@ -666,7 +757,11 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   function render(world: World, view: View, dt: number) {
     if (!planted) {
       plant(world.scatter);
+      campMarks(world.camps);
       planted = true;
+    }
+    for (const flag of flags) {
+      flag.pivot.rotation.y = Math.sin(world.time * 1.7 + flag.phase) * 0.16;
     }
     const player = world.player;
     const seen = new Set<string>();
@@ -766,3 +861,5 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     },
   };
 }
+
+
