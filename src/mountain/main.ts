@@ -5,7 +5,7 @@
 
 import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import { createRenderer } from "./render.ts";
-import { LAKE, START, heightAt } from "./terrain.ts";
+import { LAKE, START, heightAt, pathSamples } from "./terrain.ts";
 import { createWorld, loadSave, type Camp, type World, type WorldEvent } from "./world.ts";
 
 const STEP = 1 / 60;
@@ -448,6 +448,8 @@ Object.assign(window, {
       const b = world.player.body;
       yaw = Math.atan2(x - b.x, z - b.z);
     },
+    /** 验收脚本用：上山路采样点。卡在崖下时按它绕回能走的地方，和真人找路一致。 */
+    get path() { return pathSamples; },
   },
 });
 

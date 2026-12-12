@@ -2,7 +2,7 @@
 //
 // 目标是「最大程度符合物理现实」，所以这里不用游戏里常见的「贴地滑板」：
 //   - 重力 9.81 m/s²，跳起 1.15 m（初速 4.75 m/s），落体按真实抛物线；
-//   - 坡度 > 43° 走不上去，43°–78° 只能按住攀爬键慢慢上，且消耗体力；
+//   - 坡度 > 46° 走不上去，46°–78° 只能按住攀爬键慢慢上，且消耗体力；
 //   - 陡坡下行会加速、浅水涉水减速、深水改为游泳（浮力把人托到胸口）；
 //   - 离地 5 m 以上落地会受伤，超过 12 m 基本致命。
 //
@@ -18,8 +18,9 @@ export const SWIM_SPEED = 2.1;
 export const CLIMB_SPEED = 1.35;
 export const JUMP_SPEED = 4.75;
 export const STEP_UP = 0.5;
-export const MAX_WALK_SLOPE = (43 * Math.PI) / 180;
-export const MAX_CLIMB_SLOPE = (78 * Math.PI) / 180;
+// 坡度阈值是地形的一部分，从 terrain 引，避免两处各写一份慢慢漂移。
+import { MAX_WALK_SLOPE, MAX_CLIMB_SLOPE } from "./terrain.ts";
+export { MAX_WALK_SLOPE, MAX_CLIMB_SLOPE };
 /** 落体超过这个高度才开始结算摔伤（米）。 */
 export const SAFE_FALL = 5;
 export const FALL_DAMAGE_PER_M = 7.5;
@@ -164,13 +165,18 @@ export function stepBody(body: Body, input: Input, world: TerrainWorld, dt: numb
   const wish = wishDirection(input);
   const slope = world.slopeAt(body.x, body.z);
   const steep = slope > MAX_WALK_SLOPE;
-  const canClimb = input.climb && body.stamina > 0 && slope > MAX_WALK_SLOPE && slope < MAX_CLIMB_SLOPE;
-  body.climbing = canClimb && !body.swimming;
+  // 「按着攀爬键」和「此刻正在爬」要分开：站在坡脚平地按住攀爬键，
+  // 也得能迈出第一步，否则第一格陡坡永远踩不上去。
+  const climbHeld = input.climb && body.stamina > 0 && !body.swimming;
+  const canClimb = climbHeld && slope > MAX_WALK_SLOPE && slope < MAX_CLIMB_SLOPE;
+  body.climbing = canClimb;
 
   let speed: number;
   if (body.swimming) speed = SWIM_SPEED;
   else if (body.climbing) speed = CLIMB_SPEED * 0.55;
-  else if (steep) speed = 0;
+  // 站在陡坡上不把人钉死：允许贴地横切与下坡，只是速度砍半。
+  // 能不能往上迈由下面 tryMove 按落点坡度决定。
+  else if (steep) speed = WALK_SPEED * 0.45;
   else if (input.sprint && input.forward > 0) speed = SPRINT_SPEED;
   else speed = WALK_SPEED;
 
@@ -199,13 +205,21 @@ export function stepBody(body: Body, input: Input, world: TerrainWorld, dt: numb
     const rise = ground - body.y;
     const run = Math.hypot(nx - body.x, nz - body.z);
     if (run < 1e-9) return false;
-    const moveSlope = Math.atan2(Math.max(0, rise), run);
     if (body.grounded && !body.swimming) {
-      // 台阶：<= 0.5 m 可以直接迈上去；超过 0.5 m 且坡度超过可走线就拒绝。
-      if (rise > STEP_UP && moveSlope > MAX_WALK_SLOPE) {
-        if (!body.climbing) return false;
+      const destSlope = world.slopeAt(nx, nz);
+      // 逐步的真实纵坡（tan）。不能用「每帧抬升多少米」判，否则帧率越小越能偷爬。
+      const grade = rise / run;
+      const mantle = rise > 0 && rise <= STEP_UP && destSlope <= MAX_WALK_SLOPE;
+      if (!climbHeld) {
+        // 落点本身是陡坡：只准横切或下坡，往上迈要按攀爬键。
+        // 老规则是「当前所在格陡 -> speed = 0」，一旦被撞上陡坡就整个人钉死。
+        if (destSlope > MAX_WALK_SLOPE && grade > 0.12) return false;
+        // 缓坡上的高坎（> 0.5 m）要攀爬，矮台阶可以直接迈。
+        if (rise > STEP_UP) return false;
+      } else if (grade > Math.tan(MAX_CLIMB_SLOPE) && !mantle) {
+        // 攀爬：78° 以内能上，再陡就只能靠台阶边缘翻上去。
+        return false;
       }
-      if (moveSlope > MAX_CLIMB_SLOPE) return false;
     } else if (body.swimming) {
       // 水里只有岸壁高于水面 +1 m 才挡人。
       if (ground > world.waterLevel + 1.0) return false;
@@ -312,4 +326,3 @@ export function walkToward(
   }
   return distance;
 }
-

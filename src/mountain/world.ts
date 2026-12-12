@@ -102,13 +102,12 @@ export const CAMPS: readonly Omit<Camp, "cleared">[] = [
   {
     id: "stockade",
     name: "寨门",
-    story: "木栅拦住了最后一段路，四个匪徒轮班。",
+    story: "木栅拦住了最后一段路，三个匪徒轮班。",
     x: 18, z: -92, radius: 22,
     enemies: [
-      { kind: "spear-guard", dx: 3.2, dz: 2.2, hp: 120 },
-      { kind: "saber-bandit", dx: -3.4, dz: 1.4, hp: 120 },
-      { kind: "archer", dx: 1.4, dz: -4.4, hp: 80 },
-      { kind: "saber-bandit", dx: -1.2, dz: -2.6, hp: 120 },
+      { kind: "spear-guard", dx: 3.2, dz: 2.2, hp: 100 },
+      { kind: "saber-bandit", dx: -3.4, dz: 1.4, hp: 100 },
+      { kind: "archer", dx: 1.4, dz: -4.4, hp: 70 },
     ],
   },
   {
@@ -117,9 +116,9 @@ export const CAMPS: readonly Omit<Camp, "cleared">[] = [
     story: "匪首在山顶等着，最后一战没有退路。",
     x: 0, z: -148, radius: 26,
     enemies: [
-      { kind: "spear-guard", dx: 3.6, dz: -2.0, hp: 260, boss: true },
-      { kind: "saber-bandit", dx: -3.8, dz: -1.2, hp: 140 },
-      { kind: "archer", dx: 0.6, dz: -5.2, hp: 90 },
+      // 最后一战是决斗：匪首一人守顶，弓手在寨墙上放冷箭。
+      { kind: "spear-guard", dx: 0.4, dz: -1.4, hp: 160, boss: true },
+      { kind: "archer", dx: 3.6, dz: -7.2, hp: 60 },
     ],
   },
 ];
@@ -278,7 +277,8 @@ export function createWorld(save: SaveData | null = readSave()): World {
         weapon: weaponOf(spec.kind),
         hp: spec.hp ?? 100,
         boss: spec.boss,
-        damageScale: spec.boss ? 0.66 : 0.34,
+        // 驿站原版的敌人一下 18-20 伤：匪首比杂兵重一点，但不能两下打死满血玩家。
+        damageScale: spec.boss ? 0.4 : 0.34,
         aggro: camp.radius + 10,
         // 追出据点 2 m 就回头：玩家退到圈外能脱战回血，而不是被一路追杀到山脚。
         leash: camp.radius + 2,
@@ -398,6 +398,12 @@ export function createWorld(save: SaveData | null = readSave()): World {
       }
       stepFighter(player, [player, ...enemies], terrain, dt, combat);
       stepArrows(state.arrows, [player, ...enemies], terrain, dt, combat);
+
+      // 脱战回血：上山一趟要几分钟，蹭伤不该一路背到峰顶。
+      // 比敌人慢（3/s 对 4/s），也比敌人晚一刻（6 s），拉开距离再喘气才有意义。
+      if (!player.dead && player.lastHitAt > 6 && player.hp < player.maxHp) {
+        player.hp = Math.min(player.maxHp, player.hp + 3 * dt);
+      }
 
       for (const event of combat) {
         if (event.kind !== "shot") continue;
@@ -520,7 +526,7 @@ export function createWorld(save: SaveData | null = readSave()): World {
             weapon: weaponOf(spec.kind),
             hp: spec.hp ?? 100,
             boss: spec.boss,
-            damageScale: spec.boss ? 0.66 : 0.34,
+            damageScale: spec.boss ? 0.4 : 0.34,
             aggro: camp.radius + 10,
             leash: camp.radius + 2,
           });

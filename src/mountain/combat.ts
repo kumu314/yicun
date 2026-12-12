@@ -407,15 +407,17 @@ export function updateAI(
   events: CombatEvent[],
 ) {
   if (f.dead || f.team === player.team) return;
-  if (f.lastHitAt > 7 && f.phase === "idle" && f.ai !== "chase") {
-    // 脱战回血：让玩家可以换一个据点再打，而不是被残血敌人一路追杀。
-    f.hp = Math.min(f.maxHp, f.hp + 4 * dt);
-  }
   const dx = player.body.x - f.body.x;
   const dz = player.body.z - f.body.z;
   const distance = Math.hypot(dx, dz);
   const homeDistance = Math.hypot(f.home.x - f.body.x, f.home.z - f.body.z);
   const playerAlive = !player.dead;
+
+  // 脱战回血：让玩家可以换一个据点再打，而不是被残血敌人一路追杀。
+  // 但必须真的脱战——玩家就在旁边游走时不能边打边回，否则会在原地变成无解的拉锯。
+  if (f.lastHitAt > 7 && f.phase === "idle" && f.ai !== "chase" && distance > 14) {
+    f.hp = Math.min(f.maxHp, f.hp + 4 * dt);
+  }
 
   if (!playerAlive || distance > f.aggro || homeDistance > f.leash) {
     f.ai = "return";
@@ -430,6 +432,10 @@ export function updateAI(
   else if (distance < f.aggro * 0.32) f.ai = "strafe";
 
   const spec = weapons[f.weapon];
+  // 光看水平距离不够：站在 46° 陡坡上，两人水平只差 2.6 m，2.4 m 的高差却把枪的
+  // 有效水平距离压到 2.4 m 以下，于是双方都以为自己够得着，站着互相空挥。
+  // 用与 resolveMelee 同一个折算式算 reach，AI 才会真正往上坡/下坡贴过去。
+  const reach = meleeReach(f.weapon, (player.body.y + CHEST) - (f.body.y + CHEST));
   const yawTo = Math.atan2(dx, dz);
   turnTo(f, yawTo, dt);
 
@@ -442,12 +448,13 @@ export function updateAI(
     if (distance > 7 && distance < 18 && !blockingSight && f.phase === "idle" && f.cooldown <= 0) {
       startAttack(f, yawTo);
     } else if (distance < 7) {
-      walkFighter(f, awayPoint(f, player), world, dt, 1);
+      // 弓手后撤比玩家慢一点（3.4 m/s 对 4.2 m/s），不然它会以同速无限风筝，近战永远追不上。
+      walkFighter(f, awayPoint(f, player), world, dt, 0.8);
     }
     return;
   }
 
-  if (distance > spec.max * 0.82) {
+  if (distance > reach * 0.8) {
     walkFighter(f, { x: player.body.x, z: player.body.z }, world, dt, f.ai === "chase" ? 1 : 0.7);
   } else if (distance < spec.min * 0.9) {
     walkFighter(f, awayPoint(f, player), world, dt, 0.8);
@@ -460,10 +467,10 @@ export function updateAI(
     if (Math.random() < 0.012) f.strafe = -f.strafe as 1 | -1;
   }
 
-  if (distance < spec.max * 0.95 && !blockingSight && f.phase === "idle" && f.cooldown <= 0) {
+  if (distance < reach * 0.95 && !blockingSight && f.phase === "idle" && f.cooldown <= 0) {
     f.guard = false;
     startAttack(f, yawTo);
-  } else if (f.phase === "windup" && distance > spec.max * 1.05) {
+  } else if (f.phase === "windup" && distance > reach * 1.05) {
     // 起手后玩家跑出射程：不追着结算，收招。
     f.phase = "idle";
     f.cooldown = 0.3;
