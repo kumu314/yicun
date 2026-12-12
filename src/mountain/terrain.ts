@@ -17,7 +17,23 @@ export const GRID_STEP = 2;
 const GRID = Math.round(WORLD_SIZE / GRID_STEP); // 256 段
 const VERTS = GRID + 1; // 257 × 257
 
-export const LAKE = { x: -96, z: 6, radius: 40, depth: 40, rimHeight: 18, rimAt: 46, rimWidth: 9, level: 36 } as const;
+export const LAKE = {
+  x: -96,
+  z: 6,
+  /** 盆底半径（岸线在盆底内部，水面不到这一圈）。 */
+  radius: 44,
+  /** 盆底高程与水面高程：水位落在盆底与岸肩之间，留出一圈沙滩。 */
+  floor: 34,
+  level: 41,
+  /** 岸肩高程：上坡侧低、下坡侧高（冰碛垄把水兜住）。 */
+  rimLow: 49.5,
+  rimHigh: 54.5,
+  /** 岸肩到垄顶的半径。 */
+  rimAt: 47,
+  /** 融回山体的距离：上坡侧短（冰斗后壁），下坡侧长（坝体外坡）。 */
+  extentLow: 30,
+  extentHigh: 26,
+} as const;
 export const START = { x: 0, z: 196 } as const;
 
 // 上山路控制点（x, z）。山脚在南（+Z），主峰在北（-Z），折返五次。
@@ -136,14 +152,30 @@ export function rawHeightAt(x: number, z: number) {
   return lacustrine(x, z, baseHeightAt(x, z));
 }
 
-// 冰蚀湖：先挖盆，再在盆缘堆一道冰碛垄，保证水面不会从低的一侧漏出去。
-// 参数写死是刻意的：湖的位置是关卡设计的一部分，不允许随机漂移。
+// 冰蚀湖：把山坡切成一个碗——盆底平缓，水位落在盆底与岸肩之间，
+// 于是岸边留出一圈能走、能下水的沙滩；岸外是冰碛垄。
+// 垄高与融回距离都按方位给：上坡侧低而短（很快接回冰斗后壁），
+// 下坡侧高而长（把水兜住，坝体外坡也缓一些）。
+const DOWNHILL_AZIMUTH = (135 * Math.PI) / 180;
+
 function lacustrine(x: number, z: number, h: number) {
-  const d = Math.hypot(x - LAKE.x, z - LAKE.z);
-  if (d > LAKE.radius + 26) return h;
-  const bowl = LAKE.depth * Math.exp(-((d / LAKE.radius) ** 2) * 1.6);
-  const rim = LAKE.rimHeight * Math.exp(-(((d - LAKE.rimAt) / LAKE.rimWidth) ** 2));
-  return h - bowl + rim;
+  const dx = x - LAKE.x;
+  const dz = z - LAKE.z;
+  const d = Math.hypot(dx, dz);
+  if (d > LAKE.radius + LAKE.extentHigh) return h;
+  // 方位权重：1 = 下坡侧（坝），0 = 上坡侧（冰斗后壁）。
+  const w = clamp((Math.cos(Math.atan2(dz, dx) - DOWNHILL_AZIMUTH) + 1) / 2, 0, 1) ** 1.5;
+  const crest = LAKE.rimLow + (LAKE.rimHigh - LAKE.rimLow) * w;
+  const extent = LAKE.radius + LAKE.extentLow + (LAKE.extentHigh - LAKE.extentLow) * w;
+
+  if (d <= LAKE.radius) {
+    // 盆底：从 floor 平滑抬到岸肩。零坡度收口，入水处不会出现台阶。
+    return LAKE.floor + (crest - LAKE.floor) * smoothstep(d / LAKE.radius);
+  }
+  if (d <= LAKE.rimAt) {
+    return lerp(crest, crest + 0.6, smoothstep((d - LAKE.radius) / (LAKE.rimAt - LAKE.radius)));
+  }
+  return lerp(crest + 0.6, h, smoothstep((d - LAKE.rimAt) / (extent - LAKE.rimAt)));
 }
 
 // 路径：Catmull-Rom 采样 → 高程平滑 → 限制最大纵坡，再反向修一遍。
@@ -307,10 +339,10 @@ export function slopeAt(x: number, z: number): number {
   return Math.acos(clamp(n.y, -1, 1));
 }
 
-export const MAX_WALK_SLOPE = (43 * Math.PI) / 180;
+export const MAX_WALK_SLOPE = (46 * Math.PI) / 180;
 export const MAX_CLIMB_SLOPE = (78 * Math.PI) / 180;
 
-/** 站立行走判据：坡度 ≤ 43°，且不在水下的陡岸。攀爬是单独的输入通道。 */
+/** 站立行走判据：坡度 ≤ 46°，且不在水下的陡岸。攀爬是单独的输入通道。 */
 export function walkableAt(x: number, z: number): boolean {
   if (x < -WORLD_HALF + 3 || x > WORLD_HALF - 3 || z < -WORLD_HALF + 3 || z > WORLD_HALF - 3) return false;
   return slopeAt(x, z) <= MAX_WALK_SLOPE;
@@ -367,15 +399,3 @@ export function biomeAt(x: number, z: number): "water" | "shore" | "grass" | "ro
   if (slopeAt(x, z) > (34 * Math.PI) / 180) return "rock";
   return "grass";
 }
-
-
-
-
-
-
-
-
-
-
-
-

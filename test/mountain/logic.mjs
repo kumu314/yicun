@@ -35,6 +35,7 @@ import {
   meleeReach,
   resolveMelee,
   stepArrows,
+  updateAI,
 } from "../../src/mountain/combat.ts";
 import { CAMPS, SAVE_KEY, createWorld } from "../../src/mountain/world.ts";
 import { scatterProps } from "../../src/mountain/scatter.ts";
@@ -241,9 +242,9 @@ test("摔落超过 5 m 会受伤，越高越重", () => {
   assert.ok(hit.damage > 20, `伤害 ${hit.damage}`);
 });
 
-test("43° 以上走不上去，按住攀爬才能上", () => {
-  const steepX = 0;
-  const steepZ = -60; // 靠近主峰
+test("陡坡走不上去，按住攀爬才能上", () => {
+  const steepX = -92;
+  const steepZ = -60; // 湖盆北侧的冰斗后壁
   assert.ok(slopeAt(steepX, steepZ) > MAX_WALK_SLOPE, "取点要够陡");
   const body = makeBody(steepX, heightAt(steepX, steepZ), steepZ);
   const world = realWorld();
@@ -256,8 +257,45 @@ test("43° 以上走不上去，按住攀爬才能上", () => {
   assert.ok(climber.y > before + 0.4, `攀爬升高 ${(climber.y - before).toFixed(2)} m`);
 });
 
-test("湖里会游泳，且不会沉底", () => {
-  const body = makeBody(LAKE.x, LAKE.level + 0.6, LAKE.z);
+test("站在陡坡上不会被钉死：能下坡横切，但走不上去", () => {
+  // 用一块恒定 55° 的斜面把「方向规则」和地形噪声隔离开。
+  const T = Math.tan((55 * Math.PI) / 180);
+  const plane = {
+    heightAt: (x) => -x * T,
+    slopeAt: () => (55 * Math.PI) / 180,
+    walkableAt: () => false,
+    waterDepthAt: () => 0,
+    waterLevel: -999,
+  };
+  // yaw = -π/2 朝 -X，是上坡；+π/2 朝 +X，是下坡。
+  const up = makeBody(0, 0, 0);
+  run(up, plane, 150, { forward: 1, yaw: -Math.PI / 2 });
+  assert.ok(Math.hypot(up.x, up.z) < 0.05, `上坡挪了 ${Math.hypot(up.x, up.z).toFixed(2)} m`);
+  assert.ok(up.y < 0.05, `上坡升高 ${up.y.toFixed(2)} m`);
+
+  const down = makeBody(0, 0, 0);
+  run(down, plane, 150, { forward: 1, yaw: Math.PI / 2 });
+  assert.ok(down.x > 1.5, `下坡只挪了 ${down.x.toFixed(2)} m`);
+
+  // 真实山体上同样不能钉死：找一处陡坡，朝最低的方向必须走得动。
+  const x = -92;
+  const z = -60;
+  assert.ok(slopeAt(x, z) > MAX_WALK_SLOPE, "取点要够陡");
+  const world = realWorld();
+  const down2 = [
+    { yaw: 0, dx: 0, dz: 1 },
+    { yaw: Math.PI, dx: 0, dz: -1 },
+    { yaw: Math.PI / 2, dx: 1, dz: 0 },
+    { yaw: -Math.PI / 2, dx: -1, dz: 0 },
+  ].map((d) => ({ ...d, h: heightAt(x + d.dx * 2, z + d.dz * 2) }))
+    .sort((a, b) => a.h - b.h)[0];
+  const go = makeBody(x, heightAt(x, z), z);
+  run(go, world, 150, { forward: 1, yaw: down2.yaw });
+  const moved = Math.hypot(go.x - x, go.z - z);
+  assert.ok(moved > 0.8, `下坡只挪了 ${moved.toFixed(2)} m`);
+});
+
+test("湖里会游泳，且不会沉底", () => {  const body = makeBody(LAKE.x, LAKE.level + 0.6, LAKE.z);
   const world = realWorld();
   run(body, world, 120);
   assert.ok(body.swimming, "应进入游泳");
@@ -339,6 +377,42 @@ test("格挡把伤害压到两成", () => {
   assert.ok(target.hp > 88, `格挡后 ${target.hp}`);
 });
 
+test("高差吃掉水平射程时，敌人会贴上来而不是原地空挥", () => {
+  const world = realWorld();
+  // 断崖隘口是 44° 坡：水平 2.55 m，高差就有 2.4 m，枪的有效水平距离只剩 2.26 m。
+  const player = makeFighter({ id: "p", team: "player", x: -32, z: -42, y: heightAt(-32, -42), weapon: "spear" });
+  const foe = makeFighter({ id: "e", team: "bandit", x: -32, z: -39.45, y: heightAt(-32, -39.45), weapon: "spear", aggro: 30, leash: 30 });
+  const before = Math.hypot(foe.body.x - player.body.x, foe.body.z - player.body.z);
+  const reach = meleeReach("spear", player.body.y - foe.body.y);
+  assert.ok(before > reach, `起手 ${before.toFixed(2)} m 已超出折算后的 ${reach.toFixed(2)} m`);
+  let attackedAt = null;
+  for (let i = 0; i < 60; i++) {
+    updateAI(foe, player, [player, foe], world, 1 / 60, []);
+    if (attackedAt === null && foe.phase !== "idle") {
+      attackedAt = Math.hypot(foe.body.x - player.body.x, foe.body.z - player.body.z);
+    }
+  }
+  assert.ok(attackedAt !== null, "贴进射程后才出手");
+  assert.ok(attackedAt <= reach + 0.05, `出手距离 ${attackedAt.toFixed(2)} 应在射程 ${reach.toFixed(2)} 内`);
+});
+
+test("敌人只在真脱战时回血，玩家在旁边时不会偷偷回满", () => {
+  const world = realWorld();
+  const player = makeFighter({ id: "p", team: "player", x: 0, z: 156, y: heightAt(0, 156), weapon: "spear" });
+  const foe = makeFighter({ id: "e", team: "bandit", x: 0, z: 160, y: heightAt(0, 160), weapon: "sword", aggro: 30, leash: 30 });
+  foe.hp = 40;
+  foe.lastHitAt = 20;
+  updateAI(foe, player, [player, foe], world, 0.5, []);
+  assert.equal(Math.round(foe.hp), 40, "玩家还在 4 m 内，不该回血");
+
+  foe.hp = 40;
+  foe.lastHitAt = 20;
+  foe.phase = "idle";
+  player.body.z = 190;
+  updateAI(foe, player, [player, foe], world, 0.5, []);
+  assert.ok(foe.hp > 41, `脱战后应回血，实际 ${foe.hp}`);
+});
+
 test("弹道解算：给定距离与高差能命中", () => {
   for (const [d, rise] of [[6, 0], [14, 3], [20, -4], [10, 8]]) {
     const pitch = ballisticPitch(d, rise);
@@ -412,6 +486,22 @@ test("向前走 8 秒不会穿地、不会 NaN、会靠近山脚哨卡", () => {
   }
   assert.ok(world.player.body.z < START.z - 20, `z=${world.player.body.z.toFixed(1)}`);
   assert.ok(engaged, "走到哨卡应触发战斗");
+});
+
+test("玩家脱战会缓慢回血，刚挨打时不回", () => {
+  const world = createWorld(null);
+  const idle = {
+    forward: 0, right: 0, sprint: false, jump: false, climb: false,
+    attack: false, guard: false, aimYaw: 0, weapon: null,
+  };
+  world.player.hp = 50;
+  world.player.lastHitAt = 0;
+  for (let i = 0; i < 120; i++) world.update(1 / 60, idle);
+  assert.equal(Math.round(world.player.hp), 50, "刚挨过打，两秒内不回血");
+
+  world.player.lastHitAt = 30;
+  for (let i = 0; i < 120; i++) world.update(1 / 60, idle);
+  assert.ok(world.player.hp > 55, `脱战两秒应回约 6 点，实际 ${world.player.hp.toFixed(1)}`);
 });
 
 test("死亡会回到检查点、未清据点复原", () => {
