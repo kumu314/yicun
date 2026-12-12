@@ -40,6 +40,8 @@ export type Fighter = {
   boss: boolean;
   damageScale: number;
   aggro: number;
+  /** 离老窝的最大距离：追到这个圈就回头，玩家才有拉开距离脱战的可能。 */
+  leash: number;
   home: Readonly<{ x: number; z: number }>;
   ai: AIState;
   wander: number;
@@ -101,6 +103,7 @@ export function makeFighter(input: {
   boss?: boolean;
   damageScale?: number;
   aggro?: number;
+  leash?: number;
   yaw?: number;
 }): Fighter {
   const body = makeBody(input.x, input.y, input.z, input.hp ?? 100);
@@ -123,6 +126,7 @@ export function makeFighter(input: {
     boss: !!input.boss,
     damageScale: input.damageScale ?? 1,
     aggro: input.aggro ?? 15,
+    leash: input.leash ?? input.aggro ?? 15,
     home: { x: input.x, z: input.z },
     ai: "camp",
     wander: 0,
@@ -410,9 +414,10 @@ export function updateAI(
   const dx = player.body.x - f.body.x;
   const dz = player.body.z - f.body.z;
   const distance = Math.hypot(dx, dz);
+  const homeDistance = Math.hypot(f.home.x - f.body.x, f.home.z - f.body.z);
   const playerAlive = !player.dead;
 
-  if (!playerAlive || distance > f.aggro) {
+  if (!playerAlive || distance > f.aggro || homeDistance > f.leash) {
     f.ai = "return";
     if (Math.hypot(f.home.x - f.body.x, f.home.z - f.body.z) > 1.6) {
       walkFighter(f, f.home, world, dt, 0.55);
