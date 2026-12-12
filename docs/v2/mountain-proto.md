@@ -57,20 +57,20 @@
 | 构建 | `npm run build` | 通过，`dist/mountain.html` 2.99 MB（gzip 743 kB） |
 | 渲染冒烟 | `MOUNTAIN_HEADED=1 node scripts/mountain-check.mjs` | 通过：16 敌人 / 6 据点 / 1841 道具 / 254 网格，移动 7.65 m，零报错 |
 | 湖泊 | `probe-lake4.mjs` | 全周岸线 72/72 可走，入水即游泳，能自行上岸 |
-| 全山通关 | `probe-fullrun.mjs` | 从山脚 reset 起跑，六据点全部清完，累计 1 次死亡，零报错 |
+| 全山通关 | `MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs` | 从山脚 reset 起跑，六据点全部清完，两次独立跑分别为 1 次和 2 次死亡，零报错 |
 | 手机 | 390 × 844 + `hasTouch` | 摇杆推进 13.84 m、触屏出手、守/跳/攀/换均生效，HUD 不重叠 |
 | 存档 | 清据点 → 死亡 → 重开 | 「继续上次」恢复位置/据点/血量 |
 
-全山探针的实测轨迹（一次连续跑完）：
+全山探针（`scripts/mountain-campaign.mjs`）一次连续跑完的实测轨迹：
 
 ```
-foothill   CLEARED hp=98  deaths=0
-pine-ambush CLEARED hp=47 deaths=0
-creek-ford CLEARED hp=89  deaths=0
-cliff-pass CLEARED hp=40  deaths=0
-stockade   CLEARED hp=72  deaths=1
-summit     CLEARED hp=96  deaths=0
-end: missing=- deaths=1
+foothill    CLEARED hp=98  deaths=0
+pine-ambush CLEARED hp=38  deaths=2
+creek-ford  CLEARED hp=75  deaths=0
+cliff-pass  CLEARED hp=48  deaths=0
+stockade    CLEARED hp=84  deaths=0
+summit      CLEARED hp=96  deaths=0
+end: missing=- deaths=2
 ```
 
 ## 已知限制
