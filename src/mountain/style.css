@@ -439,6 +439,24 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   transition: width 120ms linear;
 }
 
+/* 匪首：名号更大、血条更宽，金色。 */
+.enemy-tag.boss span {
+  font-size: 14.5px;
+  color: #f7dfa0;
+  letter-spacing: 0.26em;
+  font-weight: 600;
+}
+
+.enemy-tag.boss i {
+  width: 88px;
+  height: 5px;
+  border: 1px solid rgba(200, 162, 60, 0.55);
+}
+
+.enemy-tag.boss b {
+  background: linear-gradient(90deg, #c8a23c, #f0c75e);
+}
+
 .float-number {
   position: absolute;
   left: 0;
@@ -520,6 +538,202 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 #touch-climb { grid-column: 1; grid-row: 1; }
 #touch-weapon { position: absolute; right: 0; bottom: 100%; margin-bottom: 10px; }
 
+/* —— 小地图与全图 —— */
+#minimap-wrap {
+  position: fixed;
+  left: clamp(14px, 2.4vw, 24px);
+  bottom: clamp(14px, 3vh, 26px);
+  width: 168px;
+  height: 168px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.36);
+  transition: border-color 160ms ease, transform 160ms ease;
+  z-index: 13;
+}
+
+#minimap-wrap:hover {
+  border-color: rgba(200, 162, 60, 0.65);
+  transform: translateY(-1px);
+}
+
+#minimap-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#minimap-wrap span {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(14, 20, 18, 0.86);
+  border: 1px solid var(--line);
+  color: var(--gold);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+
+#minimap-wrap kbd {
+  color: #e8e4d6;
+  font-size: 9.5px;
+}
+
+#map-overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: clamp(12px, 3vw, 32px);
+  background: rgba(8, 12, 11, 0.72);
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 220ms ease, visibility 220ms;
+  z-index: 18;
+}
+
+#map-overlay.show {
+  opacity: 1;
+  visibility: visible;
+}
+
+.map-card {
+  width: min(720px, 94vw);
+  max-height: 94vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: clamp(14px, 2.4vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(20, 27, 24, 0.95);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.5);
+}
+
+.map-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.map-card .overline {
+  margin: 0 0 4px;
+  color: var(--gold);
+  font-size: 10px;
+  letter-spacing: 0.42em;
+}
+
+.map-card h2 {
+  margin: 0;
+  font-size: clamp(16px, 2.4vw, 22px);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+}
+
+#map-close {
+  flex: none;
+  padding: 7px 16px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+#map-close:hover {
+  border-color: var(--gold);
+  color: #f3e6c4;
+}
+
+.map-frame {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+}
+
+#map-canvas {
+  display: block;
+  width: min(100%, 70vh);
+  aspect-ratio: 1;
+  border-radius: 4px;
+  background: #22302b;
+}
+
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.map-legend li {
+  display: inline-flex;
+  align-items: center;
+}
+
+.map-legend .dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 50%;
+  border: 1px solid rgba(16, 22, 20, 0.9);
+}
+
+.map-legend .dot.player { background: #f0c75e; }
+.map-legend .dot.open { background: #c05a3f; }
+.map-legend .dot.done { background: #9fc39a; }
+.map-legend .dot.foe { width: 6px; height: 6px; margin: 0 7px 0 1px; background: rgba(212, 92, 66, 0.9); }
+.map-legend .dash {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  margin-right: 6px;
+  border-top: 2px dashed #ead9b0;
+}
+
+.map-hint {
+  margin: 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.map-hint kbd {
+  display: inline-block;
+  min-width: 20px;
+  margin: 0 2px;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #dfdccc;
+  font-size: 10px;
+  text-align: center;
+}
+
 @media (max-width: 640px) {
   .readout { gap: 10px; }
   .readout div:nth-child(3) { display: none; }
@@ -530,4 +744,11 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   .vitals { top: 70px; }
   #toast { bottom: 236px; }
   #start .keys { grid-template-columns: repeat(2, 1fr); }
+  /* 竖屏：小地图让开左下摇杆，放到左上状态条下方。 */
+  #minimap-wrap { top: 122px; bottom: auto; left: 12px; width: 104px; height: 104px; }
+  #minimap-wrap kbd { display: none; }
+  /* 据点横幅让到小地图下方，别压在图上。 */
+  #banner { top: 244px; max-width: 88vw; }
+  .map-card { gap: 8px; padding: 12px; }
+  .map-legend { gap: 4px 10px; font-size: 10.5px; }
 }

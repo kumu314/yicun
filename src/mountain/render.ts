@@ -15,6 +15,7 @@ import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { PointLight } from "@babylonjs/core/Lights/pointLight";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
@@ -23,6 +24,7 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
+import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { CreatePolyhedron } from "@babylonjs/core/Meshes/Builders/polyhedronBuilder";
 import type { Scene as BabylonScene } from "@babylonjs/core/scene";
@@ -31,6 +33,7 @@ import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import { phaseSeconds, type Fighter } from "./combat.ts";
 import type { World } from "./world.ts";
 import type { Prop } from "./scatter.ts";
+import { SUMMIT_OUTPOST, type Hut, type Outpost } from "./outpost.ts";
 import {
   GRID_STEP,
   heights,
@@ -493,6 +496,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     const ember = markMaterial("mark-ember", "#e8702a", 0.9);
 
     for (const camp of camps) {
+      // 山顶寨有自己的一整套（寨门旗、火堆、望楼），不再插通用旗杆火盆。
+      if (camp.id === SUMMIT_OUTPOST.id) continue;
       const px = camp.x - 2.8;
       const pz = camp.z + 2.2;
       const base = heightAt(px, pz);
@@ -557,6 +562,219 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     }
   }
 
+  // —— 山顶寨：栅栏、寨门、三间茅屋、望楼、火堆、木箱、兵器架 ——
+  // 几何全部照 outpost.ts 的数据摆，碰撞也来自同一份数据。
+  // 按材质分桶合并，整座寨子只多出 7 个网格。
+  function buildOutpost(o: Outpost) {
+    const wood = markMaterial("op-wood", "#4a3d30");
+    const pale = markMaterial("op-pale", "#76644b");
+    const stone = markMaterial("op-stone", "#5b5850");
+    const thatch = markMaterial("op-thatch", "#7d6538");
+    const ash = markMaterial("op-ash", "#2b2722");
+    const ember = markMaterial("op-ember", "#f07a2c", 1);
+    const banner = markMaterial("op-banner", "#c8a23c", 0.3);
+
+    const buckets = new Map<StandardMaterial, Mesh[]>();
+    const keep = (mat: StandardMaterial, mesh: Mesh) => {
+      mesh.material = mat;
+      mesh.isPickable = false;
+      let list = buckets.get(mat);
+      if (!list) buckets.set(mat, (list = []));
+      list.push(mesh);
+    };
+    const boxAt = (
+      mat: StandardMaterial, w: number, h: number, d: number,
+      x: number, y: number, z: number, rx = 0, ry = 0, rz = 0,
+    ) => {
+      const mesh = CreateBox("op-part", { width: w, height: h, depth: d }, scene);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, ry, rz);
+      keep(mat, mesh);
+    };
+    // 局部坐标 → 世界坐标（yaw 约定：0 朝 +z）。
+    const local = (cx: number, cz: number, rot: number, x: number, z: number) => ({
+      x: cx + Math.cos(rot) * x + Math.sin(rot) * z,
+      z: cz - Math.sin(rot) * x + Math.cos(rot) * z,
+    });
+
+    // 1) 栅栏：一根根削尖的圆木，按地面高低各自落脚。
+    for (const s of o.stakes) {
+      const stake = CreateCylinder("op-stake", { height: s.h, diameterTop: 0.1, diameterBottom: 0.2, tessellation: 6 }, scene);
+      stake.position.set(s.x, s.base + s.h / 2 - 0.04, s.z);
+      stake.rotation.set(s.lean * 0.6, s.rot, s.lean);
+      keep(wood, stake);
+    }
+
+    // 2) 寨门：两柱两梁，门扇向里敞开，门楣挂一面旗。
+    const gatePost = o.radius * Math.sin(o.gateHalf + 0.02);
+    const baseL = heightAt(o.x - gatePost, o.gateZ);
+    const baseR = heightAt(o.x + gatePost, o.gateZ);
+    const gateTop = Math.max(baseL, baseR) + 3.6;
+    boxAt(wood, 0.44, gateTop - baseL, 0.44, o.x - gatePost, (gateTop + baseL) / 2, o.gateZ);
+    boxAt(wood, 0.44, gateTop - baseR, 0.44, o.x + gatePost, (gateTop + baseR) / 2, o.gateZ);
+    boxAt(wood, gatePost * 2 + 1.6, 0.34, 0.44, o.x, gateTop + 0.17, o.gateZ);
+    boxAt(pale, gatePost * 2 + 2.6, 0.2, 0.5, o.x, gateTop + 0.52, o.gateZ);
+    for (const side of [-1, 1] as const) {
+      const hingeX = o.x + side * (gatePost - 0.2);
+      const dx = -side * 0.36;
+      const dz = -0.93;
+      const ry = Math.atan2(-dz, dx);
+      const lx = hingeX + dx * 0.85;
+      const lz = o.gateZ + dz * 0.85;
+      boxAt(pale, 1.7, 2.55, 0.12, lx, heightAt(lx, lz) + 1.3, lz, 0, ry);
+      // 门扇上的两道横箍
+      boxAt(wood, 1.7, 0.12, 0.16, lx, heightAt(lx, lz) + 0.75, lz, 0, ry);
+      boxAt(wood, 1.7, 0.12, 0.16, lx, heightAt(lx, lz) + 1.95, lz, 0, ry);
+    }
+    // 门旗：挂在外侧门楣下，进山路上老远就能认出来。
+    boxAt(banner, 1.5, 0.92, 0.06, o.x, gateTop - 0.5, o.gateZ + 0.26);
+    boxAt(wood, 0.1, 0.16, 0.1, o.x, gateTop - 0.05, o.gateZ + 0.24);
+
+    // 3) 茅屋：石台基（坡地下方露出挡土墙）+ 木骨墙 + 双坡顶 + 门框。
+    const hut = (h: Hut) => {
+      const { w, d, wallH, padTop, padBase, rot } = h;
+      const c = local(h.x, h.z, rot, 0, 0);
+      const padH = padTop - padBase;
+      boxAt(stone, w + 1.3, padH, d + 1.3, c.x, padBase + padH / 2, c.z, 0, rot);
+      boxAt(pale, w, wallH, d, c.x, padTop + wallH / 2, c.z, 0, rot);
+      // 四角立柱
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const p = local(h.x, h.z, rot, sx * (w / 2), sz * (d / 2));
+          boxAt(wood, 0.2, wallH + 0.08, 0.2, p.x, padTop + wallH / 2, p.z, 0, rot);
+        }
+      }
+      // 山墙封板（两端竖板填屋顶下的三角空缺）
+      const rise = (d / 2 + 0.5) * Math.tan(0.52);
+      for (const sx of [-1, 1]) {
+        const p = local(h.x, h.z, rot, sx * (w / 2 + 0.02), 0);
+        boxAt(wood, 0.16, rise * 0.72, d * 0.5, p.x, padTop + wallH + rise * 0.3, p.z, 0, rot);
+      }
+      // 双坡顶：屋脊沿本地 X 轴，两片各向外斜下。
+      const tilt = 0.52;
+      const slabDepth = (d / 2 + 0.5) / Math.cos(tilt);
+      for (const sz of [-1, 1] as const) {
+        const p = local(h.x, h.z, rot, 0, sz * (d / 4 + 0.25));
+        boxAt(thatch, w + 1.1, 0.18, slabDepth, p.x, padTop + wallH + rise / 2 - 0.03, p.z, sz * tilt, rot);
+      }
+      const ridge = local(h.x, h.z, rot, 0, 0);
+      boxAt(wood, w + 1.2, 0.16, 0.22, ridge.x, padTop + wallH + rise + 0.06, ridge.z, 0, rot);
+      // 门（开在朝寨心的那面 +z 墙上）
+      const door = local(h.x, h.z, rot, 0, d / 2 + 0.05);
+      boxAt(wood, 0.95, 1.62, 0.1, door.x, padTop + 0.81, door.z, 0, rot);
+      for (const sx of [-1, 1]) {
+        const f = local(h.x, h.z, rot, sx * 0.62, d / 2 + 0.07);
+        boxAt(ash, 0.14, 1.88, 0.16, f.x, padTop + 0.94, f.z, 0, rot);
+      }
+      const lintel = local(h.x, h.z, rot, 0, d / 2 + 0.07);
+      boxAt(ash, 1.5, 0.16, 0.18, lintel.x, padTop + 1.92, lintel.z, 0, rot);
+    };
+    for (const h of o.huts) hut(h);
+
+    // 4) 望楼：四腿落地、交叉斜撑、栏杆围一层，顶上四面攒尖。
+    const tw = o.tower;
+    const half = tw.size / 2 - 0.18;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const x = tw.x + sx * half;
+        const z = tw.z + sz * half;
+        const gy = heightAt(x, z) - 0.3;
+        boxAt(wood, 0.22, tw.deck - gy, 0.22, x, (tw.deck + gy) / 2, z);
+      }
+    }
+    const braceH = tw.deck - tw.base;
+    for (const side of [-1, 1]) {
+      for (const tilt of [-1, 1]) {
+        const len = Math.hypot(half * 2 + 0.5, braceH);
+        const cx = tw.x + side * half;
+        const brace = CreateBox("op-part", { width: 0.1, height: len, depth: 0.1 }, scene);
+        brace.position.set(cx, tw.base + braceH / 2, tw.z);
+        brace.rotation.x = tilt * Math.atan2(half * 2 + 0.5, braceH);
+        keep(pale, brace);
+      }
+    }
+    boxAt(pale, tw.size + 0.6, 0.22, tw.size + 0.6, tw.x, tw.deck, tw.z);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        boxAt(wood, 0.14, 2.3, 0.14, tw.x + sx * half, tw.deck + 1.15, tw.z + sz * half);
+      }
+    }
+    for (const s of [-1, 1]) {
+      boxAt(wood, tw.size, 0.1, 0.1, tw.x, tw.deck + 1.02, tw.z + s * half);
+      boxAt(wood, 0.1, 0.1, tw.size, tw.x + s * half, tw.deck + 1.02, tw.z);
+      boxAt(wood, tw.size * 0.92, 0.08, 0.08, tw.x, tw.deck + 0.55, tw.z + s * half);
+      boxAt(wood, 0.08, 0.08, tw.size * 0.92, tw.x + s * half, tw.deck + 0.55, tw.z);
+    }
+    const roofY = tw.deck + 2.28;
+    const roofR = tw.size * 0.78;
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+      boxAt(thatch, roofR * 1.35, 0.14, roofR * 0.95, tw.x + Math.sin(a) * roofR * 0.42, roofY + 0.36, tw.z + Math.cos(a) * roofR * 0.42, 0.82, a);
+    }
+    const cap = CreateSphere("op-cap", { diameter: 0.5, segments: 6 }, scene);
+    cap.position.set(tw.x, roofY + 0.86, tw.z);
+    keep(wood, cap);
+
+    // 5) 火堆：石圈、交叉柴、火炭。
+    for (const f of o.fires) {
+      for (let k = 0; k < 9; k++) {
+        const a = (k / 9) * Math.PI * 2;
+        const x = f.x + Math.sin(a) * 0.64;
+        const z = f.z + Math.cos(a) * 0.64;
+        boxAt(stone, 0.3, 0.26, 0.26, x, heightAt(x, z) + 0.1, z, 0.1, a);
+      }
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2 + 0.35;
+        const log = CreateCylinder("op-log", { height: 1.0, diameter: 0.13, tessellation: 6 }, scene);
+        log.position.set(f.x + Math.sin(a) * 0.12, f.y + 0.2, f.z + Math.cos(a) * 0.12);
+        log.rotation.set(Math.PI / 2 - 0.32, a, 0);
+        keep(wood, log);
+      }
+      boxAt(ash, 1.1, 0.06, 1.1, f.x, f.y + 0.05, f.z);
+      const glow = CreateSphere("op-ember", { diameter: 0.64, segments: 6 }, scene);
+      glow.position.set(f.x, f.y + 0.42, f.z);
+      keep(ember, glow);
+    }
+    const fire = o.fires[0];
+    if (fire) {
+      const light = new PointLight("op-firelight", new Vector3(fire.x, fire.y + 1.2, fire.z), scene);
+      light.diffuse = Color3.FromHexString("#ff9a4d");
+      light.intensity = 0.55;
+      light.range = 9;
+    }
+
+    // 6) 木箱、兵器架。
+    for (const c of o.crates) {
+      boxAt(pale, c.size, c.size, c.size, c.x, c.y + c.size / 2, c.z, 0, c.rot);
+      boxAt(wood, c.size + 0.05, 0.08, c.size + 0.05, c.x, c.y + c.size * 0.8, c.z, 0, c.rot);
+    }
+    const rack = o.rack;
+    for (const sx of [-1, 1]) {
+      const p = local(rack.x, rack.z, rack.rot, sx * 0.95, 0);
+      boxAt(wood, 0.14, 1.8, 0.14, p.x, rack.y + 0.9, p.z, 0, rack.rot);
+    }
+    boxAt(wood, 2.1, 0.12, 0.12, rack.x, rack.y + 1.06, rack.z, 0, rack.rot);
+    boxAt(wood, 2.1, 0.12, 0.12, rack.x, rack.y + 1.62, rack.z, 0, rack.rot);
+    for (let k = 0; k < 3; k++) {
+      const p = local(rack.x, rack.z, rack.rot, -0.55 + k * 0.55, 0.3);
+      const spear = CreateCylinder("op-spear", { height: 2.15, diameterTop: 0.035, diameterBottom: 0.055, tessellation: 5 }, scene);
+      spear.position.set(p.x, rack.y + 1.0, p.z);
+      spear.rotation.set(0.22, rack.rot + (k - 1) * 0.14, 0.15);
+      keep(pale, spear);
+    }
+
+    // 按材质合并：整座寨子 7 个网格。
+    for (const [mat, parts] of buckets) {
+      if (!parts.length) continue;
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, true);
+      if (merged) {
+        merged.name = `outpost-${mat.name}`;
+        merged.material = mat;
+        merged.isPickable = false;
+      }
+    }
+  }
+
   // —— 人物 ——
   const art = await loadActors(scene);
   const shadowMat = new StandardMaterial("contact", scene);
@@ -570,6 +788,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     archer: Color3.FromHexString("#505D7E"),
   };
   const bossTint = Color3.FromHexString("#C8A23C");
+  const bossCapeMat = markMaterial("boss-cape", "#7c2a1e");
+  const bossGoldMat = markMaterial("boss-gold", "#c8a23c", 0.12);
+  const bossIronMat = markMaterial("boss-iron", "#4a4e55");
   const nameOf: Record<string, { tint: Color3; boss: Color3 }> = {
     "spear-guard": { tint: enemyTint["spear-guard"], boss: bossTint },
     "saber-bandit": { tint: enemyTint["saber-bandit"], boss: bossTint },
@@ -608,7 +829,43 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     };
     for (const node of Object.values(weaponNodes)) node.setEnabled(false);
 
-    root.scaling.setAll(f.boss ? 1.24 : 1);
+    root.scaling.setAll(f.boss ? 1.5 : 1);
+    // 匪首：比杂兵高一头，肩上披风、金护肩、铁盔红缨——远看就知道不是普通枪手。
+    if (f.boss) {
+      const part = (mesh: Mesh, mat: StandardMaterial, x: number, y: number, z: number) => {
+        mesh.position.set(x, y, z);
+        mesh.material = mat;
+        mesh.isPickable = false;
+        mesh.parent = root;
+      };
+      const cape = CreateBox(`boss-cape-${f.id}`, { width: 0.8, height: 1.02, depth: 0.05 }, scene);
+      part(cape, bossCapeMat, 0, 1.06, -0.255);
+      cape.rotation.x = 0.1;
+      const capeHem = CreateBox(`boss-cape-hem-${f.id}`, { width: 0.82, height: 0.08, depth: 0.07 }, scene);
+      part(capeHem, bossGoldMat, 0, 0.57, -0.31);
+      capeHem.rotation.x = 0.1;
+      const collar = CreateBox(`boss-collar-${f.id}`, { width: 0.64, height: 0.1, depth: 0.36 }, scene);
+      part(collar, bossGoldMat, 0, 1.56, -0.02);
+      for (const side of [-1, 1] as const) {
+        const pauldron = CreateSphere(`boss-pauldron-${f.id}`, { diameter: 0.3, segments: 8 }, scene);
+        pauldron.scaling.set(1.2, 0.74, 1.06);
+        part(pauldron, bossGoldMat, side * 0.3, 1.44, 0);
+        // 护肩边缘的尖刺：两边各一片小三角棱。
+        const spike = CreateBox(`boss-spike-${f.id}`, { width: 0.07, height: 0.22, depth: 0.09 }, scene);
+        part(spike, bossIronMat, side * 0.39, 1.55, 0);
+        spike.rotation.z = side * -0.55;
+      }
+      const breast = CreateBox(`boss-breast-${f.id}`, { width: 0.44, height: 0.34, depth: 0.07 }, scene);
+      part(breast, bossIronMat, 0, 1.22, 0.16);
+      const belt = CreateBox(`boss-belt-${f.id}`, { width: 0.5, height: 0.09, depth: 0.1 }, scene);
+      part(belt, bossGoldMat, 0, 0.94, 0.15);
+      const helm = CreateSphere(`boss-helm-${f.id}`, { diameter: 0.34, segments: 8 }, scene);
+      helm.scaling.set(1, 0.8, 1.05);
+      part(helm, bossIronMat, 0, 1.8, 0.01);
+      const plume = CreateBox(`boss-plume-${f.id}`, { width: 0.07, height: 0.17, depth: 0.36 }, scene);
+      part(plume, bossCapeMat, 0, 1.99, -0.04);
+      plume.rotation.x = -0.18;
+    }
     const actor: Actor = {
       fighter: f,
       root,
@@ -626,7 +883,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     };
     if (f.team === "bandit") {
       const tag = document.createElement("div");
-      tag.className = "enemy-tag";
+      tag.className = f.boss ? "enemy-tag boss" : "enemy-tag";
       tag.innerHTML = `<span>${f.name}</span><i><b></b></i>`;
       tagLayer.appendChild(tag);
       actor.tag = tag;
@@ -758,6 +1015,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     if (!planted) {
       plant(world.scatter);
       campMarks(world.camps);
+      buildOutpost(SUMMIT_OUTPOST);
       planted = true;
     }
     for (const flag of flags) {
@@ -792,7 +1050,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       actor.root.setEnabled(true);
       pose(actor, dt, world.time);
       if (actor.tag) {
-        const p = project(f.body.x, f.body.y + (f.boss ? 2.35 : 1.95), f.body.z);
+        const p = project(f.body.x, f.body.y + (f.boss ? 2.85 : 1.95), f.body.z);
         const dist = Math.hypot(f.body.x - player.body.x, f.body.z - player.body.z);
         actor.tag.style.display = p.visible && dist < 55 ? "block" : "none";
         actor.tag.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`;
