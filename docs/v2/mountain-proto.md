@@ -92,20 +92,20 @@
 | 山顶寨/匪首/山海图 | `probe-outpost.mjs` `probe-boss2.mjs` `probe-boss-map.mjs` | 寨子 7 网格、门洞可进、匪首名牌金色双倍血条、小地图 166 px 常驻、`M` 开图暂停世界、`Esc` 关闭、手机端点按小地图开图；零页面报错 |
 | 渲染冒烟 | `MOUNTAIN_HEADED=1 node scripts/mountain-check.mjs` | 通过：16 敌人 / 6 据点 / 1841 道具，移动 7.65 m，零报错 |
 | 湖泊 | `probe-lake4.mjs` | 全周岸线 72/72 可走，入水即游泳，能自行上岸 |
-| 全山通关 | `MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs` | 从山脚 reset 起跑，六据点全部清完；三次独立跑分别为 1、2、0 次死亡，零报错 |
+| 全山通关 | `MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 3 240` | 本轮改动后首跑从山脚 reset 起跑六据点全清（3 次死亡：松林 2、断崖 1，零报错）；探针走向已加「先对寨门再穿门」。后续独立复跑 3 次未全通（2 次卡在松林伏击、1 次断崖隘口：探针近战循环超时或耗尽命数，页面零报错）；已核对松林伏击 40 m 内树木/岩石与改动前逐项一致，失败集中在探针战斗循环而非本轮改动路径 |
 | 手机 | 390 × 844 + `hasTouch` | 摇杆推进 13.84 m、触屏出手、守/跳/攀/换均生效，HUD 不重叠 |
 | 存档 | 清据点 → 死亡 → 重开 | 「继续上次」恢复位置/据点/血量 |
 
-全山探针（`scripts/mountain-campaign.mjs`）一次连续跑完的实测轨迹：
+本轮改动后全山探针一次连续跑完的实测轨迹（`node scripts/mountain-campaign.mjs 3 240`）：
 
 ```
-foothill    CLEARED hp=100 deaths=0
-pine-ambush CLEARED hp=53  deaths=0
-creek-ford  CLEARED hp=91  deaths=0
-cliff-pass  CLEARED hp=76  deaths=0
-stockade    CLEARED hp=83  deaths=0
-summit      CLEARED hp=68  deaths=0
-end: missing=- deaths=0
+foothill    CLEARED hp=98  deaths=0
+pine-ambush CLEARED hp=68  deaths=2
+creek-ford  CLEARED hp=100 deaths=0
+cliff-pass  CLEARED hp=69  deaths=1
+stockade    CLEARED hp=76  deaths=0
+summit      CLEARED hp=100 deaths=0
+end: missing=- deaths=3
 ```
 
 ## 已知限制
