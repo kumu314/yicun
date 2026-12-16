@@ -99,12 +99,18 @@ const idle = async () => {
 };
 
 /** 沿 PATH 朝目标走一帧；离目标 5 m 内就直着走。 */
-async function stepToward(target) {
+async function stepToward(target, campId) {
   const s = await snap(null);
   let aimX = target.x;
   let aimZ = target.z;
   const straight = Math.hypot(target.x - s.x, target.z - s.z);
-  if (straight > 5 && s.pathLen > 4) {
+  // 山顶寨有栅栏围墙：走到寨外 30 m 内先对到寨门正前方，再沿中线穿门，别贴着寨墙磨。
+  const nearSummit = campId === "summit" && straight < 30;
+  if (nearSummit) {
+    const aligned = Math.abs(s.x) <= 2.3;
+    aimX = aligned ? target.x : 0;
+    aimZ = aligned ? target.z : -132.5;
+  } else if (straight > 5 && s.pathLen > 4) {
     const idx = Math.min(s.pathLen - 1, s.near + 7);
     const pt = await page.evaluate((i) => window.__mountain.path[i], idx);
     aimX = pt.x;
@@ -170,7 +176,7 @@ async function fight(campId) {
     if (!nearest || nearest.d > 14) {
       await setGuard(false);
       await setAttack(false);
-      await stepToward(s.camp);
+      await stepToward(s.camp, campId);
       continue;
     }
 
@@ -247,7 +253,7 @@ for (const campId of ORDER) {
   while (Date.now() - walkStart < 300000) {
     const s = await snap(campId);
     if (s.foes.some((f) => f.d < 16) || Math.hypot(s.camp.x - s.x, s.camp.z - s.z) < 10) break;
-    await stepToward(s.camp);
+    await stepToward(s.camp, campId);
   }
   const arrive = await snap(campId);
   say(`${campId}: arrived ${arrive.x},${arrive.z} y=${arrive.y} hp=${arrive.hp} foes=${arrive.foes.length}`);

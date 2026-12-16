@@ -4,6 +4,7 @@
 // 不碰 contracts/v2、engine/sim、fixtures 与任何回放基线。
 
 import type { WeaponId } from "../../contracts/v2/realtime.ts";
+import { createMapAtlas, drawFullMap, drawMinimap } from "./map.ts";
 import { createRenderer } from "./render.ts";
 import { LAKE, START, heightAt, pathSamples } from "./terrain.ts";
 import { createWorld, loadSave, type Camp, type World, type WorldEvent } from "./world.ts";
@@ -37,6 +38,11 @@ const regionEl = el("region");
 const clearedEl = el("cleared");
 const saveDot = el("save-dot");
 const touch = el("touch");
+const minimapWrap = el<HTMLButtonElement>("minimap-wrap");
+const minimapCanvas = el<HTMLCanvasElement>("minimap");
+const mapOverlay = el("map-overlay");
+const mapCanvas = el<HTMLCanvasElement>("map-canvas");
+const mapClose = el<HTMLButtonElement>("map-close");
 
 const isTouch = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
 
@@ -64,12 +70,52 @@ let pendingWeapon: WeaponId | null = null;
 let toastTimer = 0;
 let bannerTimer = 0;
 let saveFlash = 0;
+let mapAtlas: HTMLCanvasElement | null = null;
+let mapOpen = false;
+let miniClock = 0;
+
+function toggleMap(open = !mapOpen) {
+  if (!running || open === mapOpen) return;
+  mapOpen = open;
+  mapOverlay.classList.toggle("show", mapOpen);
+  mapOverlay.setAttribute("aria-hidden", String(!mapOpen));
+  if (mapOpen) {
+    // 看地图时别让角色继续走：清掉按住的方向和出手状态，并放开指针锁。
+    keys.clear();
+    attackHeld = false;
+    guardHeld = false;
+    climbHeld = false;
+    sprintHeld = false;
+    dragging = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+    if (mapAtlas) drawFullMap(mapCanvas, mapAtlas, world);
+  } else if (mapAtlas) {
+    drawMinimap(minimapCanvas, mapAtlas, world);
+  }
+}
+
+minimapWrap.addEventListener("click", (event) => {
+  event.stopPropagation();
+  toggleMap(true);
+});
+mapClose.addEventListener("click", () => toggleMap(false));
+mapOverlay.addEventListener("click", (event) => {
+  if (event.target === mapOverlay) toggleMap(false);
+});
 
 // —— 键盘 ——
 addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
-  if (["w", "a", "s", "d", " ", "shift", "c", "1", "2", "3", "4", "f", "r"].includes(key)) {
+  if (["w", "a", "s", "d", " ", "shift", "c", "1", "2", "3", "4", "f", "r", "m"].includes(key)) {
     event.preventDefault();
+  }
+  if (mapOpen) {
+    if ((key === "m" || key === "escape") && !event.repeat) toggleMap(false);
+    return;
+  }
+  if (key === "m") {
+    if (!event.repeat) toggleMap(true);
+    return;
   }
   keys.add(key);
   if (key === " ") jumpQueued = true;
@@ -102,11 +148,18 @@ let dragging = false;
 let dragX = 0;
 let dragY = 0;
 
-canvas.addEventListener("click", () => {
-  if (!isTouch && document.pointerLockElement !== canvas) {
-    void canvas.requestPointerLock?.();
+// 指针锁可能被浏览器拒绝（无手势、文档未激活、刚按过 Esc），拒了也不要冒成页面报错。
+function lockPointer() {
+  if (isTouch || document.pointerLockElement === canvas) return;
+  try {
+    const pending = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  } catch {
+    /* 老浏览器同步抛错，忽略 */
   }
-});
+}
+
+canvas.addEventListener("click", lockPointer);
 
 canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
@@ -352,6 +405,11 @@ function updateHud(dt: number) {
     saveDot.classList.toggle("on", saveFlash > 0);
   }
   if (world.player.body.swimming) regionEl.textContent = "湖中";
+  miniClock += dt;
+  if (miniClock >= 0.05 && mapAtlas) {
+    miniClock = 0;
+    drawMinimap(minimapCanvas, mapAtlas, world);
+  }
 }
 
 // —— 主循环 ——
@@ -360,6 +418,13 @@ function frame(now: number) {
   if (!running || !renderer) return;
   const dt = Math.min(0.05, (now - last) / 1000 || 0);
   last = now;
+  if (mapOpen) {
+    // 地图打开时整座山暂停：不推进世界步，镜头与画面原地定住。
+    acc = 0;
+    renderer.render(world, { yaw, pitch, distance, moving: false }, 0);
+    requestAnimationFrame(frame);
+    return;
+  }
   acc += dt;
   let steps = 0;
   while (acc >= STEP && steps < 5) {
@@ -403,6 +468,8 @@ async function boot() {
     throw error;
   }
   loading.hidden = true;
+  mapAtlas = createMapAtlas();
+  drawMinimap(minimapCanvas, mapAtlas, world);
   startButton.disabled = false;
   startButton.textContent = saved ? "继续上山" : "上山";
   if (saved) continueButton.textContent = "继续上次";
@@ -429,7 +496,7 @@ function begin(fresh: boolean) {
   requestAnimationFrame(frame);
   yaw = world.player.yaw;
   showToast(isTouch ? "左摇杆行走 · 右下出手 · 守字挡" : "WASD 行走 · 空格跳 · 左键攻击 · 右键格挡", 4.5);
-  if (!isTouch) void canvas.requestPointerLock?.();
+  lockPointer();
 }
 
 startButton.addEventListener("click", () => begin(false));
@@ -450,6 +517,9 @@ Object.assign(window, {
     },
     /** 验收脚本用：上山路采样点。卡在崖下时按它绕回能走的地方，和真人找路一致。 */
     get path() { return pathSamples; },
+    /** 验收脚本用：全图开关与当前是否打开。 */
+    get mapOpen() { return mapOpen; },
+    toggleMap(open?: boolean) { toggleMap(open); },
   },
 });
 

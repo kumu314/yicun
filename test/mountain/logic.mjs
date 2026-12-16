@@ -39,6 +39,8 @@ import {
 } from "../../src/mountain/combat.ts";
 import { CAMPS, SAVE_KEY, createWorld } from "../../src/mountain/world.ts";
 import { scatterProps } from "../../src/mountain/scatter.ts";
+import { SUMMIT_OUTPOST } from "../../src/mountain/outpost.ts";
+import { ATLAS_SIZE, MINIMAP_SPAN, mapPoint } from "../../src/mountain/map.ts";
 
 let passed = 0;
 const failures = [];
@@ -568,6 +570,126 @@ test("存档键名固定，坏存档被丢弃", () => {
   const second = createWorld(null);
   assert.equal(second.player.body.x, START.x);
   delete globalThis.localStorage;
+});
+
+test("山顶寨：栅栏成圈、门朝南、三间茅屋与望楼确定", () => {
+  const o = SUMMIT_OUTPOST;
+  assert.equal(o.id, "summit");
+  assert.ok(o.stakes.length >= 120, `木桩 ${o.stakes.length} 根`);
+  assert.equal(o.huts.length, 3);
+  assert.equal(o.fires.length, 1);
+  assert.equal(o.crates.length, 3);
+  assert.equal(o.gateZ, o.z + o.radius, "寨门在南侧圆环上");
+  assert.ok(o.tower.deck > o.tower.base + 3.5, "望楼楼板高出地面");
+  // 所有木桩都在圆环附近，没有飞出去的。
+  for (const s of o.stakes) {
+    const d = Math.hypot(s.x - o.x, s.z - o.z);
+    assert.ok(Math.abs(d - o.radius) < 0.4, `木桩离圆心 ${d.toFixed(2)}`);
+    assert.ok(s.h > 2.1);
+  }
+  // 茅屋台基都压在自己的场地上，且高过地面。
+  for (const h of o.huts) {
+    assert.ok(h.padTop > heightAt(h.x, h.z), "台基顶面高于地面");
+    assert.ok(h.padBase < h.padTop - 1);
+  }
+  // 同一个据点生成两次完全一致。
+  const again = SUMMIT_OUTPOST.stakes[7];
+  assert.equal(again.x, o.stakes[7].x);
+  assert.equal(again.h, o.stakes[7].h);
+});
+
+test("山顶寨碰撞：门洞放行，寨墙、茅屋、望楼、火堆挡人", () => {
+  const o = SUMMIT_OUTPOST;
+  const r = 0.3;
+  // 门洞中心与两侧净空都能过。
+  for (const x of [-2.8, 0, 2.8]) {
+    assert.equal(o.blockedAt(x, o.gateZ, r), false, `门洞 x=${x} 应放行`);
+  }
+  // 圆环其余方向是墙。
+  for (const [x, z] of [[0, -161], [13, -148], [-13, -148], [5, -136]]) {
+    assert.equal(o.blockedAt(x, z, r), true, `寨墙 (${x},${z}) 应挡人`);
+  }
+  // 门柱挡人：紧贴门洞边缘（±(radius·sin(gateHalf)+0.1)）。
+  const post = o.radius * Math.sin(o.gateHalf);
+  assert.equal(o.blockedAt(post, o.gateZ, r), true, "门柱应挡人");
+  assert.equal(o.blockedAt(-post, o.gateZ, r), true, "门柱应挡人");
+  // 屋内、望楼脚、火堆、木箱都不能站。
+  for (const h of o.huts) assert.equal(o.blockedAt(h.x, h.z, r), true, "茅屋挡人");
+  assert.equal(o.blockedAt(o.tower.x, o.tower.z, r), true, "望楼挡人");
+  assert.equal(o.blockedAt(o.fires[0].x, o.fires[0].z, r), true, "火堆挡人");
+  assert.equal(o.blockedAt(o.crates[0].x, o.crates[0].z, r), true, "木箱挡人");
+  // 寨内院子是空的，boss 与弓手出生点不卡碰撞。
+  assert.equal(o.blockedAt(o.x, o.z - 2, r), false);
+  assert.equal(o.blockedAt(0.4, -149.4, 0.42), false, "匪首出生点不卡");
+  assert.equal(o.blockedAt(3.6, -155.2, 0.42), false, "弓手出生点不卡");
+  assert.equal(o.inside(0, -146), true);
+  assert.equal(o.inside(0, -134), false);
+});
+
+test("世界碰撞把山顶寨算进去：穿门能进，撞墙被挡", () => {
+  const world = createWorld(null);
+  // 只测碰撞：把山顶寨标成已清、守军放倒，免得走到半路被匪首拖进战斗。
+  world.camps.find((c) => c.id === "summit").cleared = true;
+  for (const e of world.enemies) if (e.id.startsWith("summit-")) e.dead = true;
+  assert.equal(world.world.blockedAt(0, SUMMIT_OUTPOST.gateZ, 0.3), false, "门洞不挡");
+  assert.equal(world.world.blockedAt(0, -161, 0.3), true, "北寨墙挡人");
+  assert.equal(world.world.blockedAt(SUMMIT_OUTPOST.huts[0].x, SUMMIT_OUTPOST.huts[0].z, 0.3), true, "茅屋挡人");
+
+  const walk = (x, z, yaw, frames) => {
+    const p = world.player.body;
+    p.x = x;
+    p.z = z;
+    p.y = heightAt(x, z);
+    p.vx = 0; p.vy = 0; p.vz = 0;
+    for (let i = 0; i < frames; i++) {
+      world.update(1 / 60, {
+        forward: 1, right: 0, sprint: false, jump: false, climb: false,
+        attack: false, guard: false, aimYaw: yaw, weapon: null,
+      });
+    }
+    return world.player.body;
+  };
+
+  // 从寨门外 4 m 朝北（yaw=π 走向 -z）走 3 秒，应穿过门洞进到寨内。
+  const inside = walk(0, SUMMIT_OUTPOST.gateZ + 4, Math.PI, 180);
+  assert.ok(inside.z < SUMMIT_OUTPOST.gateZ - 3, `应穿过寨门，实际 z=${inside.z.toFixed(2)}`);
+
+  // 从南墙外（x=5，非门洞）朝北走 3 秒，应被寨墙拦在外面。
+  const wallZ = SUMMIT_OUTPOST.z + Math.sqrt(SUMMIT_OUTPOST.radius ** 2 - 5 ** 2);
+  const stopped = walk(5, wallZ + 4, Math.PI, 180);
+  assert.ok(stopped.z > wallZ + 0.2, `应被寨墙挡住，实际 z=${stopped.z.toFixed(2)} 墙在 ${wallZ.toFixed(2)}`);
+});
+
+test("山顶匪首：名牌叫「匪首」、唯一且不是杂兵", () => {
+  const world = createWorld(null);
+  const bosses = world.enemies.filter((e) => e.boss);
+  assert.equal(bosses.length, 1);
+  assert.equal(bosses[0].name, "匪首");
+  assert.ok(bosses[0].maxHp >= 160);
+  // 其余敌人都不叫匪首。
+  assert.equal(world.enemies.filter((e) => e.name === "匪首").length, 1);
+  // 所有敌人出生点都不在寨子碰撞里。
+  for (const e of world.enemies) {
+    assert.equal(SUMMIT_OUTPOST.blockedAt(e.body.x, e.body.z, 0.42), false, `${e.name} 出生点卡住`);
+  }
+  // 山顶据点清剿半径要装得下整座寨子。
+  const summit = world.camps.find((c) => c.id === "summit");
+  assert.ok(summit.radius > SUMMIT_OUTPOST.radius + 6);
+});
+
+test("山海图：世界坐标投到全图，北在上、南在下", () => {
+  assert.equal(ATLAS_SIZE, 320);
+  assert.equal(MINIMAP_SPAN, 150);
+  const size = 640;
+  const nw = mapPoint(-WORLD_HALF, -WORLD_HALF, size);
+  assert.deepEqual(nw, { x: 0, y: 0 });
+  const center = mapPoint(0, 0, size);
+  assert.deepEqual(center, { x: 320, y: 320 });
+  // 山脚（z=+196）在下方，山顶寨（z=-148）在上方。
+  const foot = mapPoint(START.x, START.z, size);
+  const summit = mapPoint(0, -148, size);
+  assert.ok(foot.y > summit.y);
+  assert.ok(summit.y > 0 && summit.y < size / 2);
 });
 
 console.log("");

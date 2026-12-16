@@ -42,6 +42,34 @@
 
     <nav id="weapons" aria-label="随身兵器"></nav>
 
+    <button id="minimap-wrap" type="button" aria-label="打开山海图（M）" title="打开山海图（M）">
+      <canvas id="minimap" width="168" height="168"></canvas>
+      <span><kbd>M</kbd>图</span>
+    </button>
+
+    <section id="map-overlay" aria-label="山海图" aria-hidden="true">
+      <div class="map-card">
+        <header>
+          <div>
+            <p class="overline">山海图 · 一座连续的山</p>
+            <h2>上山路与六处据点</h2>
+          </div>
+          <button id="map-close" type="button">合上</button>
+        </header>
+        <div class="map-frame">
+          <canvas id="map-canvas"></canvas>
+        </div>
+        <ul class="map-legend">
+          <li><i class="dot player"></i>你的位置</li>
+          <li><i class="dot open"></i>未清剿据点</li>
+          <li><i class="dot done"></i>已清剿据点</li>
+          <li><i class="dot foe"></i>存活敌人</li>
+          <li><i class="dash"></i>上山路</li>
+        </ul>
+        <p class="map-hint"><kbd>M</kbd> 或 <kbd>Esc</kbd> 合上 · 开着地图时山里暂停</p>
+      </div>
+    </section>
+
     <div id="banner" role="status">
       <p class="overline" id="banner-title">山脚哨卡</p>
       <p id="banner-copy">两个刀匪把着上山的唯一路口。</p>
@@ -66,6 +94,7 @@
           <li><kbd>右键</kbd> 格挡</li>
           <li><kbd>1</kbd>–<kbd>4</kbd> 换兵器</li>
           <li><kbd>F</kbd> 存档</li>
+          <li><kbd>M</kbd> 山海图</li>
         </ul>
         <div class="actions">
           <button id="start-go" disabled>上山</button>

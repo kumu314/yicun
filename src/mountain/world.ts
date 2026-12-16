@@ -20,6 +20,7 @@ import {
   type Fighter,
 } from "./combat.ts";
 import { makeBody, stepBody } from "./physics.ts";
+import { SUMMIT_OUTPOST, type Outpost } from "./outpost.ts";
 import { scatterProps, type Scatter } from "./scatter.ts";
 import {
   heightAt,
@@ -175,14 +176,15 @@ export type World = Readonly<{
   reset(): void;
 }>;
 
-function makeWorldTerrain(scatter: Scatter): CombatWorld {
+function makeWorldTerrain(scatter: Scatter, outpost: Outpost): CombatWorld {
   return {
     heightAt,
     slopeAt,
     walkableAt,
     waterDepthAt,
     waterLevel: LAKE.level,
-    blockedAt: scatter.blockedAt,
+    // 树石与寨墙都要挡人：两边的碰撞是同一份数据生成出来的。
+    blockedAt: (x, z, radius) => scatter.blockedAt(x, z, radius) || outpost.blockedAt(x, z, radius),
     bounds: { minX: -WORLD_HALF + 6, maxX: WORLD_HALF - 6, minZ: -WORLD_HALF + 6, maxZ: WORLD_HALF - 6 },
     blocksSight(ax, ay, az, bx, by, bz) {
       return raycastTerrain(ax, ay, az, bx, by, bz) !== null;
@@ -190,7 +192,7 @@ function makeWorldTerrain(scatter: Scatter): CombatWorld {
   };
 }
 
-function spawnPoint(camp: Omit<Camp, "cleared">, spec: EnemySpec) {
+function spawnPoint(camp: Omit<Camp, "cleared">, spec: EnemySpec, outpost: Outpost) {
   const baseX = camp.x + spec.dx;
   const baseZ = camp.z + spec.dz;
   const candidates = [
@@ -204,6 +206,8 @@ function spawnPoint(camp: Omit<Camp, "cleared">, spec: EnemySpec) {
   ];
   for (const [x, z] of candidates) {
     if (Math.abs(x) > WORLD_HALF - 8 || Math.abs(z) > WORLD_HALF - 8) continue;
+    // 别把人生在寨墙里或屋角上：出生就被自己的墙卡住，比不刷怪更糟。
+    if (outpost.blockedAt(x, z, 0.42)) continue;
     if (walkableAt(x, z) && !inWater(x, z)) return { x, z, y: heightAt(x, z) };
   }
   return { x: baseX, z: baseZ, y: heightAt(baseX, baseZ) };
@@ -213,6 +217,12 @@ function weaponOf(kind: EnemySpec["kind"]): WeaponId {
   if (kind === "spear-guard") return "spear";
   if (kind === "archer") return "bow";
   return "sword";
+}
+
+/** 名牌上的名字：匪首单独拎出来，别再和杂兵一样叫「枪手」。 */
+function enemyName(spec: EnemySpec) {
+  if (spec.boss) return "匪首";
+  return spec.kind === "archer" ? "弓手" : spec.kind === "spear-guard" ? "枪手" : "刀匪";
 }
 
 function readSave(): SaveData | null {
@@ -238,13 +248,19 @@ export function createWorld(save: SaveData | null = readSave()): World {
     ...camp,
     cleared: save ? save.cleared.includes(camp.id) : false,
   }));
+  const outpost = SUMMIT_OUTPOST;
   // 出生点留一块空地：一睁眼先看见主峰，而不是先撞上一堵树墙。
+  // 山顶寨要留出整个寨子加院子的空地，否则树会从栅栏里长出来。
   const clearings = [
-    ...CAMPS.map((camp) => ({ x: camp.x, z: camp.z, radius: camp.radius * 0.42 })),
+    ...CAMPS.map((camp) => ({
+      x: camp.x,
+      z: camp.z,
+      radius: camp.id === outpost.id ? outpost.radius + 6 : camp.radius * 0.42,
+    })),
     { x: START.x, z: START.z, radius: 13 },
   ];
   const scatter = scatterProps(clearings);
-  const terrain = makeWorldTerrain(scatter);
+  const terrain = makeWorldTerrain(scatter, outpost);
 
   const startX = save?.x ?? START.x;
   const startZ = save?.z ?? START.z;
@@ -268,10 +284,10 @@ export function createWorld(save: SaveData | null = readSave()): World {
   for (const camp of camps) {
     if (camp.cleared) continue;
     for (const spec of camp.enemies) {
-      const point = spawnPoint(camp, spec);
+      const point = spawnPoint(camp, spec, outpost);
       const enemy = makeFighter({
         id: `${camp.id}-${seq++}`,
-        name: spec.kind === "archer" ? "弓手" : spec.kind === "spear-guard" ? "枪手" : "刀匪",
+        name: enemyName(spec),
         team: "bandit",
         x: point.x, z: point.z, y: point.y,
         weapon: weaponOf(spec.kind),
@@ -517,10 +533,10 @@ export function createWorld(save: SaveData | null = readSave()): World {
       for (const camp of camps) {
         if (camp.cleared) continue;
         for (const spec of camp.enemies) {
-          const point = spawnPoint(camp, spec);
+          const point = spawnPoint(camp, spec, outpost);
           const enemy = makeFighter({
             id: `${camp.id}-${seq++}`,
-            name: spec.kind === "archer" ? "弓手" : spec.kind === "spear-guard" ? "枪手" : "刀匪",
+            name: enemyName(spec),
             team: "bandit",
             x: point.x, z: point.z, y: point.y,
             weapon: weaponOf(spec.kind),
