@@ -1,0 +1,1049 @@
+// 山地模式的环境渲染：天空/太阳/云、三层远山、带法线的地形、湖面与岸线泡沫、
+// 松林/灌木/岩石/草丛/野花（thin instance）、级联阴影与 HDR 后处理。
+//
+// 全部程序化生成（canvas 纹理 + 哈希噪声），不引入任何外部资产。
+// 只负责「看起来怎样」；高度、碰撞、水域规则仍以 terrain.ts 为准。
+
+import { Engine } from "@babylonjs/core/Engines/engine";
+import { Scene } from "@babylonjs/core/scene";
+import type { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
+import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
+import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
+import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
+import "@babylonjs/core/Rendering/outlineRenderer";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { Material } from "@babylonjs/core/Materials/material";
+import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import "@babylonjs/core/Meshes/thinInstanceMesh";
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
+import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
+import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
+import { CreateIcoSphere } from "@babylonjs/core/Meshes/Builders/icoSphereBuilder";
+import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline";
+import type { Prop } from "./scatter.ts";
+import type { Materials } from "./materials.ts";
+import {
+  GRID_STEP,
+  heights,
+  LAKE,
+  WORLD_HALF,
+  heightAt,
+  normalAt,
+  pathDistanceAt,
+  slopeAt,
+  VERTS,
+  waterDepthAt,
+} from "./terrain.ts";
+
+export type Environment = Readonly<{
+  sun: DirectionalLight;
+  /** 每帧驱动水面、云、太阳光晕与天空球。 */
+  update(time: number, dt: number): void;
+  /** 登记会投射级联阴影的网格（建筑合并体、树木、人物等）。 */
+  addCasters(meshes: readonly Mesh[]): void;
+  /** 按散布数据种下松树、岩石、灌木、草丛与野花。 */
+  plant(props: readonly Prop[]): void;
+}>;
+
+const CHUNK = 128;
+const chunkCount = Math.ceil((WORLD_HALF * 2) / CHUNK);
+
+function clamp(v: number, lo: number, hi: number) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function mix(a: number[], b: number[], t: number) {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function hash2(ix: number, iz: number, salt: number) {
+  let h = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263) + Math.imul(salt, 2246822519);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function rng(seed: number) {
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function makeCanvas(w: number, h = w) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+// ——————————————————————————————————————————————————————————————
+// 地形配色与分块网格
+// ——————————————————————————————————————————————————————————————
+
+const GRASS_DEEP = [0.17, 0.3, 0.14];
+const GRASS = [0.34, 0.47, 0.22];
+const GRASS_DRY = [0.58, 0.52, 0.29];
+const ROCK = [0.42, 0.4, 0.36];
+const SNOW = [0.84, 0.87, 0.91];
+const DIRT = [0.45, 0.36, 0.25];
+const SHORE = [0.5, 0.46, 0.35];
+
+function terrainColor(x: number, z: number) {
+  const h = heightAt(x, z);
+  const slope = slopeAt(x, z);
+  const path = pathDistanceAt(x, z);
+  const tint = hash2(Math.floor(x / 3), Math.floor(z / 3), 7);
+  const grain = hash2(Math.floor(x * 1.7), Math.floor(z * 1.7), 23);
+  const macro = hash2(Math.floor(x / 19), Math.floor(z / 19), 41);
+  // 草地：深绿 → 草绿 → 枯黄，大尺度斑块让山坡有成片的色差。
+  let c = mix(GRASS_DEEP, GRASS, clamp(tint * 0.75 + macro * 0.45, 0, 1));
+  c = mix(c, GRASS_DRY, clamp((macro - 0.52) * 2.1 + (tint - 0.5) * 0.35, 0, 1) * 0.62);
+  // 陡坡露岩。
+  c = mix(c, ROCK, clamp((slope - 0.5) / 0.3, 0, 1));
+  // 高处积雪，雪线边缘随噪声参差。
+  const snowT = clamp((h - 97) / 21 + (tint - 0.5) * 0.34 + (macro - 0.5) * 0.22, 0, 1);
+  c = mix(c, SNOW, snowT);
+  // 湖岸与山路。
+  c = mix(c, SHORE, h < LAKE.level + 2.2 && Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.radius + 10 ? 0.75 : 0);
+  c = mix(c, DIRT, 1 - clamp((path - 1.6) / 2.4, 0, 1));
+  // 逐顶点明暗颗粒：让 2 m 网格读得出起伏，而不是一片糊。
+  const shade = 0.8 + grain * 0.36;
+  return [c[0] * shade, c[1] * shade, c[2] * shade];
+}
+
+function chunkMesh(scene: Scene, cx: number, cz: number, material: StandardMaterial) {
+  const cells = CHUNK / GRID_STEP;
+  const x0 = -WORLD_HALF + cx * CHUNK;
+  const z0 = -WORLD_HALF + cz * CHUNK;
+  const ix0 = Math.round((x0 + WORLD_HALF) / GRID_STEP);
+  const iz0 = Math.round((z0 + WORLD_HALF) / GRID_STEP);
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const normals: number[] = [];
+
+  for (let iz = 0; iz <= cells; iz++) {
+    for (let ix = 0; ix <= cells; ix++) {
+      const gx = ix0 + ix;
+      const gz = iz0 + iz;
+      const x = -WORLD_HALF + gx * GRID_STEP;
+      const z = -WORLD_HALF + gz * GRID_STEP;
+      const y = heights[gz * VERTS + gx];
+      positions.push(x, y, z);
+      uvs.push(x / 12, z / 12);
+      const n = normalAt(x, z);
+      normals.push(n.x, n.y, n.z);
+      const c = terrainColor(x, z);
+      colors.push(c[0], c[1], c[2], 1);
+    }
+  }
+  const row = cells + 1;
+  for (let iz = 0; iz < cells; iz++) {
+    for (let ix = 0; ix < cells; ix++) {
+      const a = iz * row + ix;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const mesh = new Mesh(`terrain-${cx}-${cz}`, scene);
+  const data = new VertexData();
+  data.positions = positions;
+  data.indices = indices;
+  data.normals = normals;
+  data.colors = colors;
+  data.uvs = uvs;
+  data.applyToMesh(mesh);
+  mesh.material = material;
+  mesh.isPickable = false;
+  mesh.receiveShadows = true;
+  mesh.freezeWorldMatrix();
+  return mesh;
+}
+
+// ——————————————————————————————————————————————————————————————
+// 程序化贴图（只在环境里用到的）
+// ——————————————————————————————————————————————————————————————
+
+function makeTex(scene: Scene, name: string, canvas: HTMLCanvasElement, opts: { alpha?: boolean; clamp?: boolean } = {}) {
+  const tex = new DynamicTexture(name, canvas, scene, true);
+  tex.wrapU = opts.clamp ? Texture.CLAMP_ADDRESSMODE : Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = opts.clamp ? Texture.CLAMP_ADDRESSMODE : Texture.WRAP_ADDRESSMODE;
+  tex.anisotropicFilteringLevel = 4;
+  if (opts.alpha) tex.hasAlpha = true;
+  tex.update();
+  return tex;
+}
+
+function cloudCanvas(seed: number) {
+  const w = 256;
+  const h = 128;
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext("2d")!;
+  const r = rng(seed);
+  for (let i = 0; i < 58; i++) {
+    const t = r();
+    const arc = Math.sin(t * Math.PI);
+    const x = w * (0.1 + 0.8 * t) + (r() - 0.5) * 30;
+    const y = h * (0.66 - arc * 0.34 + (r() - 0.5) * 0.2);
+    const rad = h * (0.08 + 0.13 * r());
+    const g = ctx.createRadialGradient(x, y - rad * 0.25, 0, x, y, rad);
+    const a = 0.09 + r() * 0.14;
+    g.addColorStop(0, `rgba(255,251,244,${a})`);
+    g.addColorStop(0.5, `rgba(250,240,226,${a * 0.55})`);
+    g.addColorStop(1, "rgba(245,232,216,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rad * 1.5, rad * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return c;
+}
+
+function sunGlowCanvas() {
+  const size = 256;
+  const c = makeCanvas(size);
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, size, size);
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, "rgba(255,252,238,1)");
+  g.addColorStop(0.09, "rgba(255,244,210,0.95)");
+  g.addColorStop(0.22, "rgba(255,214,150,0.55)");
+  g.addColorStop(0.45, "rgba(255,160,90,0.18)");
+  g.addColorStop(0.75, "rgba(255,120,60,0.04)");
+  g.addColorStop(1, "rgba(255,100,40,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return c;
+}
+
+function grassCanvas(seed: number, dry: boolean) {
+  const w = 128;
+  const h = 128;
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext("2d")!;
+  const r = rng(seed);
+  const palette = dry
+    ? ["#7c7a3c", "#9a9146", "#b5a558", "#6c6a34", "#c2b167"]
+    : ["#3f5f2a", "#4f7431", "#69883a", "#82a047", "#a4b65a", "#5a7c33"];
+  for (let i = 0; i < 26; i++) {
+    const baseX = w * (0.12 + r() * 0.76);
+    const lean = (r() - 0.5) * 46;
+    const topY = h * (0.06 + r() * 0.34);
+    const ctrlX = baseX + lean * 0.35 + (r() - 0.5) * 12;
+    const ctrlY = h * (0.48 + r() * 0.16);
+    const tipX = baseX + lean;
+    const g = ctx.createLinearGradient(baseX, h, tipX, topY);
+    g.addColorStop(0, palette[0]);
+    g.addColorStop(0.55, palette[2 + Math.floor(r() * 2)]);
+    g.addColorStop(1, palette[3 + Math.floor(r() * 2)]);
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 2.4 + r() * 3.4;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(baseX, h);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, topY);
+    ctx.stroke();
+  }
+  return c;
+}
+
+function flowerCanvas() {
+  const w = 96;
+  const h = 96;
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext("2d")!;
+  const r = rng(733);
+  const colors = ["#f2ead8", "#f4d35e", "#d98fb5", "#b79ee8", "#f08b6c", "#fff3b0"];
+  for (let i = 0; i < 6; i++) {
+    const baseX = w * (0.2 + 0.6 * ((i + 0.5) / 6)) + (r() - 0.5) * 10;
+    const topY = h * (0.16 + r() * 0.3);
+    const topX = baseX + (r() - 0.5) * 18;
+    ctx.strokeStyle = i % 2 ? "#4f7034" : "#617d3d";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(baseX, h);
+    ctx.quadraticCurveTo(baseX + (topX - baseX) * 0.3, h * 0.56, topX, topY);
+    ctx.stroke();
+    // 叶片。
+    ctx.fillStyle = "rgba(86,120,58,0.92)";
+    ctx.beginPath();
+    ctx.ellipse(baseX + (i % 2 ? 7 : -7), h * 0.68, 8, 3.4, i % 2 ? -0.5 : 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    // 花瓣 5 片 + 花心。
+    const col = colors[Math.floor(r() * colors.length)];
+    for (let p = 0; p < 5; p++) {
+      const a = (p / 5) * Math.PI * 2 + r();
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(topX + Math.cos(a) * 4.6, topY + Math.sin(a) * 4.6, 4.2, 3.0, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#e2b33c";
+    ctx.beginPath();
+    ctx.arc(topX, topY, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return c;
+}
+
+function foamCanvas() {
+  const size = 256;
+  const c = makeCanvas(size);
+  const ctx = c.getContext("2d")!;
+  const r = rng(911);
+  for (let i = 0; i < 90; i++) {
+    const x = r() * size;
+    const y = r() * size;
+    const rad = 6 + r() * 22;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    const a = 0.12 + r() * 0.3;
+    g.addColorStop(0, `rgba(255,255,252,${a})`);
+    g.addColorStop(0.6, `rgba(240,248,246,${a * 0.45})`);
+    g.addColorStop(1, "rgba(240,248,246,0)");
+    ctx.fillStyle = g;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (x + ox + rad < 0 || x + ox - rad > size || y + oy + rad < 0 || y + oy - rad > size) continue;
+        ctx.beginPath();
+        ctx.ellipse(x + ox, y + oy, rad * 1.7, rad * 0.75, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  return c;
+}
+
+// ——————————————————————————————————————————————————————————————
+// 植被与岩石模板
+// ——————————————————————————————————————————————————————————————
+
+/** 升级版松树冠：六层不规则下垂枝盘 + 顶端树梢，顶点色由内亮外暗。 */
+function pineCanopyTemplate(scene: Scene, mat: StandardMaterial) {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const r = rng(4242);
+  const base = [0.34, 0.47, 0.28];
+  const tiers = 6;
+  for (let t = 0; t < tiers; t++) {
+    const f = t / (tiers - 1);
+    const cy = 1.12 + t * 0.8 + (r() - 0.5) * 0.12;
+    const radius = (1.68 - f * 1.3) * (0.92 + r() * 0.18);
+    const height = 1.58 - f * 0.42;
+    const sides = 9;
+    const ox = (r() - 0.5) * 0.14;
+    const oz = (r() - 0.5) * 0.14;
+    const apex = positions.length / 3;
+    positions.push(ox, cy + height, oz);
+    uvs.push(0.5, 0.95);
+    colors.push(base[0] * (1.08 + f * 0.2), base[1] * (1.1 + f * 0.16), base[2] * 1.06, 1);
+    const ring = positions.length / 3;
+    const twist = r() * Math.PI * 2;
+    for (let i = 0; i < sides; i++) {
+      const a = twist + (i / sides) * Math.PI * 2 + (r() - 0.5) * 0.16;
+      const rr = radius * (0.76 + 0.36 * r());
+      const droop = (i % 2 === 0 ? -0.04 : -0.26) + (r() - 0.5) * 0.08;
+      positions.push(ox + Math.cos(a) * rr, cy + droop, oz + Math.sin(a) * rr);
+      uvs.push((i / sides) * 2.6, 0.08);
+      const shade = 0.52 + r() * 0.26;
+      colors.push(
+        base[0] * shade * (1 + f * 0.26),
+        base[1] * shade * (1 + f * 0.2),
+        base[2] * shade * (1 + f * 0.05),
+        1,
+      );
+    }
+    for (let i = 0; i < sides; i++) {
+      const p = ring + i;
+      const q = ring + ((i + 1) % sides);
+      indices.push(apex, p, q);
+    }
+  }
+  const mesh = new Mesh("pine-canopy-tpl", scene);
+  const data = new VertexData();
+  data.positions = positions;
+  data.indices = indices;
+  data.colors = colors;
+  data.uvs = uvs;
+  const normals: number[] = [];
+  VertexData.ComputeNormals(positions, indices, normals);
+  data.normals = normals;
+  data.applyToMesh(mesh);
+  mesh.material = mat;
+  mesh.isPickable = false;
+  mesh.setEnabled(false);
+  return mesh;
+}
+
+function pineTrunkTemplate(scene: Scene, mat: StandardMaterial) {
+  const mesh = CreateCylinder("pine-trunk-tpl", { height: 2.9, diameterTop: 0.13, diameterBottom: 0.36, tessellation: 7 }, scene);
+  mesh.position.y = 1.45;
+  const uv = mesh.getVerticesData(VertexBuffer.UVKind);
+  if (uv) {
+    for (let i = 0; i < uv.length; i += 2) {
+      uv[i] *= 2;
+      uv[i + 1] *= 2.2;
+    }
+    mesh.setVerticesData(VertexBuffer.UVKind, uv);
+  }
+  mesh.material = mat;
+  mesh.isPickable = false;
+  mesh.setEnabled(false);
+  // 把位置烘进顶点（position.y 归零，保证 thin instance 的基点在树根）。
+  const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
+  if (pos) {
+    for (let i = 1; i < pos.length; i += 3) pos[i] += 1.45;
+    mesh.setVerticesData(VertexBuffer.PositionKind, pos);
+    mesh.position.y = 0;
+  }
+  mesh.bakeCurrentTransformIntoVertices();
+  return mesh;
+}
+
+function rockTemplate(scene: Scene, mat: StandardMaterial) {
+  const mesh = CreateIcoSphere("rock-tpl", { radius: 0.8, subdivisions: 2, flat: false }, scene);
+  const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
+  if (pos) {
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i];
+      const y = pos[i + 1];
+      const z = pos[i + 2];
+      const h1 = hash2(Math.round(x * 37 + z * 11), Math.round(y * 29 - z * 7), 91);
+      const h2 = hash2(Math.round(y * 31 + x * 13), Math.round(z * 23 + x * 5), 97);
+      const k = 0.72 + h1 * 0.46;
+      let ny = y * k * 0.78;
+      // 底部压平，避免尖底悬空。
+      if (ny < -0.34) ny = -0.34 + (ny + 0.34) * 0.25;
+      pos[i] = x * k * (0.85 + h2 * 0.25);
+      pos[i + 1] = ny + 0.08;
+      pos[i + 2] = z * k * (0.85 + h1 * 0.18);
+    }
+    mesh.setVerticesData(VertexBuffer.PositionKind, pos);
+    const indices = mesh.getIndices();
+    if (indices) {
+      const normals: number[] = [];
+      VertexData.ComputeNormals(pos, indices, normals);
+      mesh.setVerticesData(VertexBuffer.NormalKind, normals);
+      mesh.updateVerticesData(VertexBuffer.NormalKind, normals);
+    }
+    const uv = mesh.getVerticesData(VertexBuffer.UVKind);
+    if (uv) {
+      for (let i = 0; i < uv.length; i += 2) {
+        uv[i] *= 1.6;
+        uv[i + 1] *= 1.2;
+      }
+      mesh.setVerticesData(VertexBuffer.UVKind, uv);
+    }
+  }
+  mesh.material = mat;
+  mesh.isPickable = false;
+  mesh.setEnabled(false);
+  return mesh;
+}
+
+function bushTemplate(scene: Scene, mat: StandardMaterial) {
+  const parts: Mesh[] = [];
+  const r = rng(6161);
+  for (let i = 0; i < 4; i++) {
+    const s = CreateIcoSphere(`bush-part`, { radius: 0.52 + r() * 0.18, subdivisions: 1, flat: false }, scene);
+    s.position.set((r() - 0.5) * 0.7, 0.32 + r() * 0.16, (r() - 0.5) * 0.7);
+    s.scaling.set(1.05 + r() * 0.3, 0.72 + r() * 0.24, 1.05 + r() * 0.3);
+    parts.push(s);
+  }
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, true);
+  const bush = merged ?? parts[0];
+  bush.name = "bush-tpl";
+  const pos = bush.getVerticesData(VertexBuffer.PositionKind);
+  if (pos) {
+    const cols: number[] = [];
+    const greens = [0.3, 0.44, 0.25];
+    for (let i = 0; i < pos.length; i += 3) {
+      const t = clamp((pos[i + 1] + 0.1) / 0.95, 0.45, 1.15);
+      const jitter = 0.88 + hash2(Math.round(pos[i] * 20), Math.round(pos[i + 2] * 20), 13) * 0.24;
+      cols.push(greens[0] * t * jitter, greens[1] * t * jitter, greens[2] * t * jitter, 1);
+    }
+    bush.setVerticesData(VertexBuffer.ColorKind, cols);
+    const uv = bush.getVerticesData(VertexBuffer.UVKind);
+    if (uv) {
+      for (let i = 0; i < uv.length; i += 2) {
+        uv[i] *= 2.4;
+        uv[i + 1] *= 2.0;
+      }
+      bush.setVerticesData(VertexBuffer.UVKind, uv);
+    }
+  }
+  const data = bush.geometry;
+  if (data) {
+    const idx = bush.getIndices();
+    if (idx) {
+      const normals: number[] = [];
+      VertexData.ComputeNormals(pos ?? [], idx, normals);
+      bush.setVerticesData(VertexBuffer.NormalKind, normals);
+    }
+  }
+  bush.material = mat;
+  bush.isPickable = false;
+  bush.setEnabled(false);
+  return bush;
+}
+
+/** 交叉草片/花片模板：三张竖直面片绕 Y 均布，法线朝上让受光像地面。 */
+function cardTemplate(scene: Scene, name: string, mat: StandardMaterial, width: number, height: number, cards = 3) {
+  const pos: number[] = [];
+  const uvs: number[] = [];
+  const nrm: number[] = [];
+  const idx: number[] = [];
+  for (let k = 0; k < cards; k++) {
+    const a = (k / cards) * Math.PI;
+    const dx = Math.cos(a) * width * 0.5;
+    const dz = Math.sin(a) * width * 0.5;
+    const b = pos.length / 3;
+    pos.push(-dx, 0, -dz, dx, 0, dz, -dx, height, -dz, dx, height, dz);
+    uvs.push(0, 0, 1, 0, 0, 1, 1, 1);
+    nrm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+  }
+  const mesh = new Mesh(name, scene);
+  const data = new VertexData();
+  data.positions = pos;
+  data.indices = idx;
+  data.normals = nrm;
+  data.uvs = uvs;
+  data.applyToMesh(mesh);
+  mesh.material = mat;
+  mesh.isPickable = false;
+  mesh.setEnabled(false);
+  return mesh;
+}
+
+function instances(scene: Scene, name: string, props: readonly Prop[], template: Mesh, yOffset = 0, randomYaw = false, nonUniform = false) {
+  if (!props.length) return null;
+  const mesh = template.clone(name, null, true);
+  // 克隆共享 geometry，而 thin instance 的世界矩阵是写进 geometry 的顶点缓冲的：
+  // 不拆开的话，64 个区块会互相覆盖同一份 buffer，最后只有一块树的矩阵生效。
+  mesh.makeGeometryUnique();
+  mesh.setEnabled(true);
+  const matrices = new Float32Array(props.length * 16);
+  let i = 0;
+  for (const prop of props) {
+    const s = prop.scale;
+    const rot = randomYaw ? prop.rotation : prop.rotation;
+    const scale = nonUniform ? new Vector3(s * (0.9 + (hash2(i, 7, 3) - 0.5) * 0.3), s, s * (0.9 + (hash2(i, 9, 5) - 0.5) * 0.3)) : new Vector3(s, s, s);
+    const rotation = Quaternion.RotationYawPitchRoll(rot, 0, 0);
+    const position = new Vector3(prop.x, prop.y + yOffset, prop.z);
+    Matrix.Compose(scale, rotation, position).copyToArray(matrices, i * 16);
+    i++;
+  }
+  mesh.thinInstanceSetBuffer("matrix", matrices, 16, true);
+  mesh.thinInstanceRefreshBoundingInfo();
+  mesh.freezeWorldMatrix();
+  return mesh;
+}
+
+// ——————————————————————————————————————————————————————————————
+// 环境创建
+// ——————————————————————————————————————————————————————————————
+
+export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCamera, M: Materials): Environment {
+  // —— 大气与雾 ——
+  scene.clearColor = new Color4(0.72, 0.78, 0.77, 1);
+  scene.fogMode = Scene.FOGMODE_LINEAR;
+  scene.fogStart = 95;
+  scene.fogEnd = 490;
+  scene.fogColor = Color3.FromHexString("#c3cfc8");
+  scene.ambientColor = new Color3(0.27, 0.29, 0.27);
+
+  // —— 灯光 ——（太阳在东南方，暖色斜照；天光偏冷补暗部）
+  const sunToDir = new Vector3(0.46, 0.7, 0.55).normalize();
+  const lightDir = sunToDir.scale(-1);
+  const sun = new DirectionalLight("sun", lightDir, scene);
+  sun.position = sunToDir.scale(220);
+  sun.intensity = 2.3;
+  sun.diffuse = Color3.FromHexString("#ffe0b8");
+  sun.specular = Color3.FromHexString("#ffd4a4");
+  const hemi = new HemisphericLight("sky", new Vector3(0.1, 1, 0.15), scene);
+  hemi.intensity = 0.92;
+  hemi.diffuse = Color3.FromHexString("#b6d2f2");
+  hemi.specular = Color3.FromHexString("#6e8ba6");
+  hemi.groundColor = Color3.FromHexString("#8a7e63");
+
+  // —— 级联阴影 ——
+  const csm = new CascadedShadowGenerator(1024, sun, true, camera);
+  csm.numCascades = 2;
+  csm.lambda = 0.82;
+  csm.stabilizeCascades = true;
+  csm.shadowMaxZ = 170;
+  csm.usePercentageCloserFiltering = true;
+  csm.filteringQuality = ShadowGenerator.QUALITY_LOW;
+  csm.bias = 0.006;
+  csm.normalBias = 0.03;
+  csm.setDarkness(0.22);
+  sun.autoUpdateExtends = false;
+
+  const addCasters = (meshes: readonly Mesh[]) => {
+    for (const m of meshes) {
+      if (!m || m.isDisposed()) continue;
+      csm.addShadowCaster(m, false);
+    }
+  };
+
+  // —— 天空穹顶（跟随相机，径向渐变） ——
+  const skyTex = new DynamicTexture("sky-gradient", { width: 8, height: 512 }, scene, false);
+  {
+    const ctx = skyTex.getContext() as unknown as CanvasRenderingContext2D;
+    const g = ctx.createLinearGradient(0, 0, 0, 512);
+    g.addColorStop(0, "#27578a");
+    g.addColorStop(0.26, "#4f82ad");
+    g.addColorStop(0.44, "#88adb9");
+    g.addColorStop(0.585, "#c6cfc2");
+    g.addColorStop(0.7, "#edd0a8");
+    g.addColorStop(0.84, "#d9bb92");
+    g.addColorStop(1, "#b9a584");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 8, 512);
+    skyTex.update(false);
+  }
+  const skyMat = new StandardMaterial("sky", scene);
+  skyMat.disableLighting = true;
+  skyMat.emissiveTexture = skyTex;
+  skyMat.diffuseColor = Color3.Black();
+  skyMat.specularColor = Color3.Black();
+  skyMat.fogEnabled = false;
+  skyMat.backFaceCulling = false;
+  const skyDome = CreateSphere("sky-dome", { diameter: 2600, segments: 24, sideOrientation: Mesh.BACKSIDE }, scene);
+  skyDome.material = skyMat;
+  skyDome.isPickable = false;
+  skyDome.infiniteDistance = false;
+  skyDome.alwaysSelectAsActiveMesh = true;
+
+  // —— 太阳光晕（跟随相机的加法混合面片） ——
+  const glowTex = makeTex(scene, "sun-glow", sunGlowCanvas(), { clamp: true });
+  const glowMat = new StandardMaterial("sun-glow-mat", scene);
+  glowMat.disableLighting = true;
+  glowMat.emissiveTexture = glowTex;
+  glowMat.emissiveColor = Color3.White();
+  glowMat.diffuseColor = Color3.Black();
+  glowMat.specularColor = Color3.Black();
+  glowMat.fogEnabled = false;
+  glowMat.backFaceCulling = false;
+  glowMat.alphaMode = Engine.ALPHA_ADD;
+  glowMat.disableDepthWrite = true;
+  const sunGlow = CreatePlane("sun-glow", { size: 330, sideOrientation: Mesh.DOUBLESIDE }, scene);
+  sunGlow.material = glowMat;
+  sunGlow.billboardMode = Mesh.BILLBOARDMODE_ALL;
+  sunGlow.isPickable = false;
+  sunGlow.alwaysSelectAsActiveMesh = true;
+
+  // —— 云层 ——
+  const cloudRoot = new TransformNode("cloud-root", scene);
+  const cloudMats: StandardMaterial[] = [];
+  const cloudSets: { mat: StandardMaterial; count: number }[] = [
+    { mat: null as unknown as StandardMaterial, count: 5 },
+    { mat: null as unknown as StandardMaterial, count: 5 },
+    { mat: null as unknown as StandardMaterial, count: 4 },
+  ];
+  cloudSets.forEach((set, ci) => {
+    const tex = makeTex(scene, `cloud-${ci}`, cloudCanvas(3100 + ci * 17), { alpha: true, clamp: true });
+    const mat = new StandardMaterial(`cloud-mat-${ci}`, scene);
+    mat.disableLighting = true;
+    mat.emissiveTexture = tex;
+    mat.emissiveColor = new Color3(0.98, 0.95, 0.9);
+    mat.diffuseColor = Color3.Black();
+    mat.specularColor = Color3.Black();
+    mat.opacityTexture = tex;
+    mat.alpha = 0.72 - ci * 0.1;
+    mat.backFaceCulling = false;
+    mat.fogEnabled = false;
+    mat.disableDepthWrite = true;
+    set.mat = mat;
+    cloudMats.push(mat);
+  });
+  const cloudRnd = rng(8080);
+  for (let i = 0; i < 14; i++) {
+    const set = cloudSets[i % cloudSets.length];
+    const cloud = CreatePlane(`cloud-${i}`, { width: 220 + cloudRnd() * 180, height: 62 + cloudRnd() * 42, sideOrientation: Mesh.DOUBLESIDE }, scene);
+    const az = (i / 14) * Math.PI * 2 + cloudRnd() * 0.4;
+    const rad = 560 + cloudRnd() * 260;
+    cloud.position.set(Math.cos(az) * rad, 230 + cloudRnd() * 120, Math.sin(az) * rad);
+    cloud.material = set.mat;
+    cloud.billboardMode = Mesh.BILLBOARDMODE_ALL;
+    cloud.isPickable = false;
+    cloud.parent = cloudRoot;
+    cloud.alwaysSelectAsActiveMesh = true;
+  }
+
+  // —— 三层远山剪影（每层一圈，山顶接近天空时带雪色，底部融入雾霭） ——
+  const RIDGES = [
+    { radius: 520, minH: 62, maxH: 148, top: [0.33, 0.47, 0.45], bottom: [0.7, 0.78, 0.75], snow: 0, seed: 0.7 },
+    { radius: 660, minH: 118, maxH: 232, top: [0.48, 0.6, 0.64], bottom: [0.76, 0.82, 0.8], snow: 0.15, seed: 2.3 },
+    { radius: 800, minH: 180, maxH: 330, top: [0.64, 0.73, 0.79], bottom: [0.8, 0.85, 0.84], snow: 0.55, seed: 4.1 },
+  ];
+  RIDGES.forEach((ridge, li) => {
+    const seg = 168;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const snowCol = [0.9, 0.94, 0.97];
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const n =
+        0.46 * Math.pow(1 - Math.abs(Math.sin(a * 2 + ridge.seed)), 1.5) +
+        0.32 * Math.pow(1 - Math.abs(Math.sin(a * 5 + ridge.seed * 1.9)), 1.7) +
+        0.22 * Math.pow(1 - Math.abs(Math.sin(a * 11 + ridge.seed * 2.7)), 2.0);
+      const h = ridge.minH + (ridge.maxH - ridge.minH) * n;
+      const x = Math.cos(a) * ridge.radius;
+      const z = Math.sin(a) * ridge.radius;
+      positions.push(x, -70, z);
+      colors.push(ridge.bottom[0], ridge.bottom[1], ridge.bottom[2], 1);
+      const snowT = ridge.snow * clamp((n - 0.62) / 0.38, 0, 1);
+      const top = mix(ridge.top, snowCol, snowT);
+      positions.push(x, h, z);
+      colors.push(top[0], top[1], top[2], 1);
+    }
+    for (let i = 0; i < seg; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, c, b, b, c, d);
+    }
+    const mesh = new Mesh(`ridge-${li}`, scene);
+    const data = new VertexData();
+    data.positions = positions;
+    data.indices = indices;
+    data.colors = colors;
+    data.normals = positions.map((_, i) => (i % 3 === 1 ? 1 : i % 3 === 0 ? -0.2 : 0));
+    data.applyToMesh(mesh);
+    const mat = new StandardMaterial(`ridge-mat-${li}`, scene);
+    mat.disableLighting = true;
+    mat.diffuseColor = Color3.White();
+    // disableLighting 下 diffuseBase 为 0，顶点色只能经由 emissive 项进入最终颜色。
+    mat.emissiveColor = Color3.White();
+    mat.specularColor = Color3.Black();
+    mat.fogEnabled = false;
+    mat.backFaceCulling = false;
+    mesh.material = mat;
+    mesh.isPickable = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.freezeWorldMatrix();
+  });
+
+  // —— 地形分块 ——
+  const terrainMat = new StandardMaterial("terrain", scene);
+  terrainMat.diffuseColor = Color3.White();
+  terrainMat.diffuseTexture = M.ground.diffuseTexture;
+  terrainMat.bumpTexture = M.ground.bumpTexture;
+  terrainMat.specularColor = new Color3(0.035, 0.035, 0.035);
+  terrainMat.specularPower = 22;
+  terrainMat.ambientColor = new Color3(0.32, 0.32, 0.32);
+  terrainMat.backFaceCulling = true;
+  const chunks: Mesh[] = [];
+  for (let cz = 0; cz < chunkCount; cz++) {
+    for (let cx = 0; cx < chunkCount; cx++) chunks.push(chunkMesh(scene, cx, cz, terrainMat));
+  }
+
+  // —— 湖面与岸线泡沫 ——
+  const waterMat = M.water;
+  const waterMapOffsetBase = { u: 0, v: 0 };
+  let water: Mesh | null = null;
+  let foam: Mesh | null = null;
+  {
+    const pad = 14;
+    const step = 1.6;
+    const x0 = LAKE.x - LAKE.radius - pad;
+    const z0 = LAKE.z - LAKE.radius - pad;
+    const n = Math.ceil(((LAKE.radius + pad) * 2) / step);
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const cache = new Map<string, number>();
+    const shallow = [0.52, 0.8, 0.78];
+    const deep = [0.11, 0.36, 0.46];
+    const vertex = (x: number, z: number) => {
+      const key = `${Math.round((x - x0) / step)}:${Math.round((z - z0) / step)}`;
+      const hit = cache.get(key);
+      if (hit !== undefined) return hit;
+      const depth = waterDepthAt(x, z);
+      const t = Math.min(1, Math.max(0, depth / 7));
+      const c = mix(shallow, deep, Math.pow(t, 0.6));
+      positions.push(x, LAKE.level, z);
+      colors.push(c[0], c[1], c[2], 1);
+      uvs.push(x / 9.5, z / 9.5);
+      const index = positions.length / 3 - 1;
+      cache.set(key, index);
+      return index;
+    };
+    const fPos: number[] = [];
+    const fCol: number[] = [];
+    const fUv: number[] = [];
+    const fIdx: number[] = [];
+    const foamVertex = (x: number, z: number, d: number) => {
+      fPos.push(x, LAKE.level + 0.035, z);
+      const a = clamp(1 - (d - 0.1) / 0.55, 0.05, 0.68);
+      fCol.push(0.95, 0.99, 0.97, a);
+      fUv.push(x / 5.5, z / 5.5);
+      return fPos.length / 3 - 1;
+    };
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const ax = x0 + i * step;
+        const az = z0 + j * step;
+        const bx = ax + step;
+        const bz = az + step;
+        if (Math.hypot(ax - LAKE.x, az - LAKE.z) > LAKE.radius + pad) continue;
+        const dA = waterDepthAt(ax, az);
+        const dB = waterDepthAt(bx, az);
+        const dC = waterDepthAt(ax, bz);
+        const dD = waterDepthAt(bx, bz);
+        // 0.12 的余量：贴着岸的浅水格直接不要，免得出现薄片浮在草皮上。
+        if (dA <= 0.12 || dB <= 0.12 || dC <= 0.12 || dD <= 0.12) continue;
+        const a = vertex(ax, az);
+        const b = vertex(bx, az);
+        const c = vertex(ax, bz);
+        const d = vertex(bx, bz);
+        indices.push(a, c, b, b, c, d);
+        const minD = Math.min(dA, dB, dC, dD);
+        if (minD < 1.05) {
+          const fa = foamVertex(ax, az, dA);
+          const fb = foamVertex(bx, az, dB);
+          const fc = foamVertex(ax, bz, dC);
+          const fd = foamVertex(bx, bz, dD);
+          fIdx.push(fa, fc, fb, fb, fc, fd);
+        }
+      }
+    }
+    water = new Mesh("lake", scene);
+    const data = new VertexData();
+    data.positions = positions;
+    data.indices = indices;
+    data.colors = colors;
+    data.uvs = uvs;
+    data.normals = positions.map((_, i) => (i % 3 === 1 ? 1 : 0));
+    data.applyToMesh(water);
+    water.material = waterMat;
+    water.isPickable = false;
+    water.receiveShadows = true;
+
+    if (fIdx.length) {
+      foam = new Mesh("lake-foam", scene);
+      const fdata = new VertexData();
+      fdata.positions = fPos;
+      fdata.indices = fIdx;
+      fdata.colors = fCol;
+      fdata.uvs = fUv;
+      fdata.normals = fPos.map((_, i) => (i % 3 === 1 ? 1 : 0));
+      fdata.applyToMesh(foam);
+      const foamTex = makeTex(scene, "foam", foamCanvas());
+      const foamMat = new StandardMaterial("foam-mat", scene);
+      foamMat.diffuseColor = new Color3(0.96, 0.99, 0.97);
+      foamMat.emissiveColor = new Color3(0.28, 0.33, 0.33);
+      foamMat.specularColor = Color3.Black();
+      foamMat.diffuseTexture = foamTex;
+      foamMat.useAlphaFromDiffuseTexture = true;
+      foamMat.backFaceCulling = false;
+      foamMat.disableDepthWrite = true;
+      foamMat.alpha = 0.62;
+      foam.hasVertexAlpha = true;
+      foam.material = foamMat;
+      foam.isPickable = false;
+    }
+  }
+
+  // —— 植被与岩石模板 ——
+  const trunkPine = pineTrunkTemplate(scene, M.bark);
+  const canopyPine = pineCanopyTemplate(scene, M.needles);
+  const rockTpl = rockTemplate(scene, M.rock);
+  const bushTpl = bushTemplate(scene, M.needles);
+
+  const grassATex = makeTex(scene, "grass-a", grassCanvas(5101, false), { alpha: true, clamp: true });
+  const grassAMat = new StandardMaterial("grass-a-mat", scene);
+  grassAMat.diffuseColor = Color3.White();
+  grassAMat.diffuseTexture = grassATex;
+  grassAMat.useAlphaFromDiffuseTexture = true;
+  grassAMat.transparencyMode = Material.MATERIAL_ALPHATEST;
+  grassAMat.alphaCutOff = 0.38;
+  grassAMat.backFaceCulling = false;
+  grassAMat.specularColor = Color3.Black();
+  grassAMat.ambientColor = new Color3(0.46, 0.48, 0.38);
+
+  const grassBTex = makeTex(scene, "grass-b", grassCanvas(5207, true), { alpha: true, clamp: true });
+  const grassBMat = new StandardMaterial("grass-b-mat", scene);
+  grassBMat.diffuseColor = Color3.White();
+  grassBMat.diffuseTexture = grassBTex;
+  grassBMat.useAlphaFromDiffuseTexture = true;
+  grassBMat.transparencyMode = Material.MATERIAL_ALPHATEST;
+  grassBMat.alphaCutOff = 0.38;
+  grassBMat.backFaceCulling = false;
+  grassBMat.specularColor = Color3.Black();
+  grassBMat.ambientColor = new Color3(0.48, 0.46, 0.36);
+
+  const flowerTex = makeTex(scene, "flowers", flowerCanvas(), { alpha: true, clamp: true });
+  const flowerMat = new StandardMaterial("flower-mat", scene);
+  flowerMat.diffuseColor = Color3.White();
+  flowerMat.diffuseTexture = flowerTex;
+  flowerMat.useAlphaFromDiffuseTexture = true;
+  flowerMat.transparencyMode = Material.MATERIAL_ALPHATEST;
+  flowerMat.alphaCutOff = 0.42;
+  flowerMat.backFaceCulling = false;
+  flowerMat.specularColor = Color3.Black();
+  flowerMat.ambientColor = new Color3(0.45, 0.45, 0.4);
+
+  const grassGreenTpl = cardTemplate(scene, "grass-green-tpl", grassAMat, 0.72, 0.52, 3);
+  const grassDryTpl = cardTemplate(scene, "grass-dry-tpl", grassBMat, 0.66, 0.48, 3);
+  const flowerTpl = cardTemplate(scene, "flower-tpl", flowerMat, 0.62, 0.5, 3);
+
+  const grassRnd = rng(9091);
+  const grassProps: { x: number; z: number; y: number; scale: number; rotation: number; dry: boolean }[] = [];
+  const flowerSpots: { x: number; z: number; y: number; scale: number; rotation: number }[] = [];
+  {
+    // 草丛：3.6 m 网格抖动取样，避开雪线以上、水面、陡坡、路心与寨子。
+    const GSTEP = 4.0;
+    const GR = Math.floor((WORLD_HALF * 2) / GSTEP);
+    for (let iz = 0; iz < GR; iz++) {
+      for (let ix = 0; ix < GR; ix++) {
+        const roll = hash2(ix, iz, 601);
+        if (roll > 0.3) continue;
+        const x = -WORLD_HALF + (ix + 0.5 + (hash2(ix, iz, 603) - 0.5) * 0.8) * GSTEP;
+        const z = -WORLD_HALF + (iz + 0.5 + (hash2(ix, iz, 605) - 0.5) * 0.8) * GSTEP;
+        if (Math.abs(x) > WORLD_HALF - 4 || Math.abs(z) > WORLD_HALF - 4) continue;
+        const h = heightAt(x, z);
+        if (h > 97 || waterDepthAt(x, z) > 0) continue;
+        if (slopeAt(x, z) > 0.74) continue;
+        if (pathDistanceAt(x, z) < 1.35) continue;
+        if (Math.hypot(x, z + 148) < 16.5) continue;
+        if (Math.hypot(x - LAKE.x, z - LAKE.z) < 10) continue;
+        const dry = hash2(ix, iz, 609) < 0.24;
+        grassProps.push({ x, z, y: h - 0.03, scale: 0.72 + grassRnd() * 0.75, rotation: grassRnd() * Math.PI * 2, dry });
+      }
+    }
+    // 野花：更稀，成小片簇生。
+    const FSTEP = 8.4;
+    const FR = Math.floor((WORLD_HALF * 2) / FSTEP);
+    for (let iz = 0; iz < FR; iz++) {
+      for (let ix = 0; ix < FR; ix++) {
+        if (hash2(ix, iz, 631) > 0.13) continue;
+        const cx = -WORLD_HALF + (ix + 0.5 + (hash2(ix, iz, 633) - 0.5) * 0.7) * FSTEP;
+        const cz = -WORLD_HALF + (iz + 0.5 + (hash2(ix, iz, 635) - 0.5) * 0.7) * FSTEP;
+        if (heightAt(cx, cz) > 94 || waterDepthAt(cx, cz) > 0) continue;
+        if (slopeAt(cx, cz) > 0.66) continue;
+        if (pathDistanceAt(cx, cz) < 1.9) continue;
+        if (Math.hypot(cx, cz + 148) < 17) continue;
+        for (let k = 0; k < 4; k++) {
+          const x = cx + (hash2(ix * 5 + k, iz, 641) - 0.5) * 2.8;
+          const z = cz + (hash2(ix, iz * 3 + k, 643) - 0.5) * 2.8;
+          if (waterDepthAt(x, z) > 0 || pathDistanceAt(x, z) < 1.5 || heightAt(x, z) > 96) continue;
+          flowerSpots.push({ x, z, y: heightAt(x, z) - 0.02, scale: 0.72 + grassRnd() * 0.55, rotation: grassRnd() * Math.PI * 2 });
+        }
+      }
+    }
+  }
+
+  function plant(props: readonly Prop[]) {
+    // 植被按 128 m 分块合并 thin instance：块少了 draw call 明显下降，视锥剔除仍然够用。
+    const VCHUNK = CHUNK;
+    const vCount = Math.ceil((WORLD_HALF * 2) / VCHUNK);
+    for (let cz = 0; cz < vCount; cz++) {
+      for (let cx = 0; cx < vCount; cx++) {
+        const minX = -WORLD_HALF + cx * VCHUNK;
+        const minZ = -WORLD_HALF + cz * VCHUNK;
+        const subset = props.filter((p) => p.x >= minX && p.x < minX + VCHUNK && p.z >= minZ && p.z < minZ + VCHUNK);
+        const pines = subset.filter((p) => p.kind === "pine");
+        const rocks = subset.filter((p) => p.kind === "rock");
+        const bushes = subset.filter((p) => p.kind === "bush");
+        instances(scene, `pines-${cx}-${cz}`, pines, trunkPine);
+        instances(scene, `canopies-${cx}-${cz}`, pines, canopyPine);
+        instances(scene, `rocks-${cx}-${cz}`, rocks, rockTpl);
+        instances(scene, `bushes-${cx}-${cz}`, bushes, bushTpl);
+        // 草丛与野花（不投影，只接收阴影）。
+        const inChunk = (x: number, z: number) => x >= minX && x < minX + VCHUNK && z >= minZ && z < minZ + VCHUNK;
+        const grassG = grassProps.filter((g) => !g.dry && inChunk(g.x, g.z));
+        const grassD = grassProps.filter((g) => g.dry && inChunk(g.x, g.z));
+        const flowers = flowerSpots.filter((f) => inChunk(f.x, f.z));
+        const gm = instances(scene, `grass-green-${cx}-${cz}`, grassG as unknown as Prop[], grassGreenTpl);
+        const gd = instances(scene, `grass-dry-${cx}-${cz}`, grassD as unknown as Prop[], grassDryTpl);
+        const fm = instances(scene, `flowers-${cx}-${cz}`, flowers as unknown as Prop[], flowerTpl);
+        for (const m of [gm, gd, fm]) {
+          if (m) m.receiveShadows = true;
+        }
+      }
+    }
+    // 树/岩/草的 thin instance 不进级联阴影：数量大、阴影收益低，会把帧率砍半。
+    // 建筑与人物才是需要投影的主体（由 render.ts 登记）。
+  }
+
+  // —— 后处理：ACES 色调映射 + 轻泛光 + FXAA + 轻微暗角 ——
+  const pipeline = new DefaultRenderingPipeline("cg-pipeline", true, scene, [camera]);
+  pipeline.samples = 1;
+  pipeline.fxaaEnabled = true;
+  pipeline.bloomEnabled = true;
+  pipeline.bloomThreshold = 0.86;
+  pipeline.bloomWeight = 0.22;
+  pipeline.bloomKernel = 36;
+  pipeline.bloomScale = 0.42;
+  pipeline.imageProcessingEnabled = true;
+  const ip = pipeline.imageProcessing;
+  ip.toneMappingEnabled = true;
+  ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+  ip.exposure = 1.18;
+  ip.contrast = 1.12;
+  ip.vignetteEnabled = true;
+  ip.vignetteWeight = 1.15;
+  ip.vignetteStretch = 0.35;
+  ip.vignetteColor = new Color4(0.05, 0.07, 0.11, 0);
+  ip.vignetteBlendMode = ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
+
+  scene.activeCamera = camera;
+
+  // —— 每帧更新 ——
+  const tmp = new Vector3();
+  function update(_time: number, dt: number) {
+    // 天空球与太阳光晕跟随相机。
+    skyDome.position.copyFrom(camera.position);
+    sunGlow.position.copyFrom(camera.position).addInPlace(sunToDir.scale(1000));
+    if (dt > 0) {
+      // 云层缓慢漂移。
+      cloudRoot.rotation.y += dt * 0.0022;
+      // 水面：漫反射与法线朝相反方向缓慢流动，形成细碎波光。
+      const map = waterMat.diffuseTexture as Texture | null;
+      if (map) {
+        waterMapOffsetBase.u += dt * 0.007;
+        waterMapOffsetBase.v += dt * 0.0035;
+        map.uOffset = waterMapOffsetBase.u;
+        map.vOffset = waterMapOffsetBase.v;
+      }
+      const bump = waterMat.bumpTexture as Texture | null;
+      if (bump) {
+        bump.uOffset = -waterMapOffsetBase.u * 1.8;
+        bump.vOffset = waterMapOffsetBase.v * 2.2;
+      }
+      if (foam && foam.material) {
+        const ft = (foam.material as StandardMaterial).diffuseTexture as Texture | null;
+        if (ft) ft.uOffset = waterMapOffsetBase.u * 0.6;
+      }
+    }
+    void tmp;
+  }
+
+  void water;
+  void cloudMats;
+
+  return { sun, update, addCasters, plant };
+}
