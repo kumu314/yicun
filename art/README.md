@@ -4,11 +4,11 @@
 
 ## 行者人物模型交付
 
-`codex/traveller-character-model` 分支只替换 `public/assets/v2/traveller.glb` 的人物几何与材质色。基线仍来自 `main@d6892c8`，14 根骨骼、`weapon_socket_l/r` 和 8 组动作保持兼容。人物几何源为 [traveller_model.py](traveller_model.py)，本机无 Blender 时可用 `python scripts/build-traveller-offline.py --base public/assets/v2/traveller-base.glb --script art/traveller_model.py --output public/assets/v2/traveller.glb` 重建。
+`codex/traveller-character-model` 分支只替换 `public/assets/v2/traveller.glb` 的人物几何与材质色。基线仍来自 `main@d6892c8`，14 根骨骼、`weapon_socket_l/r` 和 8 组动作保持兼容。人物几何源为 [traveller_model.py](traveller_model.py)，本机无 Blender 时可用 `python scripts/build-traveller-offline.py --base public/assets/v2/traveller-base.glb --script art/traveller_model.py --output public/assets/v2/traveller.glb` 重建。山地开放世界一轮人物建模优化后，当前 GLB 含 93 个部件、16 个 PBR 材质：交领上衣、自然肩袖、护腕、朱砂腰带与飘带、分层开襟下摆、绑腿靴，五官眉眼、抹额与顶髻发簪，后腰竹信筒与左胯皮囊；`art/preview/` 三张预览仍是首轮交付图。
 
 | 资源 | 主要节点 | 交接信息 |
 | --- | --- | --- |
-| [traveller.glb](../public/assets/v2/traveller.glb) · 550,096 字节 | `traveller_rig`、`weapon_socket_r`、`weapon_socket_l` | 14 个关节，脚底中点为角色原点。不同敌人共用骨架，用衣料颜色和兵器区分 |
+| [traveller.glb](../public/assets/v2/traveller.glb) · 601,984 字节 | `traveller_rig`、`weapon_socket_r`、`weapon_socket_l` | 14 个关节，脚底中点为角色原点。不同敌人共用骨架，用衣料颜色和兵器区分 |
 | [traveller-base.glb](../public/assets/v2/traveller-base.glb) · 138,732 字节 | `traveller_rig`、原 8 组动作 | 离线重建的骨架与动画基线，未用于浏览器运行 |
 | [arms.glb](../public/assets/v2/arms.glb) · 9,372 字节 | `sword`、`spear` | 握把处为原点，兵刃沿 +Z。鞭和弓由浏览器场景以米制曲线绘制 |
 | [station.glb](../public/assets/v2/station.glb) · 94,020 字节 | `courtyard`、`portico-east`、`portico-west`、`low-wall`、`portico-beam`、`*-ink-batch` | 场景为米制，Y 向上，+Z 通往门廊。机位间共用模型，远景仅参与渲染 |

@@ -1,0 +1,452 @@
+// 山地模式的渲染层。
+//
+// 只做呈现：环境（天空/远山/地形/湖/植被/阴影/后处理）、建筑（山顶寨与据点）、
+// 人物与兵器、跟随镜头。位置、碰撞、命中全部来自 terrain / physics / combat；
+// 这里不重新解释规则。
+//
+// 模块分工：
+//   - materials.ts   程序化贴图与材质（木/石/茅草/泥墙/金属/岩石/水/火/旗幡…）
+//   - environment.ts 地形分块、湖面、植被岩石草丛（thin instance）、级联阴影、HDR 后处理
+//   - outpostModel.ts 山顶寨与五个据点地标的细节几何 + 每帧动态（旗、火、烟、灯）
+//   - render.ts      编排以上模块，并负责人物、箭、飘字与镜头。
+
+import { Engine } from "@babylonjs/core/Engines/engine";
+import { Scene } from "@babylonjs/core/scene";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
+import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
+import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
+import { loadActors, mountArms, mountFigure } from "../integration/artwork.ts";
+import type { WeaponId } from "../../contracts/v2/realtime.ts";
+import { phaseSeconds, type Fighter } from "./combat.ts";
+import { moveSpec, sampleHand } from "./moves.ts";
+import type { World } from "./world.ts";
+import { SUMMIT_OUTPOST } from "./outpost.ts";
+import { heightAt } from "./terrain.ts";
+import { createMaterials } from "./materials.ts";
+import { createEnvironment } from "./environment.ts";
+import { createArchitecture, type Architecture } from "./outpostModel.ts";
+
+export type View = Readonly<{
+  yaw: number;
+  pitch: number;
+  distance: number;
+  moving: boolean;
+}>;
+
+export type Renderer = Readonly<{
+  scene: Scene;
+  engine: Engine;
+  camera: FreeCamera;
+  render(world: World, view: View, dt: number): void;
+  /** 世界坐标 → 屏幕像素；给 HUD 的准星与目标指示用。 */
+  project(x: number, y: number, z: number): { x: number; y: number; visible: boolean };
+  resize(): void;
+  /** 调试用：设定后跳过跟随镜头，直接摆相机（截图验收/排查）。 */
+  debugCamera(position: Readonly<{ x: number; y: number; z: number }> | null, target?: Readonly<{ x: number; y: number; z: number }>): void;
+}>;
+
+function clamp(v: number, lo: number, hi: number) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+const DEG = Math.PI / 180;
+
+type Actor = {
+  fighter: Fighter;
+  root: TransformNode;
+  model: ReturnType<typeof mountFigure>;
+  hand: TransformNode;
+  handL: TransformNode;
+  weaponNodes: Record<WeaponId, TransformNode>;
+  shadow: Mesh;
+  lastX: number;
+  lastZ: number;
+  walk: number;
+  hitFlash: number;
+  lastHp: number;
+  tag: HTMLDivElement | null;
+};
+
+export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLElement): Promise<Renderer> {
+  const engine = new Engine(canvas, true, { stencil: true, preserveDrawingBuffer: true, powerPreference: "high-performance" });
+  engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio, 1.5));
+  const scene = new Scene(engine);
+
+  // —— 镜头（先建，后处理管线与级联阴影都要挂到它上面） ——
+  const camera = new FreeCamera("mountain-cam", new Vector3(0, 40, 220), scene);
+  camera.minZ = 0.1;
+  camera.maxZ = 3600;
+  camera.fov = 0.92;
+  scene.activeCamera = camera;
+
+  // —— 程序化材质与环境（天空/远山/地形/湖/植被/阴影/后处理） ——
+  const M = createMaterials(scene);
+  const env = createEnvironment(scene, engine, camera, M);
+
+  // —— 人物 ——
+  const art = await loadActors(scene);
+  const mkMat = (name: string, hex: string, glow = 0) => {
+    const mat = new StandardMaterial(name, scene);
+    const color = Color3.FromHexString(hex);
+    mat.diffuseColor = color;
+    mat.specularColor = Color3.Black();
+    if (glow) mat.emissiveColor = color.scale(glow);
+    return mat;
+  };
+  const shadowMat = mkMat("contact", "#3a3a30");
+  shadowMat.alpha = 0.24;
+
+  const enemyTint = {
+    "spear-guard": Color3.FromHexString("#A34F38"),
+    "saber-bandit": Color3.FromHexString("#866739"),
+    archer: Color3.FromHexString("#505D7E"),
+  };
+  const bossTint = Color3.FromHexString("#C8A23C");
+  const bossCapeMat = mkMat("boss-cape", "#7c2a1e");
+  const bossGoldMat = mkMat("boss-gold", "#c8a23c", 0.12);
+  const bossIronMat = mkMat("boss-iron", "#4a4e55");
+  const nameOf: Record<string, { tint: Color3; boss: Color3 }> = {
+    "spear-guard": { tint: enemyTint["spear-guard"], boss: bossTint },
+    "saber-bandit": { tint: enemyTint["saber-bandit"], boss: bossTint },
+    archer: { tint: enemyTint.archer, boss: bossTint },
+  };
+
+  const actors = new Map<string, Actor>();
+
+  function tintOf(f: Fighter) {
+    if (f.team === "player") return undefined;
+    const key = f.weapon === "spear" ? "spear-guard" : f.weapon === "bow" ? "archer" : "saber-bandit";
+    return f.boss ? nameOf[key].boss : nameOf[key].tint;
+  }
+
+  function addActor(f: Fighter): Actor {
+    const root = new TransformNode(`actor-${f.id}`, scene);
+    const shadow = CreateSphere(`shadow-${f.id}`, { diameter: 1, segments: 8 }, scene);
+    shadow.scaling.set(0.72, 0.014, 0.48);
+    shadow.position.y = 0.02;
+    shadow.material = shadowMat;
+    shadow.parent = root;
+
+    const model = mountFigure(art.figures, `actor-${f.id}`, root, tintOf(f));
+    const hand = new TransformNode(`hand-${f.id}`, scene);
+    hand.parent = root;
+    const handL = new TransformNode(`handL-${f.id}`, scene);
+    handL.parent = root;
+    handL.rotationQuaternion = new Quaternion();
+    const arms = mountArms(art.arms, `actor-${f.id}`, hand);
+    arms.bow.parent = handL;
+    const weaponNodes: Record<WeaponId, TransformNode> = {
+      sword: arms.sword,
+      spear: arms.spear,
+      whip: arms.whip,
+      bow: arms.bow,
+    };
+    for (const node of Object.values(weaponNodes)) node.setEnabled(false);
+
+    root.scaling.setAll(f.boss ? 1.5 : 1);
+    // 匪首：比杂兵高一头，肩上披风、金护肩、铁盔红缨——远看就知道不是普通枪手。
+    if (f.boss) {
+      const part = (mesh: Mesh, mat: StandardMaterial, x: number, y: number, z: number) => {
+        mesh.position.set(x, y, z);
+        mesh.material = mat;
+        mesh.isPickable = false;
+        mesh.parent = root;
+      };
+      const cape = CreateBox(`boss-cape-${f.id}`, { width: 0.8, height: 1.02, depth: 0.05 }, scene);
+      part(cape, bossCapeMat, 0, 1.06, -0.255);
+      cape.rotation.x = 0.1;
+      const capeHem = CreateBox(`boss-cape-hem-${f.id}`, { width: 0.82, height: 0.08, depth: 0.07 }, scene);
+      part(capeHem, bossGoldMat, 0, 0.57, -0.31);
+      capeHem.rotation.x = 0.1;
+      const collar = CreateBox(`boss-collar-${f.id}`, { width: 0.64, height: 0.1, depth: 0.36 }, scene);
+      part(collar, bossGoldMat, 0, 1.56, -0.02);
+      for (const side of [-1, 1] as const) {
+        const pauldron = CreateSphere(`boss-pauldron-${f.id}`, { diameter: 0.3, segments: 8 }, scene);
+        pauldron.scaling.set(1.2, 0.74, 1.06);
+        part(pauldron, bossGoldMat, side * 0.3, 1.44, 0);
+        // 护肩边缘的尖刺：两边各一片小三角棱。
+        const spike = CreateBox(`boss-spike-${f.id}`, { width: 0.07, height: 0.22, depth: 0.09 }, scene);
+        part(spike, bossIronMat, side * 0.39, 1.55, 0);
+        spike.rotation.z = side * -0.55;
+      }
+      const breast = CreateBox(`boss-breast-${f.id}`, { width: 0.44, height: 0.34, depth: 0.07 }, scene);
+      part(breast, bossIronMat, 0, 1.22, 0.16);
+      const belt = CreateBox(`boss-belt-${f.id}`, { width: 0.5, height: 0.09, depth: 0.1 }, scene);
+      part(belt, bossGoldMat, 0, 0.94, 0.15);
+      const helm = CreateSphere(`boss-helm-${f.id}`, { diameter: 0.34, segments: 8 }, scene);
+      helm.scaling.set(1, 0.8, 1.05);
+      part(helm, bossIronMat, 0, 1.8, 0.01);
+      const plume = CreateBox(`boss-plume-${f.id}`, { width: 0.07, height: 0.17, depth: 0.36 }, scene);
+      part(plume, bossCapeMat, 0, 1.99, -0.04);
+      plume.rotation.x = -0.18;
+    }
+    // 给人物（与匪首配件）登记投影。
+    const casters = root
+      .getChildMeshes(false)
+      .filter((m): m is Mesh => m instanceof Mesh && !m.name.startsWith("shadow-"));
+    env.addCasters(casters);
+
+    const actor: Actor = {
+      fighter: f,
+      root,
+      model,
+      hand,
+      handL,
+      weaponNodes,
+      shadow,
+      lastX: f.body.x,
+      lastZ: f.body.z,
+      walk: 0,
+      hitFlash: 0,
+      lastHp: f.hp,
+      tag: null,
+    };
+    if (f.team === "bandit") {
+      const tag = document.createElement("div");
+      tag.className = f.boss ? "enemy-tag boss" : "enemy-tag";
+      tag.innerHTML = `<span>${f.name}</span><i><b></b></i>`;
+      tagLayer.appendChild(tag);
+      actor.tag = tag;
+    }
+    return actor;
+  }
+
+  function clipFor(f: Fighter, actor: Actor, moving: boolean, time: number): { name: string; progress: number; gait: number; hand?: [number, number, number] } {
+    const timing = phaseSeconds(f.weapon);
+    const total = timing.windup + timing.active + timing.recover;
+    if (f.phase !== "idle") {
+      let elapsed = 0;
+      if (f.phase === "windup") elapsed = timing.windup - f.timer;
+      else if (f.phase === "active") elapsed = timing.windup + (timing.active - f.timer);
+      else elapsed = timing.windup + timing.active + (timing.recover - f.timer);
+      const progress = clamp(total > 0 ? elapsed / total : 0, 0, 1);
+      const spec = moveSpec(f.weapon, f.strike);
+      // 手部朝向轨与派生招式同名：同一进度同时驱动骨架动作与兵器指向。
+      return { name: spec.name, progress, gait: 0, hand: sampleHand(spec.hand, progress) };
+    }
+    if (actor.hitFlash > 0) return { name: "hit", progress: 1 - actor.hitFlash / 0.35, gait: 0 };
+    return { name: "idle", progress: time % 1, gait: moving ? actor.walk % 1 : 0 };
+  }
+
+  function pose(actor: Actor, dt: number, time: number) {
+    const f = actor.fighter;
+    actor.root.position.set(f.body.x, f.body.y, f.body.z);
+    actor.root.rotation.y = f.yaw;
+    const speed = Math.hypot(f.body.vx, f.body.vz);
+    const moving = speed > 0.35;
+    if (moving) actor.walk += dt * (1.4 + speed * 0.28);
+    for (const [id, node] of Object.entries(actor.weaponNodes)) node.setEnabled(id === f.weapon);
+    const clip = clipFor(f, actor, moving, time);
+    actor.model.animate(clip.name, clip.progress, clip.gait, time);
+    actor.model.socket.computeWorldMatrix(true);
+    actor.model.socketL.computeWorldMatrix(true);
+    const inverted = actor.root.computeWorldMatrix(true).clone().invert();
+    Vector3.TransformCoordinatesToRef(actor.model.socket.getAbsolutePosition(), inverted, actor.hand.position);
+    Vector3.TransformCoordinatesToRef(actor.model.socketL.getAbsolutePosition(), inverted, actor.handL.position);
+    if (clip.hand && f.weapon === "bow") {
+      // 左手持弓：yaw/pitch/roll（roll 为弓的横倾角，基础 24°）。
+      actor.hand.rotation.set(-0.19, 0, 0);
+      Quaternion.RotationYawPitchRollToRef(clip.hand[0] * DEG, clip.hand[1] * DEG, clip.hand[2] * DEG, actor.handL.rotationQuaternion!);
+    } else {
+      // 右手兵器：rx<0 抬尖向上、rx>0 压尖向下，ry>0 偏右、ry<0 偏左。
+      if (clip.hand) actor.hand.rotation.set(clip.hand[0] * DEG, clip.hand[1] * DEG, clip.hand[2] * DEG);
+      else actor.hand.rotation.set(-0.19, 0, 0);
+      Quaternion.RotationYawPitchRollToRef(0, 0, 0.42, actor.handL.rotationQuaternion!);
+    }
+    if (f.hp < actor.lastHp) {
+      actor.hitFlash = 0.35;
+      floatText(f.body.x, f.body.y + 1.7, f.body.z, String(Math.round(actor.lastHp - f.hp)), "damage");
+    }
+    actor.lastHp = f.hp;
+    if (actor.hitFlash > 0) actor.hitFlash = Math.max(0, actor.hitFlash - dt);
+  }
+
+  // —— 箭 ——
+  const arrowMat = new StandardMaterial("arrow-mat", scene);
+  arrowMat.diffuseColor = Color3.FromHexString("#d8d2b8");
+  arrowMat.emissiveColor = Color3.FromHexString("#4c4a3a");
+  const arrowMeshes = new Map<string, Mesh>();
+
+  // —— 飘字 ——
+  const floaters: { el: HTMLDivElement; x: number; y: number; z: number; life: number; vy: number }[] = [];
+  function floatText(x: number, y: number, z: number, text: string, kind: string) {
+    const el = document.createElement("div");
+    el.className = "float-number " + kind;
+    el.textContent = text;
+    tagLayer.appendChild(el);
+    floaters.push({ el, x, y, z, life: 1, vy: 1.6 });
+  }
+
+  // —— 跟随镜头 ——
+  const pivot = new Vector3();
+  const target = new Vector3();
+  const desired = new Vector3();
+
+  function placeCamera(player: Fighter, view: View, dt: number) {
+    pivot.set(player.body.x, player.body.y + 1.55, player.body.z);
+    const yaw = view.yaw;
+    const pitch = clamp(view.pitch, 0.04, 1.15);
+    const cos = Math.cos(pitch);
+    const distance = view.distance;
+    desired.set(
+      pivot.x - Math.sin(yaw) * cos * distance,
+      pivot.y + Math.sin(pitch) * distance,
+      pivot.z - Math.cos(yaw) * cos * distance,
+    );
+
+    // 地形遮挡：从支点向相机步进，遇到山体就把镜头拉近。
+    let allowed = distance;
+    const steps = 14;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const x = pivot.x + (desired.x - pivot.x) * t;
+      const y = pivot.y + (desired.y - pivot.y) * t;
+      const z = pivot.z + (desired.z - pivot.z) * t;
+      if (y < heightAt(x, z) + 0.45) {
+        allowed = Math.max(1.4, distance * ((i - 1) / steps) - 0.15);
+        break;
+      }
+    }
+    const px = pivot.x - Math.sin(yaw) * cos * allowed;
+    const py = pivot.y + Math.sin(pitch) * allowed;
+    const pz = pivot.z - Math.cos(yaw) * cos * allowed;
+    const blend = 1 - Math.exp(-14 * dt);
+    camera.position.x += (px - camera.position.x) * blend;
+    camera.position.y += (py - camera.position.y) * blend;
+    camera.position.z += (pz - camera.position.z) * blend;
+    const floor = heightAt(camera.position.x, camera.position.z) + 0.5;
+    if (camera.position.y < floor) camera.position.y = floor;
+    target.set(pivot.x + Math.sin(yaw) * 1.2, pivot.y + 0.15, pivot.z + Math.cos(yaw) * 1.2);
+    camera.setTarget(target);
+  }
+
+  const worldMatrix = Matrix.Identity();
+
+  function project(x: number, y: number, z: number) {
+    const engineWidth = engine.getRenderWidth();
+    const engineHeight = engine.getRenderHeight();
+    const transform = scene.getTransformMatrix();
+    const viewport = camera.viewport.toGlobal(engineWidth, engineHeight);
+    const p = Vector3.Project(new Vector3(x, y, z), worldMatrix, transform, viewport);
+    const sx = (p.x / engineWidth) * canvas.clientWidth;
+    const sy = (p.y / engineHeight) * canvas.clientHeight;
+    return { x: sx, y: sy, visible: p.z > 0 && p.z < 1 };
+  }
+
+  let planted = false;
+  let architecture: Architecture | null = null;
+  let debug: { position: Vector3; target: Vector3 } | null = null;
+
+  function render(world: World, view: View, dt: number) {
+    if (!planted) {
+      env.plant(world.scatter.props);
+      architecture = createArchitecture(scene, M, world.camps, SUMMIT_OUTPOST);
+      env.addCasters(architecture.casters);
+      planted = true;
+    }
+    if (architecture) architecture.update(world.time, dt);
+
+    const player = world.player;
+    const seen = new Set<string>();
+    for (const f of [player, ...world.enemies]) {
+      if (f.dead) {
+        const actor = actors.get(f.id);
+        if (actor) {
+          actor.root.setEnabled(false);
+          if (actor.tag) actor.tag.style.display = "none";
+        }
+        continue;
+      }
+      seen.add(f.id);
+      const distance = Math.hypot(f.body.x - player.body.x, f.body.z - player.body.z);
+      if (f.team === "bandit" && distance > 72) {
+        const hidden = actors.get(f.id);
+        if (hidden) {
+          hidden.root.setEnabled(false);
+          if (hidden.tag) hidden.tag.style.display = "none";
+        }
+        continue;
+      }
+      let actor = actors.get(f.id);
+      if (!actor) {
+        actor = addActor(f);
+        actors.set(f.id, actor);
+      }
+      actor.root.setEnabled(true);
+      pose(actor, dt, world.time);
+      if (actor.tag) {
+        const p = project(f.body.x, f.body.y + (f.boss ? 2.85 : 1.95), f.body.z);
+        const dist = Math.hypot(f.body.x - player.body.x, f.body.z - player.body.z);
+        actor.tag.style.display = p.visible && dist < 55 ? "block" : "none";
+        actor.tag.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`;
+        const bar = actor.tag.querySelector("b") as HTMLElement;
+        if (bar) bar.style.width = `${Math.max(0, (f.hp / f.maxHp) * 100)}%`;
+      }
+    }
+    for (const [id, actor] of actors) {
+      if (seen.has(id)) continue;
+      if (actor.fighter.team === "bandit" && actor.fighter.dead) continue;
+      actor.root.setEnabled(false);
+    }
+
+    // 箭
+    const live = new Set(world.arrows.map((a) => a.id));
+    for (const [id, mesh] of arrowMeshes) {
+      if (live.has(id)) continue;
+      mesh.dispose();
+      arrowMeshes.delete(id);
+    }
+    for (const arrow of world.arrows) {
+      let mesh = arrowMeshes.get(arrow.id);
+      if (!mesh) {
+        mesh = CreateBox("arrow-" + arrow.id, { width: 0.04, height: 0.04, depth: 0.72 }, scene);
+        mesh.material = arrowMat;
+        arrowMeshes.set(arrow.id, mesh);
+      }
+      mesh.position.set(arrow.x, arrow.y, arrow.z);
+      mesh.rotation.y = Math.atan2(arrow.vx, arrow.vz);
+      mesh.rotation.x = -Math.atan2(arrow.vy, Math.hypot(arrow.vx, arrow.vz));
+    }
+
+    // 飘字
+    for (let i = floaters.length - 1; i >= 0; i--) {
+      const f = floaters[i];
+      f.life -= dt;
+      f.y += f.vy * dt;
+      f.vy -= 1.2 * dt;
+      if (f.life <= 0) {
+        f.el.remove();
+        floaters.splice(i, 1);
+        continue;
+      }
+      const p = project(f.x, f.y, f.z);
+      f.el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
+      f.el.style.opacity = String(Math.min(1, f.life * 1.6));
+    }
+
+    placeCamera(player, view, dt);
+    if (debug) {
+      camera.position.copyFrom(debug.position);
+      camera.setTarget(debug.target);
+    }
+    env.update(world.time, dt);
+    scene.render();
+  }
+
+  return {
+    scene,
+    engine,
+    camera,
+    render,
+    project,
+    resize: () => engine.resize(),
+    debugCamera(position, target = { x: 0, y: 0, z: 0 }) {
+      debug = position ? { position: new Vector3(position.x, position.y, position.z), target: new Vector3(target.x, target.y, target.z) } : null;
+    },
+  };
+}
