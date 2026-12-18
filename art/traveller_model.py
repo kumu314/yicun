@@ -1,19 +1,40 @@
-"""Model the mountain courier in Blender space (forward -Y, up Z)."""
+"""Model the mountain courier in Blender space (forward -Y, up Z).
+
+Procedural, texture-free geometry. The figure is authored in model space
+(right, forward, up) and mapped into Blender's frame. Every part is skinned to
+the 14-bone baseline rig: torso to `spine`, skirt to `hips` + `thigh.*`,
+sleeves to `upper.*`, forearms to `fore.*`, palms to `hand.*`, boots to
+`shin.*`, head and hair to `head`.
+
+Design goals for this pass: a leaner courier silhouette (no balloon sleeves),
+a clean cross-collar instead of intersecting trim, layered split skirt with
+hem piping, a red waist sash with hanging streamers, a cloth headband and
+swept topknot, and two courier props (a bamboo message tube across the lower
+back, a small leather satchel on the left hip). All colours stay PBR factors.
+"""
 import math
 
 from mathutils import Vector
 
 
 def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
-    skin_tone = pigment("warm-ochre-skin", "C49473")
-    shade = pigment("cheek-and-lips", "A56858")
+    skin_tone = pigment("warm-ochre-skin", "D2A27E")
+    shade = pigment("cheek-and-lips", "A1665A")
     hair = pigment("brush-black-hair", "242529")
-    hair_light = pigment("hair-reflection", "393A3A")
-    eye = pigment("eye-ivory", "D8B9A0")
-    sole = pigment("hemp-sole", "997F62")
-    seam = pigment("storm-grey-thread", "79918B")
-    pants = pigment("slate-trousers", "525963")
-    knot = pigment("antique-brass", "B49458", .62, .30)
+    hair_light = pigment("hair-reflection", "3A3B3C")
+    eye = pigment("eye-ivory", "DCC0A8")
+    sole = pigment("hemp-sole", "9A8063")
+    seam = pigment("storm-grey-thread", "7E958F")
+    pants = pigment("slate-trousers", "565D66")
+    brass = pigment("antique-brass", "B49458", .62, .30)
+    leather = pigment("worn-leather", "5B4837", .74)
+    leather_dark = pigment("dark-leather", "43352A", .76)
+    bamboo = pigment("split-bamboo", "A68F63", .78)
+    coat = pigment("dyed-indigo", "3D6A66", .90)
+    fold = pigment("dark-indigo", "274A4A", .90)
+    ink = pigment("lamp-black", "272D2A", .82)
+    linen = pigment("unbleached-linen", "CDB792", .90)
+    red = pigment("cinnabar-lacquer", "A34833", .88)
     tau = math.tau
 
     # Model points are (right, forward, up); map to Blender's right-handed frame.
@@ -35,6 +56,12 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
         faces.append(tuple(range((len(loops) - 1) * count, len(loops) * count)))
         return part(name, [p for loop in loops for p in loop], faces, finish, joint, smooth)
 
+    def grid(name, rows, finish, joint, smooth=True):
+        count = len(rows[0])
+        faces = [(i * count + j, i * count + j + 1, (i + 1) * count + j + 1, (i + 1) * count + j)
+                 for i in range(len(rows) - 1) for j in range(count - 1)]
+        return part(name, [p for row in rows for p in row], faces, finish, joint, smooth)
+
     def loft(name, rings, finish, joint, count=24, wrinkle=0):
         loops = []
         for x, front, z, width, depth in rings:
@@ -48,27 +75,27 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
         return shell(name, loops, finish, joint)
 
     def stroke(name, route, finish, joint, count=10):
-        # Elliptical cross-sections follow the tangent. route ends may taper to a point.
+        # Elliptical cross-sections follow the tangent; route ends may taper.
         points = [Vector(row[:3]) for row in route]
         loops = []
         previous = None
         for idx, (_, _, _, wide, deep) in enumerate(route):
-            axis = (points[min(idx + 1, len(points)-1)] - points[max(idx - 1, 0)]).normalized()
+            axis = (points[min(idx + 1, len(points) - 1)] - points[max(idx - 1, 0)]).normalized()
             basis = Vector((0, 1, 0)) if previous is None else previous
             if abs(axis.dot(basis)) > .98:
                 basis = Vector((0, 0, 1)) if abs(axis.z) < .9 else Vector((1, 0, 0))
             front = (basis - axis * axis.dot(basis)).normalized()
             previous = front
             right = front.cross(axis).normalized()
-            loops.append([tuple(points[idx] + right * (wide * math.sin(tau*j/count)) +
-                                front * (deep * math.cos(tau*j/count))) for j in range(count)])
+            loops.append([tuple(points[idx] + right * (wide * math.sin(tau * j / count)) +
+                                front * (deep * math.cos(tau * j / count))) for j in range(count)])
         return shell(name, loops, finish, joint)
 
     def edging(name, points, radius, finish, joint):
         return stroke(name, [(*p, radius, radius) for p in points], finish, joint, 8)
 
     def ribbon(name, rows, finish, joint, thickness=.005):
-        # Each row is the left and right folded edge; a raised centre catches light.
+        # Rows run bottom-to-top so the raised centre faces +forward.
         loops = []
         for left, right in rows:
             mid = tuple((a + b) / 2 for a, b in zip(left, right))
@@ -77,200 +104,365 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
                           (left[0], left[1] - thickness, left[2])])
         return shell(name, loops, finish, joint, False)
 
-    # A wrapped jacket, tailored at the waist. The skirt's open front exposes the stride.
-    loft("cross-collar jacket", [
-        (0,0,.78,.171,.111),(0,.002,.85,.176,.120),(0,0,.96,.165,.115),
-        (0,.001,1.07,.195,.129),(0,.001,1.16,.216,.138),(0,-.004,1.20,.221,.129),
-        (0,-.005,1.245,.160,.104),(0,0,1.272,.078,.074)], coat,"spine",36,.025)
+    # ---------------------------------------------------------------- coat body
+    # Tailored jacket: narrow waist, modest chest, shoulder line under the sleeve.
+    COAT_RINGS = [
+        (0, 0, .818, .150, .104), (0, 0, .855, .146, .101),
+        (0, .001, .900, .140, .099), (0, .002, .950, .133, .095),
+        (0, .002, .995, .137, .097), (0, .003, 1.050, .152, .105),
+        (0, .004, 1.105, .170, .113), (0, .004, 1.155, .184, .117),
+        (0, .002, 1.195, .188, .112), (0, 0, 1.228, .168, .102),
+        (0, -.002, 1.252, .126, .084), (0, -.004, 1.270, .082, .070),
+        (0, -.003, 1.282, .064, .060),
+    ]
+    loft("cross-collar jacket", COAT_RINGS, coat, "spine", 40, .018)
+
+    def coat_at(z):
+        rings = COAT_RINGS
+        if z <= rings[0][2]:
+            return rings[0][3], rings[0][4]
+        if z >= rings[-1][2]:
+            return rings[-1][3], rings[-1][4]
+        for lo, hi in zip(rings, rings[1:]):
+            if lo[2] <= z <= hi[2]:
+                t = (z - lo[2]) / (hi[2] - lo[2])
+                return lo[3] + (hi[3] - lo[3]) * t, lo[4] + (hi[4] - lo[4]) * t
+        return rings[-1][3], rings[-1][4]
+
+    def coat_front(x, z):
+        w, d = coat_at(z)
+        q = max(0.02, 1 - (x / w) ** 2)
+        return d * math.sqrt(q)
+
+    # Cross collar: an off-white under-collar makes the V, the teal lapel crosses
+    # left-over-right and runs to the right waist. Both sit a few mm above cloth.
+    under = [(0.0, 1.148), (.016, 1.188), (.033, 1.228), (.045, 1.262)]
+    under_rows = []
+    for x, z in under:
+        front = coat_front(x, z) + .006
+        under_rows.append(((x - .014, front, z), (x + .014, front, z)))
+    ribbon("linen under-collar", under_rows, linen, "spine", .004)
+
+    lapel = [(.118, .986), (.096, 1.012), (.070, 1.042), (.043, 1.078),
+             (.018, 1.114), (-.004, 1.150), (-.021, 1.190), (-.034, 1.232),
+             (-.041, 1.262)]
+    lapel_rows = []
+    lapel_edge = []
+    for x, z in lapel:
+        front = coat_front(x, z)
+        # Band runs bottom-to-top; keep its width across the chest surface.
+        dx, dz = .0, .0
+        lapel_rows.append(((x - .017, front + .011, z), (x + .017, front + .011, z)))
+        lapel_edge.append((x + .019, front + .014, z))
+    ribbon("crossed lapel", lapel_rows, fold, "spine", .006)
+    edging("lapel piping", lapel_edge, .0035, linen, "spine")
+
+    # Three brass frog studs down the lapel's lower run.
+    for idx, t in enumerate((.14, .27, .40)):
+        x = .118 - .056 * t
+        z = .986 + .092 * t
+        front = coat_front(x, z) + .018
+        loft("frog stud " + str(idx), [(x, front, z - .008, .004, .004),
+             (x, front + .002, z, .010, .009), (x, front, z + .007, .004, .004)],
+             brass, "spine", 12)
+
+    # ------------------------------------------------------------------ sleeves
     for side in (-1, 1):
-        rows = []
-        # Rear overlap and diagonal front opening give each panel its own silhouette.
-        for z, radius, depth, gap in [(.46,.277,.178,.32),(.53,.254,.167,.23),
-                                      (.70,.214,.145,.12),(.83,.177,.12,.035),(.87,.174,.12,.035)]:
-            loop = []
-            for j in range(25):
-                angle = gap + (math.pi - gap + .09)*j/24
-                wave = 1 + .047*math.cos(7*angle + .8*side)
-                hem = .035 * math.cos(angle*2+side*.4) if z < .5 else 0
-                loop.append((side*radius*math.sin(angle)*wave, depth*math.cos(angle)*wave,z+hem))
-            rows.append(loop)
-        count = 25
-        faces = [(i*count+j, i*count+j+1, (i+1)*count+j+1, (i+1)*count+j)
-                 for i in range(len(rows)-1) for j in range(count-1)]
-        if side < 0:
-            faces = [tuple(reversed(face)) for face in faces]
-        obj = part("wind-split robe "+str(side), [p for row in rows for p in row], faces, coat, "hips")
-        # Cloth follows the upper leg at the hem and hips at the belt.
-        leg = obj.vertex_groups.new(name="thigh."+("R" if side>0 else "L"))
-        for row, weight in enumerate((.66,.48,.21,.04,0)):
-            indices = list(range(row*count,(row+1)*count))
-            obj.vertex_groups["hips"].add(indices,1-weight,"REPLACE")
-            if weight: leg.add(indices,weight,"REPLACE")
-
-    for side in (-1,1):
         tag = "R" if side > 0 else "L"
-        # Under-collar follows the torso; its diagonal crosses underneath the top lapel.
-        rows = [((side*.040,.047,1.278),(side*.082,.040,1.276)),
-                ((side*.059,.100,1.234),(side*.106,.093,1.226)),
-                ((side*.030,.137,1.155),(side*.080,.129,1.148)),
-                ((-side*.014,.143,1.087),(side*.037,.141,1.066))]
-        if side < 0:
-            rows += [((.054,.130,.987),(.109,.104,.978)),
-                     ((.106,.103,.898),(.148,.078,.896))]
-        ribbon("linen collar "+tag,rows,linen,"spine")
-        edging("piped lapel "+tag,[row[1] for row in rows],.006,fold,"spine")
+        arm, fore, hand = "upper." + tag, "fore." + tag, "hand." + tag
+        x = side
+        stroke("draped sleeve " + tag, [
+            (x * .148, -.004, 1.188, .054, .058),
+            (x * .182, .000, 1.184, .064, .068),
+            (x * .214, .006, 1.166, .068, .072),
+            (x * .246, .016, 1.134, .064, .068),
+            (x * .272, .028, 1.096, .060, .064),
+            (x * .288, .038, 1.056, .058, .062),
+            (x * .296, .042, 1.036, .058, .062),
+        ], coat, arm, 26)
+        stroke("sleeve cuff " + tag, [
+            (x * .296, .042, 1.036, .064, .069),
+            (x * .302, .049, 1.035, .062, .067),
+        ], fold, fore, 22)
+        stroke("linen cuff " + tag, [
+            (x * .303, .050, 1.035, .054, .059),
+            (x * .308, .055, 1.034, .052, .057),
+        ], linen, fore, 20)
+        stroke("forearm " + tag, [
+            (x * .305, .057, 1.033, .048, .052),
+            (x * .302, .100, 1.032, .044, .048),
+            (x * .297, .155, 1.032, .039, .042),
+            (x * .292, .200, 1.032, .035, .037),
+            (x * .290, .215, 1.032, .032, .034),
+        ], skin_tone, fore, 20)
+        stroke("bracer " + tag, [
+            (x * .303, .095, 1.032, .052, .056),
+            (x * .300, .115, 1.032, .052, .055),
+            (x * .295, .170, 1.032, .044, .046),
+            (x * .293, .198, 1.032, .041, .043),
+        ], leather_dark, fore, 22)
+        stroke("wrist binding " + tag, [
+            (x * .293, .196, 1.032, .043, .045),
+            (x * .292, .207, 1.032, .042, .044),
+        ], seam, fore, 18)
+        # Relaxed fist around the weapon socket.
+        loft("palm " + tag, [
+            (x * .290, .230, 1.062, .028, .028),
+            (x * .290, .240, 1.045, .042, .040),
+            (x * .290, .244, 1.018, .043, .040),
+            (x * .290, .238, 1.000, .032, .030),
+            (x * .290, .230, .992, .020, .020),
+        ], skin_tone, hand, 20)
+        for j in range(4):
+            off = (j - 1.5) * .011
+            stroke("curled finger " + tag + str(j), [
+                (x * (.290 + off), .252, 1.024, .010, .010),
+                (x * (.292 + off), .258, 1.006, .010, .010),
+                (x * (.288 + off), .254, .994, .008, .008),
+                (x * (.286 + off), .244, .997, .006, .007),
+            ], skin_tone, hand, 10)
+        stroke("thumb " + tag, [
+            (x * .264, .238, 1.044, .016, .016),
+            (x * .256, .252, 1.034, .014, .014),
+            (x * .264, .264, 1.022, .010, .010),
+        ], skin_tone, hand, 12)
 
+    # -------------------------------------------------------------------- skirt
+    def skirt_panel(name, t0, t1, finish, rows, expand=0, under=False):
+        loops, leg = [], []
+        w0, w1 = (.136, .216) if under else (.168, .230)
+        d0, d1 = (.098, .158) if under else (.108, .168)
+        g0, g1 = (.16, .50) if under else (.10, .42)
+        z0, z1 = .905, (.410 if under else .448)
+        cols = 40 if not under else 34
+        for i in range(rows, -1, -1):
+            t = t0 + (t1 - t0) * i / rows
+            w = (w0 + (w1 - w0) * t) + expand
+            d = (d0 + (d1 - d0) * t) + expand
+            gap = g0 + (g1 - g0) * t
+            z = z0 + (z1 - z0) * t + (t ** 2) * .012 * math.cos(.4)
+            amp = .012 + .042 * t
+            loop = []
+            for j in range(cols + 1):
+                angle = gap + (tau - 2 * gap) * j / cols
+                wave = 1 + amp * math.cos(6 * angle + .7)
+                x = w * math.sin(angle) * wave
+                front = d * math.cos(angle) * wave
+                # Front hem rides a touch higher than the back, like a walking coat.
+                zz = z + (t ** 2) * .014 * math.cos(angle + .3)
+                loop.append((x, front, zz))
+                k = .78 * (t ** 1.15)
+                side = max(-1.0, min(1.0, x / (w * .72)))
+                leg.append((k * max(0.0, -side), k * max(0.0, side)))
+            loops.append(loop)
+        obj = grid(name, loops, finish, "hips")
+        hips = obj.vertex_groups["hips"]
+        right = obj.vertex_groups.new(name="thigh.R")
+        left = obj.vertex_groups.new(name="thigh.L")
+        for index, (wl, wr) in enumerate(leg):
+            hips.add([index], max(0.0, 1 - wl - wr), "REPLACE")
+            if wl > .001:
+                left.add([index], wl, "REPLACE")
+            if wr > .001:
+                right.add([index], wr, "REPLACE")
+        return obj
+
+    skirt_panel("wind-split robe", 0, 1, coat, 9)
+    skirt_panel("coat hem piping", .88, 1, fold, 3, .006)
+    skirt_panel("linen under-robe", 0, 1, linen, 7, -.002, True)
+
+    # --------------------------------------------------------------------- sash
+    loft("linen under-sash", [(0, 0, .844, .145, .104), (0, 0, .856, .149, .107),
+         (0, 0, .946, .146, .104), (0, 0, .958, .142, .101)], linen, "hips", 36, .010)
+    loft("cinnabar waist sash", [(0, 0, .852, .146, .105), (0, 0, .866, .156, .111),
+         (0, 0, .898, .160, .114), (0, 0, .930, .156, .111),
+         (0, 0, .952, .146, .104)], red, "hips", 40, .012)
+    loft("sash cord", [(0, 0, .900, .162, .116), (0, 0, .908, .163, .117)],
+         linen, "hips", 36, .004)
+    loft("sash knot", [(-.150, .092, .884, .010, .010), (-.156, .104, .900, .027, .021),
+         (-.152, .101, .916, .014, .012)], red, "hips", 14)
+    loft("sash clasp", [(-.160, .106, .898, .009, .009), (-.161, .108, .904, .012, .012),
+         (-.160, .106, .910, .008, .008)], brass, "hips", 12)
+    red_rows, linen_rows = [], []
+    for i in range(6):
+        t = i / 5
+        z = .892 - .292 * t
+        cx = -.098 - .030 * t
+        w = .016 + .006 * t
+        front = .092 + .024 * t + .004 * math.sin(t * 5)
+        red_rows.append(((cx - w, front, z), (cx + w, front + .004, z - .004)))
+        if t < .74:
+            zz = .892 - .222 * t
+            cx2 = -.072 - .020 * t
+            linen_rows.append(((cx2 - .011, front - .010, zz), (cx2 + .011, front - .006, zz - .004)))
+    ribbon("sash streamer", red_rows, red, "hips", .005)
+    ribbon("linen streamer", linen_rows, linen, "hips", .004)
+
+    # --------------------------------------------------------------------- legs
+    for side in (-1, 1):
+        tag = "R" if side > 0 else "L"
         x = .13 * side
-        thigh, shin = "thigh."+tag, "shin."+tag
-        loft("gathered trousers "+tag,[(x,0,.325,.061,.069),(x,.006,.37,.080,.084),
-             (x,.005,.46,.096,.097),(x,-.006,.58,.107,.100),(x,-.003,.69,.110,.110),
-             (x,0,.765,.090,.094)],pants,thigh,32,.065)
-        loft("cloth gaiter "+tag,[(x,0,.082,.061,.066),(x,0,.14,.062,.068),
-             (x,-.004,.265,.071,.086),(x,.005,.377,.077,.088),(x,0,.397,.070,.080)],ink,shin)
-        for j in range(4):
-            h=.157+.056*j
-            front=.071+.004*j
-            edging("cross wrap "+tag+str(j), [(x-side*.049,front*.78,h+.033),(x,front+.006,h+.011),
-                    (x+side*.053,front*.82,h-.014)],.0075,fold,shin)
-        for label, rings, material in [
-                ("sandwich sole",[(x,.041,.012,.078,.145),(x,.041,.028,.081,.148),
-                                  (x,.040,.040,.080,.146)],sole),
-                ("stitched shoe",[(x,.041,.036,.081,.145),(x,.043,.065,.084,.146),
-                                  (x,.040,.088,.079,.130),(x,.001,.133,.062,.068)],ink)]:
-            loft(label+" "+tag,rings,material,shin,32)
+        thigh, shin = "thigh." + tag, "shin." + tag
+        loft("gathered trousers " + tag, [
+            (x, 0, .330, .046, .052), (x, .003, .380, .052, .058),
+            (x, .004, .450, .058, .064), (x, 0, .530, .062, .068),
+            (x, -.002, .620, .060, .066), (x, 0, .700, .056, .062),
+            (x, 0, .740, .052, .058),
+        ], pants, thigh, 28, .035)
+        loft("boot shaft " + tag, [
+            (x, .003, .082, .048, .054), (x, .003, .140, .050, .056),
+            (x, 0, .220, .053, .060), (x, .002, .300, .056, .062),
+            (x, 0, .340, .058, .064),
+        ], ink, shin, 26)
+        loft("boot cuff " + tag, [
+            (x, 0, .332, .064, .070), (x, .002, .350, .068, .074),
+            (x, 0, .372, .060, .066),
+        ], fold, shin, 28, .012)
+        for j in range(3):
+            h = .150 + .055 * j
+            front = .056 + .001 * j
+            edging("cross wrap " + tag + str(j), [
+                (x - .040, front * .78, h + .030), (x, front + .006, h + .008),
+                (x + .044, front * .80, h - .014),
+            ], .0055, seam, shin)
+        loft("sandwich sole " + tag, [
+            (x, .042, .008, .060, .120), (x, .045, .022, .064, .126),
+            (x, .043, .032, .060, .120),
+        ], sole, shin, 28)
+        loft("stitched shoe " + tag, [
+            (x, .044, .028, .062, .122), (x, .050, .052, .064, .118),
+            (x, .040, .075, .060, .105), (x, .018, .092, .052, .080),
+            (x, .002, .104, .044, .055),
+        ], ink, shin, 28)
 
-        shoulder=(side*.213,-.005,1.195)
-        arm, fore, hand = "upper."+tag,"fore."+tag,"hand."+tag
-        stroke("draped sleeve "+tag,[(*shoulder,.097,.092),(side*.246,-.006,1.172,.105,.113),
-            (side*.267,.010,1.125,.098,.110),(side*.294,.028,1.066,.094,.094),
-            (side*.309,.051,1.030,.099,.102)],coat,arm,28)
-        stroke("sleeve return "+tag,[(side*.306,.044,1.042,.091,.102),
-            (side*.307,.073,1.042,.091,.103),(side*.307,.099,1.038,.080,.089)],linen,fore,24)
-        stroke("forearm "+tag,[(side*.307,.088,1.039,.064,.072),(side*.309,.135,1.033,.054,.062),
-              (side*.296,.192,1.032,.045,.047),(side*.290,.223,1.032,.041,.040)],skin_tone,fore,20)
-        stroke("bracer "+tag,[(side*.304,.146,1.033,.055,.059),(side*.302,.161,1.032,.055,.058),
-              (side*.292,.210,1.033,.045,.044)],fold,fore,22)
-        for j in range(2):
-            y=.165+.025*j
-            stroke("wrist binding "+tag+str(j),[(side*.299,y,1.033,.054-j*.004,.055-j*.004),
-                  (side*.298,y+.008,1.033,.054-j*.004,.055-j*.004)],ink,fore,18)
-        loft("palm "+tag,[(side*.29,.248,.990,.030,.032),(side*.29,.247,1.005,.046,.045),
-            (side*.29,.240,1.041,.047,.053),(side*.29,.230,1.066,.031,.037)],skin_tone,hand,18)
-        for j in range(4):
-            y=.224+.017*j
-            stroke("curled finger "+tag+str(j),[(side*.314,y,1.031,.013,.014),
-                (side*.324,y+.006,1.008,.014,.014),(side*.311,y+.009,.991,.012,.013),
-                (side*.291,y+.009,.993,.008,.010)],skin_tone,hand,10)
-        stroke("thumb "+tag,[(side*.266,.232,1.049,.021,.020),(side*.256,.255,1.035,.018,.017),
-                (side*.267,.274,1.019,.014,.014)],skin_tone,hand,12)
+    # ---------------------------------------------------------------- courier kit
+    # Bamboo message tube lashed across the lower back, brass caps and a red seal.
+    stroke("message tube", [
+        (-.132, -.126, .904, .024, .024), (-.060, -.136, .910, .027, .027),
+        (.050, -.138, .917, .027, .027), (.136, -.128, .924, .024, .024),
+    ], bamboo, "hips", 16)
+    for sign in (-1, 1):
+        cx = .136 * sign
+        stroke("tube cap " + str(sign), [
+            (cx, -.128, .924 if sign > 0 else .904, .027, .027),
+            (cx + .012 * sign, -.127, .925 if sign > 0 else .903, .026, .026),
+        ], brass, "hips", 14)
+    stroke("tube seal", [
+        (.014, -.138, .913, .030, .030), (.026, -.138, .914, .030, .030),
+    ], red, "hips", 14)
+    edging("seal tassel", [(.020, -.139, .906), (.017, -.141, .876), (.024, -.144, .850)],
+           .0035, red, "hips")
 
-    loft("linen under-sash",[(0,.001,.802,.184,.128),(0,.001,.821,.188,.129),
-         (0,0,.913,.176,.121),(0,0,.922,.172,.119)],linen,"hips",32,.014)
-    loft("cloth girdle",[(0,0,.817,.189,.130),(0,0,.835,.192,.134),
-         (0,0,.885,.182,.131),(0,0,.911,.177,.124)],fold,"hips",36,.022)
-    for j in range(2):
-        h=.843+.031*j
-        edging("belt cord "+str(j),[(.188*math.sin(tau*i/36),.136*math.cos(tau*i/36),
-              h+.011*math.sin(tau*i/36+.7*j)) for i in range(37)],.0075,ink,"hips")
-    loft("sash knot",[(.108,.111,.835,.018,.018),(.107,.113,.858,.038,.030),
-         (.104,.111,.879,.023,.021)],fold,"hips",14)
-    for j in range(2):
-        rows=[]
-        for h,x,y,w in [(.865,.106,.124,.020),(.80,.116,.129,.022),
-                (.713,.138+.035*j,.140,.021),(.625+.04*j,.120+.077*j,.175-.051*j,.018),
-                (.547+.062*j,.134+.074*j,.180-.051*j,.014)]:
-            rows.append(((x-w,y,h),(x+w,y+.005,h-.007)))
-        ribbon("belt streamer "+str(j),rows,fold,"hips")
-    for j in range(3):
-        h=.859+j*.017
-        edging("frog fastening "+str(j),[(-.128,.096,h),(-.105,.111,h+.006),
-               (-.084,.12,h+.003)],.0038,sole,"hips")
+    # Small leather satchel on the left hip, hung from the sash by two loops.
+    loft("hip satchel", [
+        (-.172, .055, .786, .020, .032), (-.176, .062, .804, .040, .048),
+        (-.176, .064, .834, .043, .050), (-.172, .060, .862, .034, .042),
+    ], leather, "hips", 24, .012)
+    flap_rows = []
+    for i in range(4):
+        t = i / 3
+        z = .812 + .050 * t
+        front = .112 + .004 * t
+        flap_rows.append(((-.208, front, z), (-.144, front, z)))
+    ribbon("satchel flap", flap_rows, leather_dark, "hips", .005)
+    loft("satchel stud", [(-.176, .116, .832, .004, .004), (-.176, .119, .836, .009, .008),
+         (-.176, .116, .841, .004, .004)], brass, "hips", 12)
+    for idx, lx in enumerate((-.150, -.202)):
+        stroke("satchel strap " + str(idx), [
+            (lx, .050, .928, .007, .007), (lx - .004, .058, .890, .007, .007),
+            (lx - .002, .066, .860, .006, .006),
+        ], leather, "hips", 10)
 
-    # Face uses continuous jaw, cheek and brow rings; relief narrows towards the temples.
-    loft("neck",[(0,-.005,1.216,.064,.059),(0,0,1.296,.063,.063),
-                (0,0,1.353,.073,.068)],skin_tone,"head")
-    head_rings=[(1.302,.028,.067,.043),(1.322,.061,.089,.060),(1.351,.083,.098,.081),
-                (1.378,.092,.097,.094),(1.407,.101,.100,.102),(1.435,.105,.100,.108),
-                (1.456,.103,.104,.112),(1.482,.101,.108,.113),(1.519,.099,.097,.108),
-                (1.548,.084,.073,.096),(1.566,.039,.043,.061)]
-    loops=[]
-    for h,w,front,back in head_rings:
-        loop=[]
+    # ---------------------------------------------------------------- head / face
+    loft("neck", [(0, -.004, 1.204, .052, .048), (0, 0, 1.258, .055, .052),
+         (0, 0, 1.300, .062, .058), (0, -.002, 1.336, .066, .062)], skin_tone, "head", 26)
+
+    head_rings = [(1.298, .026, .058, .040), (1.318, .054, .080, .052),
+                  (1.345, .072, .090, .068), (1.375, .083, .093, .080),
+                  (1.403, .090, .095, .088), (1.430, .094, .097, .094),
+                  (1.455, .095, .100, .099), (1.482, .094, .103, .103),
+                  (1.516, .092, .094, .100), (1.545, .078, .071, .090),
+                  (1.565, .034, .038, .056)]
+    loops = []
+    for h, w, front, back in head_rings:
+        loop = []
         for i in range(40):
-            a=tau*i/40
-            xx=w*math.sin(a)
-            depth=math.cos(a)*(front if math.cos(a)>0 else back)
-            if math.cos(a)>0:
-                cheek=math.exp(-((abs(xx)-.061)/.033)**2)
-                depth += cheek*(.013*math.exp(-((h-1.406)/.023)**2)-.006*math.exp(-((h-1.435)/.013)**2))*math.cos(a)
-            loop.append((xx,depth,h))
+            a = tau * i / 40
+            xx = w * math.sin(a)
+            depth = math.cos(a) * (front if math.cos(a) > 0 else back)
+            if math.cos(a) > 0:
+                cheek = math.exp(-((abs(xx) - .058) / .030) ** 2)
+                depth += cheek * (.010 * math.exp(-((h - 1.404) / .022) ** 2)
+                                  - .004 * math.exp(-((h - 1.432) / .014) ** 2)) * math.cos(a)
+            loop.append((xx, depth, h))
         loops.append(loop)
-    shell("jaw and cheek planes",loops,skin_tone,"head")
-    loft("nose bridge",[(0,.099,1.387,.015,.008),(0,.107,1.394,.023,.013),
-        (0,.116,1.401,.016,.019),(0,.108,1.420,.012,.014),
-        (0,.098,1.449,.009,.008),(0,.096,1.456,.008,.005)],skin_tone,"head",18)
-    for s in (-1,1):
-        loft("ear "+str(s),[(s*.099,-.004,1.380,.008,.012),(s*.103,-.006,1.398,.014,.019),
-            (s*.104,-.011,1.424,.017,.022),(s*.100,-.012,1.438,.010,.015)],skin_tone,"head",16)
-        # Matte almond eyes with upper ink line and angled eyebrows.
-        points=[(s*.018,.102,1.428),(s*.046,.100,1.438),(s*.076,.079,1.437),
-                (s*.052,.097,1.426),(s*.041,.102,1.425)]
-        faces=[tuple(range(5)) if s>0 else tuple(reversed(range(5)))]
-        obj=part("almond eye "+str(s),points,faces,eye,"head")
-        obj.data.materials[0].use_backface_culling=False
-        loft("iris "+str(s),[(s*.044,.103,1.427,.004,.002),(s*.044,.104,1.431,.007,.003),
-             (s*.044,.103,1.436,.006,.003)],hair,"head",12)
-        edging("upper eyelid "+str(s),points[:3],.0024,hair,"head")
-        stroke("ink brow "+str(s),[(s*.015,.107,1.449,.003,.002),(s*.033,.107,1.451,.005,.004),
-            (s*.057,.095,1.456,.005,.004),(s*.082,.074,1.453,.001,.002)],hair,"head")
-    edging("mouth line",[(-.030,.092,1.365),(-.013,.100,1.367),(0,.103,1.366),
-            (.013,.100,1.367),(.030,.092,1.366)],.0018,shade,"head")
-    stroke("lower lip",[(-.021,.096,1.363,.001,.001),(0,.102,1.360,.003,.004),
-                         (.020,.097,1.363,.001,.001)],shade,"head")
+    shell("jaw and cheek planes", loops, skin_tone, "head")
+    loft("nose bridge", [(0, .092, 1.382, .012, .007), (0, .100, 1.392, .020, .011),
+         (0, .108, 1.399, .014, .016), (0, .101, 1.416, .010, .012),
+         (0, .094, 1.444, .008, .006), (0, .092, 1.452, .006, .004)], skin_tone, "head", 18)
+    for s in (-1, 1):
+        loft("ear " + str(s), [(s * .089, -.004, 1.382, .005, .008),
+             (s * .092, -.006, 1.398, .010, .014), (s * .093, -.011, 1.420, .011, .015),
+             (s * .090, -.012, 1.436, .007, .010)], skin_tone, "head", 16)
+        points = [(s * .017, .095, 1.424), (s * .043, .093, 1.434),
+                  (s * .070, .073, 1.433), (s * .048, .090, 1.422),
+                  (s * .038, .095, 1.421)]
+        faces = [tuple(range(5)) if s > 0 else tuple(reversed(range(5)))]
+        obj = part("almond eye " + str(s), points, faces, eye, "head")
+        obj.data.materials[0].use_backface_culling = False
+        loft("iris " + str(s), [(s * .041, .096, 1.423, .003, .002),
+             (s * .041, .097, 1.427, .006, .003), (s * .041, .096, 1.432, .005, .003)],
+             hair, "head", 12)
+        edging("upper eyelid " + str(s), points[:3], .0022, hair, "head")
+        stroke("ink brow " + str(s), [(s * .013, .100, 1.446, .003, .002),
+            (s * .031, .100, 1.449, .005, .004), (s * .053, .088, 1.452, .005, .004),
+            (s * .076, .068, 1.449, .001, .002)], hair, "head")
+    edging("mouth line", [(-.026, .086, 1.361), (-.011, .094, 1.363), (0, .097, 1.362),
+            (.011, .094, 1.363), (.026, .086, 1.361)], .0016, shade, "head")
+    stroke("lower lip", [(-.018, .090, 1.358, .001, .001), (0, .096, 1.356, .003, .004),
+                          (.018, .090, 1.358, .001, .001)], shade, "head")
 
-    # Swept hairline, parted locks and a silk-bound topknot, visible from the rear camera.
-    loops=[]
-    for level,radius in [(0,.99),(.12,1.025),(.28,1.025),(.42,1.01),(.67,.90),(.88,.65),(1,.20)]:
-        loop=[]
-        for i in range(48):
-            a=tau*i/48
-            edge_h=1.399+.087*math.cos(a)+.007*math.sin(3*a)
-            h=edge_h+(1.587-edge_h)*level
-            front_edge = math.cos(a)
-            hairline = -.010+.116*radius*front_edge-.025*level
-            if front_edge > 0 and level < .60:
-                hairline += (.070+.014*front_edge)*(1-level/.60)*front_edge
-                if .18 < math.sin(a) < .82 and level < .42:
-                    hairline += .020*(1-level/.42)*front_edge
-                if level < .30:
-                    h += .008*front_edge
-            loop.append((.108*radius*math.sin(a),hairline,h))
-        loops.append(loop)
-    shell("swept hair cap",loops,hair,"head")
-    for s in (-1,1):
-        for j in range(7):
-            angle=.18+j*.39
-            pts=[]
-            for t,w in [(0,.008),(.22,.013),(.48,.013),(.72,.010),(1,.003)]:
-                a=s*(angle+(1-t)*.42)
-                rad=(1-.70*t**2)
-                height=1.390+.087*math.cos(a)
-                pts.append((.112*rad*math.sin(a),.006+.120*rad*math.cos(a)-.028*t,
-                   height+(1.59-height)*t,w,.006))
-            stroke("combed lock "+str(s)+"-"+str(j),pts,hair_light if j%3==1 else hair,"head",8)
-        stroke("temple lock "+str(s),[(s*.066,.081,1.500,.017,.010),
-            (s*.084,.071,1.463,.015,.009),(s*.087,.066,1.423,.010,.007),
-            (s*.091,.071,1.389-.012*s,.002,.002)],hair,"head")
-    loft("knotted hair",[(0,-.043,1.563,.038,.037),(.004,-.049,1.587,.056,.051),
-         (.010,-.060,1.616,.069,.059),(.008,-.059,1.645,.067,.055),
-         (.003,-.051,1.669,.046,.043),(0,-.045,1.677,.018,.020)],hair,"head",28,.048)
-    loft("knot wrapping",[(0,-.044,1.573,.053,.046),(0,-.046,1.582,.055,.048),
-          (0,-.048,1.594,.052,.049)],red,"head")
-    edging("hair pin",[(-.082,-.060,1.605),(.079,-.061,1.630)],.0048,knot,"head")
-    for s in (-1,1):
-        ribbon("hair ribbon "+str(s),[
-            ((s*.021,-.079,1.585),(s*.041,-.081,1.582)),
-            ((s*.042,-.131,1.542),(s*.059,-.128,1.535)),
-            ((s*.039,-.155,1.460),(s*.054,-.148,1.452)),
-            ((s*.063,-.158,1.408+.035*s),(s*.073,-.152,1.402+.035*s))],fold,"head")
+    # --------------------------------------------------------------- hair / band
+    # Cloth headband hides the hairline; the hair is swept up into a bound bun.
+    band_loops = []
+    for z, lift in ((1.500, 0), (1.512, .002), (1.526, 0)):
+        loop = []
+        for i in range(40):
+            a = tau * i / 40
+            w, front, back = .099 + lift, .101 + lift, .106 + lift
+            loop.append((w * math.sin(a), (front if math.cos(a) > 0 else back) * math.cos(a) - .002, z))
+        band_loops.append(loop)
+    shell("cinnabar headband", band_loops, red, "head")
+    loft("headband knot", [(-.045, -.102, 1.498, .006, .006), (-.048, -.110, 1.510, .019, .013),
+         (-.046, -.108, 1.522, .014, .010), (-.043, -.103, 1.530, .006, .005)],
+         red, "head", 12)
+    stroke("headband tail a", [(-.056, -.112, 1.512, .011, .004), (-.070, -.120, 1.470, .009, .004),
+         (-.062, -.126, 1.428, .005, .003)], red, "head", 8)
+    stroke("headband tail b", [(-.036, -.113, 1.508, .010, .004), (-.027, -.123, 1.468, .008, .003),
+         (-.039, -.128, 1.424, .004, .002)], red, "head", 8)
 
+    hair_loops = []
+    for z, w, front, back in ((1.492, .088, .090, .092), (1.522, .099, .103, .104),
+                              (1.548, .099, .102, .103), (1.572, .092, .094, .096),
+                              (1.592, .077, .079, .082), (1.606, .054, .056, .060),
+                              (1.615, .030, .032, .036)):
+        loop = []
+        for i in range(44):
+            a = tau * i / 44
+            loop.append((w * math.sin(a), (front if math.cos(a) > 0 else back) * math.cos(a) - .002, z))
+        hair_loops.append(loop)
+    shell("swept hair cap", hair_loops, hair, "head")
+    for s in (-1, 1):
+        stroke("temple lock " + str(s), [(s * .090, .028, 1.506, .012, .006),
+            (s * .094, .036, 1.472, .010, .005), (s * .091, .042, 1.442, .007, .004),
+            (s * .089, .044, 1.416, .002, .002)], hair, "head", 8)
+    loft("knotted hair", [(.004, -.038, 1.610, .032, .032), (.004, -.042, 1.624, .050, .048),
+         (.006, -.046, 1.640, .058, .054), (.005, -.044, 1.658, .051, .047),
+         (.004, -.040, 1.674, .037, .035), (.003, -.036, 1.686, .016, .016)],
+         hair, "head", 28, .035)
+    loft("knot wrapping", [(.004, -.038, 1.608, .048, .046), (.004, -.040, 1.616, .053, .051),
+         (.004, -.042, 1.624, .048, .046)], red, "head", 24, .02)
+    stroke("hair pin", [(-.072, -.032, 1.624, .004, .004), (.078, -.048, 1.641, .004, .004)],
+           brass, "head", 8)
+    loft("pin head", [(.079, -.048, 1.640, .005, .005), (.084, -.049, 1.642, .010, .009),
+         (.089, -.048, 1.641, .004, .004)], brass, "head", 12)

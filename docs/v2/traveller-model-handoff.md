@@ -8,7 +8,7 @@
 
 ## 文件
 
-- `public/assets/v2/traveller.glb`：可直接替换仓库同名文件的新人物 GLB，550,096 字节。
+- `public/assets/v2/traveller.glb`：可直接替换仓库同名文件的新人物 GLB，550,096 字节（山地开放世界一轮建模优化后为 601,984 字节，见 `docs/v2/mountain-proto.md`「人物建模」）。
 - `public/assets/v2/traveller-base.glb`：离线复现所需的骨架 / 挂点 / 动作基线。
 - `art/traveller_model.py`：人物几何源。
 - `art/build_assets.py`：Blender 版全资产构建源。人物源通过 `build_traveller()` 接入，`YICUN_CHARACTER_ONLY=1` 时只导出人物。
