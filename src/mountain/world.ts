@@ -20,6 +20,7 @@ import {
   type Fighter,
 } from "./combat.ts";
 import { makeBody, stepBody } from "./physics.ts";
+import { WEAPON_MOVES } from "./moves.ts";
 import { SUMMIT_OUTPOST, type Outpost } from "./outpost.ts";
 import { scatterProps, type Scatter } from "./scatter.ts";
 import {
@@ -368,6 +369,8 @@ export function createWorld(save: SaveData | null = readSave()): World {
         player.phase = "idle";
         player.timer = 0;
         player.cooldown = 0.2;
+        // 换兵器从新兵器的第一招（原素材看家招）重新起手。
+        player.strike = WEAPON_MOVES[control.weapon].length - 1;
         events.push({ kind: "weapon", weapon: control.weapon });
       }
 
@@ -496,6 +499,7 @@ export function createWorld(save: SaveData | null = readSave()): World {
     setWeapon(weapon) {
       state.weapon = weapon;
       player.weapon = weapon;
+      player.strike = WEAPON_MOVES[weapon].length - 1;
     },
     save() {
       if (typeof localStorage === "undefined") return false;

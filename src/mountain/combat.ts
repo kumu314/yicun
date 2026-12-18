@@ -10,6 +10,7 @@
 
 import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import { weapons } from "../engine/weapons.ts";
+import { WEAPON_MOVES } from "./moves.ts";
 import {
   BODY_RADIUS,
   type Body,
@@ -54,6 +55,8 @@ export type Fighter = {
   detour: number;
   detourSign: 1 | -1;
   detourCount: number;
+  /** 招式变体序号：按 weapon 在 moves.ts 的招式表里轮换（四种兵器各 4 招）。 */
+  strike: number;
 };
 
 export type Arrow = {
@@ -143,6 +146,8 @@ export function makeFighter(input: {
     detour: 0,
     detourSign: 1,
     detourCount: 0,
+    // 初始指向招式表末尾：第一次出手 +1 后落在第 0 招（原素材的看家招）。
+    strike: WEAPON_MOVES[input.weapon].length - 1,
   };
 }
 
@@ -153,6 +158,9 @@ export function startAttack(fighter: Fighter, yaw: number): boolean {
   fighter.phase = "windup";
   fighter.timer = spec.windup / TICKS_PER_SECOND;
   fighter.yaw = yaw;
+  // 四兵器各自在招式表里轮换（剑：横扫/下劈/横砍/突刺，枪/鞭/弓同理）；
+  // 伤害、射程与计时仍由武器表决定，招式只改变出手动作与兵器指向。
+  fighter.strike = (fighter.strike + 1) % WEAPON_MOVES[fighter.weapon].length;
   return true;
 }
 
