@@ -23,6 +23,7 @@ import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { loadActors, mountArms, mountFigure } from "../integration/artwork.ts";
 import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import { phaseSeconds, type Fighter } from "./combat.ts";
+import { moveSpec, sampleHand } from "./moves.ts";
 import type { World } from "./world.ts";
 import { SUMMIT_OUTPOST } from "./outpost.ts";
 import { heightAt } from "./terrain.ts";
@@ -52,6 +53,8 @@ export type Renderer = Readonly<{
 function clamp(v: number, lo: number, hi: number) {
   return v < lo ? lo : v > hi ? hi : v;
 }
+
+const DEG = Math.PI / 180;
 
 type Actor = {
   fighter: Fighter;
@@ -213,7 +216,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     return actor;
   }
 
-  function clipFor(f: Fighter, actor: Actor, moving: boolean, time: number): { name: string; progress: number; gait: number } {
+  function clipFor(f: Fighter, actor: Actor, moving: boolean, time: number): { name: string; progress: number; gait: number; hand?: [number, number, number] } {
     const timing = phaseSeconds(f.weapon);
     const total = timing.windup + timing.active + timing.recover;
     if (f.phase !== "idle") {
@@ -221,8 +224,10 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       if (f.phase === "windup") elapsed = timing.windup - f.timer;
       else if (f.phase === "active") elapsed = timing.windup + (timing.active - f.timer);
       else elapsed = timing.windup + timing.active + (timing.recover - f.timer);
-      const name = f.weapon === "sword" ? "sword_cut" : f.weapon === "spear" ? "spear_thrust" : f.weapon === "whip" ? "whip_cast" : "bow_draw";
-      return { name, progress: clamp(total > 0 ? elapsed / total : 0, 0, 1), gait: 0 };
+      const progress = clamp(total > 0 ? elapsed / total : 0, 0, 1);
+      const spec = moveSpec(f.weapon, f.strike);
+      // 手部朝向轨与派生招式同名：同一进度同时驱动骨架动作与兵器指向。
+      return { name: spec.name, progress, gait: 0, hand: sampleHand(spec.hand, progress) };
     }
     if (actor.hitFlash > 0) return { name: "hit", progress: 1 - actor.hitFlash / 0.35, gait: 0 };
     return { name: "idle", progress: time % 1, gait: moving ? actor.walk % 1 : 0 };
@@ -237,14 +242,22 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     if (moving) actor.walk += dt * (1.4 + speed * 0.28);
     for (const [id, node] of Object.entries(actor.weaponNodes)) node.setEnabled(id === f.weapon);
     const clip = clipFor(f, actor, moving, time);
-    actor.model.animate(clip.name, clip.progress, clip.gait);
+    actor.model.animate(clip.name, clip.progress, clip.gait, time);
     actor.model.socket.computeWorldMatrix(true);
     actor.model.socketL.computeWorldMatrix(true);
     const inverted = actor.root.computeWorldMatrix(true).clone().invert();
     Vector3.TransformCoordinatesToRef(actor.model.socket.getAbsolutePosition(), inverted, actor.hand.position);
     Vector3.TransformCoordinatesToRef(actor.model.socketL.getAbsolutePosition(), inverted, actor.handL.position);
-    actor.hand.rotation.set(-0.19, 0, 0);
-    Quaternion.RotationYawPitchRollToRef(0, 0, 0.42, actor.handL.rotationQuaternion!);
+    if (clip.hand && f.weapon === "bow") {
+      // 左手持弓：yaw/pitch/roll（roll 为弓的横倾角，基础 24°）。
+      actor.hand.rotation.set(-0.19, 0, 0);
+      Quaternion.RotationYawPitchRollToRef(clip.hand[0] * DEG, clip.hand[1] * DEG, clip.hand[2] * DEG, actor.handL.rotationQuaternion!);
+    } else {
+      // 右手兵器：rx<0 抬尖向上、rx>0 压尖向下，ry>0 偏右、ry<0 偏左。
+      if (clip.hand) actor.hand.rotation.set(clip.hand[0] * DEG, clip.hand[1] * DEG, clip.hand[2] * DEG);
+      else actor.hand.rotation.set(-0.19, 0, 0);
+      Quaternion.RotationYawPitchRollToRef(0, 0, 0.42, actor.handL.rotationQuaternion!);
+    }
     if (f.hp < actor.lastHp) {
       actor.hitFlash = 0.35;
       floatText(f.body.x, f.body.y + 1.7, f.body.z, String(Math.round(actor.lastHp - f.hp)), "damage");

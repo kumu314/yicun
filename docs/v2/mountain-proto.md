@@ -23,6 +23,8 @@
 | `src/mountain/outpost.ts` | 山顶寨纯数据：栅栏木桩、寨门、茅屋、望楼、火堆、木箱、兵器架与碰撞（不 import Babylon，渲染与物理共用一份） |
 | `src/mountain/scatter.ts` | 确定性散布：松林成片、草甸留空、出生点 13 m 空地 |
 | `src/mountain/map.ts` | 山海图：320 px 高度/坡度底图图集、小地图裁剪绘制、全图标记与图例 |
+| `src/mountain/moves.ts` | 四兵器招式表（纯数据）：招式名/中文标签/手部朝向关键帧；战斗轮换与渲染选片共用同一份 |
+| `src/integration/actorClips.ts` | 运行时派生 12 个招式动画：在 14 关节骨架上叠加父骨空间欧拉增量，并补回被滤掉的腿骨轨，不新增 GLB |
 | `src/mountain/materials.ts` | 程序化材质库：canvas 画 albedo + 由亮度反推的 Sobel 法线贴图（树皮/木板/石/茅草/泥墙/铁/金/麻绳/岩石/地面/水/火/烟/旗幡/匾额等），全部确定性哈希，无外部贴图 |
 | `src/mountain/environment.ts` | 环境渲染：天空穹顶/太阳光晕/漂移云层、三层远山剪影、带法线的 16 块地形、湖面与岸线泡沫、升级松树/岩石/灌木/草丛/野花（thin instance）、级联阴影、FXAA + bloom + ACES 后处理 |
 | `src/mountain/outpostModel.ts` | 山顶寨与五个据点地标的细节几何（按材质合并为 `outpost-op-*` / `camp-cg-*`）+ 每帧动态：旗布摆动、火焰/火星/烟、灯火呼吸 |
@@ -78,6 +80,23 @@
 
 `walkFighter` 每帧比较「想走的距离」和「实际走出的距离」：连续 0.28 s 走不动，就按地形挑一侧沿切线绕 0.85 s（能走加分、有树石扣分、上坡扣分）；同一处再卡住就换另一侧。这样敌人不会在陡坎、树干、木栅前拿胸口顶石头，而是自己找坡道上去。
 
+## 四兵器招式与动作
+
+四种兵器各 4 招，共 16 招：每件兵器保留原素材的看家招作第 1 招，另外 3 招在运行时由 14 关节骨架叠加生成，不新增 GLB。
+
+| 兵器 | 招式（按连点顺序轮换） |
+| --- | --- |
+| 剑 | 横扫 `sword_cut` · 下劈 `sword_chop` · 横砍 `sword_slash` · 突刺 `sword_thrust` |
+| 枪 | 中平刺 `spear_thrust` · 上挑 `spear_lift` · 横扫 `spear_sweep` · 下砸 `spear_smash` |
+| 鞭 | 抽打 `whip_cast` · 下劈 `whip_lash` · 横扫 `whip_sweep` · 上撩 `whip_rise` |
+| 弓 | 满弓 `bow_draw` · 速射 `bow_quick` · 仰射 `bow_lob` · 平射 `bow_low` |
+
+- 招式表是纯数据 `src/mountain/moves.ts`：战斗层按 `WEAPON_MOVES[weapon].length` 轮换 `Fighter.strike`，换兵器回到第 1 招；渲染层用同一张表选派生片段并采样手部朝向。伤害、射程与计时仍完全由 `engine/weapons.ts` 决定，招式只改观感。
+- 派生动作在 `src/integration/actorClips.ts`：以 `idle`（弓以 `bow_draw` 满弓帧）的静止旋转为基准，按进度叠加父骨空间欧拉增量，运行时生成 `AnimationGroup`；同时把 `idle` 里被 `mountFigure` 滤掉的腿骨旋转/平移轨补回来，所以下劈、突刺、上挑、下砸、平射都有真正的弓步与屈膝，而不是只挥胳膊。
+- 兵器指向由招式的手部轨驱动：右手兵器按 `hand.rotation` 的 `rx/ry` 抬压与左右横扫，弓按左手 `handL` 的四元数 `yaw/pitch/roll` 改弓口。此前山地渲染把 `hand` 固定在 `-0.19`，无论手臂怎么抬兵器都水平前指，这次一并修掉。
+- 动作观感：`mountFigure.animate` 新增可选第 4 参数 `time`，只在传入时叠加呼吸（`spine/head` 轻起伏）、站立重心换脚与行走时的反向摆臂/胯部摆动；不传 `time` 的驿站与验收台调用行为不变。攻击中不叠加，避免抢招。
+- 敌人与玩家共用这套轮换：匪首、枪手、刀匪、弓手都会换招。
+
 ## 据点地标
 
 每个据点有一座石础原木旗杆（金球 + 横杆 + 按据点配色的旗幡）和一座石座铁火盆（炭火 + 火焰/烟/火星 + 暖光）；寨门据点额外用石础柱、绳箍双梁、翘头与茅顶搭出一座门楼，立在玩家上山的那一侧。全部是程序化几何，不引入外部 GLB，按材质合并为 `camp-cg-*` 网格，动态旗幡与火盆每帧更新。
@@ -99,11 +118,13 @@
 
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
-| 纯逻辑 | `node test/mountain/logic.mjs` | 40 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标） |
+| 纯逻辑 | `node test/mountain/logic.mjs` | 41 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.22 MB（gzip 802 kB）；驿站主构建不变（3.19 MB） |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.24 MB（gzip 805.6 kB）；驿站主构建不变 |
 | 山顶寨/匪首/山海图 | `probe-outpost.mjs` `probe-boss2.mjs` `probe-boss-map.mjs` | 寨子 13 个 `outpost-op-*` 材质网格（共 274 个网格）、门洞可进、匪首名牌金色双倍血条、小地图 166 px 常驻、`M` 开图暂停世界（`frozen: true`）、`Esc` 关闭；零页面报错 |
 | CG 改造 | `probe-cg.mjs` `probe-perf.mjs`（headed 真显卡） | 俯瞰/寨门/院内/望楼近景/林间/湖面/远景/山脚开局/山顶游玩 9 机位截图；页面零报错、`gl.getError()=0`；材质 70、灯光 5（太阳 + 天光 + 3 盏暖光）、thin instance 网格 85 |
+| 四兵器招式 | `probe-moves.mjs`（16 招 × 侧/前侧 × 关键帧截图）、`probe-game-moves.mjs`（真实键鼠） | 16 招逐招截图：剑下劈/横砍/突刺、枪上挑/横扫/下砸、鞭下劈/横扫/上撩、弓速射/仰射/平射方向正确，弓步与屈膝可见、无关节反折；游戏内 `1–4` 切兵器后连点 4 次，四兵器 `strike` 均按 0→1→2→3 轮换，剑/枪/鞭在 active 帧、弓在 recover 放箭帧截图；零页面报错；固定侧视 1200 × 720 实测 42–56 fps |
+| 动作叠加 | `probe-sway.mjs` | `idle` 传 `time=0.9/2.7` 时 spine/head/双臂四元数随呼吸变化，`gait=0.25` 时 hips/spine 出现行走摆动；攻击帧传不传 `time` 读数完全一致（不抢招） |
 | 帧率（CG 后） | `probe-perf.mjs` 4 s rAF 采样，1200 × 720，DPR 上限 1.5 | 共享开发机高负载下实测约 11–25 fps 波动（山脚 12.7–24.6、山顶 11.1–12.3）；关后处理 +10–25%，关级联阴影再 +15–80%，主要开销为 CSM 与草丛 alpha 卡片。已把阴影降到 1024/PCF 低档并只让建筑与人物投影、地形与植被分块合并到 128 m 以压低 draw call |
 | 渲染冒烟 | `MOUNTAIN_HEADED=1 node scripts/mountain-check.mjs` | 通过：16 敌人 / 6 据点 / 1841 道具，移动 7.65 m，零报错 |
 | 湖泊 | `probe-lake4.mjs` | 全周岸线 72/72 可走，入水即游泳，能自行上岸 |
@@ -133,6 +154,7 @@ end: missing=- deaths=3
 - 存档只写 `localStorage`（`yicun.mountain.save.v2`），不涉及后端与回放契约。
 - 望楼不能爬上去，只是地标；匪首和普通敌人在同一套走路/战斗 AI 里，只是更大更能打。
 - 寨墙碰撞只挡移动，不挡近战与箭矢：理论上可以隔着栅栏戳人（探针在山顶就是这么清完的）。
+- 派生招式只装在山地渲染器里；驿站模式仍用原素材的 8 段动画，四兵器多招不跨模式共享。弓在战斗层没有 `active` 帧（`windup` 结束直接进入 `recover` 并放箭），验收截图取的是放箭瞬间。
 - 山海图是 2D 静态底图（启动时生成一次），不显示敌人朝向，也不随清剿改底图；标记每帧重绘。
 
 ## 下一步（若继续）

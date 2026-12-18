@@ -34,9 +34,11 @@ import {
   makeFighter,
   meleeReach,
   resolveMelee,
+  startAttack,
   stepArrows,
   updateAI,
 } from "../../src/mountain/combat.ts";
+import { WEAPON_MOVES, moveCount, moveSpec, sampleHand } from "../../src/mountain/moves.ts";
 import { CAMPS, SAVE_KEY, createWorld } from "../../src/mountain/world.ts";
 import { scatterProps } from "../../src/mountain/scatter.ts";
 import { SUMMIT_OUTPOST } from "../../src/mountain/outpost.ts";
@@ -690,6 +692,34 @@ test("山海图：世界坐标投到全图，北在上、南在下", () => {
   const summit = mapPoint(0, -148, size);
   assert.ok(foot.y > summit.y);
   assert.ok(summit.y > 0 && summit.y < size / 2);
+});
+
+test("四兵器各四招轮换，换兵器从看家招重新起手", () => {
+  const weapons = ["sword", "spear", "whip", "bow"];
+  for (const weapon of weapons) {
+    assert.equal(moveCount(weapon), 4, `${weapon} 应有 4 招`);
+    const names = WEAPON_MOVES[weapon].map((m) => m.name);
+    assert.equal(new Set(names).size, 4, `${weapon} 招式名不应重复`);
+    for (const move of WEAPON_MOVES[weapon]) {
+      // 手部朝向轨必须首尾闭合（出招收招回到站姿），且采样值有限。
+      assert.deepEqual(move.hand[0].slice(1), move.hand[move.hand.length - 1].slice(1));
+      for (let i = 0; i <= 10; i++) {
+        assert.ok(sampleHand(move.hand, i / 10).every(Number.isFinite));
+      }
+    }
+    const fighter = makeFighter({ id: "m", team: "player", x: 0, z: 0, y: 0, weapon });
+    const seen = [];
+    for (let i = 0; i < 5; i++) {
+      fighter.phase = "idle";
+      fighter.cooldown = 0;
+      assert.equal(startAttack(fighter, 0), true);
+      seen.push(moveSpec(weapon, fighter.strike).name);
+    }
+    assert.deepEqual(seen, [names[0], names[1], names[2], names[3], names[0]]);
+    // 负数/越界序号按取模回绕，不返回 undefined。
+    assert.equal(moveSpec(weapon, -1).name, names[3]);
+    assert.equal(moveSpec(weapon, 7).name, names[3]);
+  }
 });
 
 console.log("");
