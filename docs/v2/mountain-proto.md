@@ -192,5 +192,6 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 4. 真机（iOS Safari / Android Chrome）各跑一遍触屏。
 5. 玩法扩建方案（数量换节奏、弹反/翻滚、铜锣警报、信筒主线等，**提案未实施**）：见 [mountain-plan.md](mountain-plan.md)。
 6. 开源资产/玩法调研与许可核对（长风、ZzFX、字体图标等）：见 [mountain-open-source.md](mountain-open-source.md)。
+7. 同类游戏经验与玩家反馈（弹反判定、引导、难度、触屏与网页门槛）：见 [mountain-player-research.md](mountain-player-research.md)。
 
 

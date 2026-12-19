@@ -89,9 +89,10 @@
 2. 四次以上武器切换是否自然发生；
 3. 清完寨之后有没有人自己回头多走两步。
 
-如果全都没有，那问题不在内容量，而在反馈。
+如果全都没有，那问题不在内容量，而在反馈。更细的读招、弹反、找路、触屏与性能试玩问题，见[同类游戏经验与玩家反馈调研](mountain-player-research.md)第 7 节。
 
 ## 相关文档
 
+- 同类游戏经验、玩家期盼与反模式：[mountain-player-research.md](mountain-player-research.md)
 - 开源可借用清单、许可与落地映射：[mountain-open-source.md](mountain-open-source.md)
 - 山地模式现状与验收记录：[mountain-proto.md](mountain-proto.md)
