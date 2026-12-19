@@ -64,6 +64,7 @@
 - **望楼与角楼**：主望楼 `(-8.2, -163.4)`，楼板高出地面 4.6 m；四座角楼 `(±13.4, ±13.4)`，楼板 3.15–3.40 m，四角攒尖茅顶 + 金球 + 三角「义」旗。
 - **旗杆**：10 根沿外墙内侧 (r 21.1 m) 均匀分布，石础、原木杆、铜顶、红底金边三角旗。
 - **校场与石阶**：一条 3.3 m 宽的石阶中轴从外门内 (z = -127.2) 直通聚义厅台基前 (z = -158.7)，中间穿过内门，两侧各铺一片 1.76 × 1.66 m 的厚石板（相邻压边、底脚一直埋到坡下）；校场椭圆边沿立 6 个木桩箭靶。
+- **上山路收口**：`terrain.ts` 的 `PATH_POINTS` 尾段改为 `[-26,-102] → [-20,-114] → [-9,-120] → [-1,-127] → [0,-140] → [-2,-156]`，山路不再从西侧穿墙，而是从南门洞进外院（实测穿墙点 `x = -1.65, z = -125.84`，在 ±4.2 m 门洞内）、穿内门（`x ≈ -0.2`）、沿石阶中轴一直到聚义厅前；地形开挖跟着新路走，台基/台阶/建筑高度全部由 `heightAt` 现算（改路后门内 `(0,-126)=129.0`、`(0,-140)=132.9`、寨心 `(0,-148)=135.1`）。山海图上的山路与游戏里的路点共用这份数据。
 - **院子**：火堆（石圈 + 自发光火炭 + 暖色点光源）、三只木箱、兵器架，都在内寨院子里；木箱、火堆、兵器架、望楼/角楼脚都有碰撞。
 - **碰撞同源**：`outpost.ts` 的 `blockedAt` 里，外墙/内墙是圆环 + 门洞扇形 + 门柱圆柱，**功能建筑按朝向矩形（含台基外沿 0.6 m + 人体半径）** 挡，茅屋/望楼/角楼/火堆/木箱/兵器架按圆挡；所有坐标、门宽、台基高度都从同一份 `createOutpost` 数据出。`annexes[].blockR` 仅保留作数据参考，碰撞以矩形为准。
 - 寨内渲染按材质合并为 13 个 `outpost-op-*` 网格（树皮、深木板、木板、浅木、毛石、茅草、泥墙、铁、金、麻绳、纸、炭火、岩石），旗布/火焰/烟雾/灯火为动态网格每帧更新；外寨门、望楼、火堆各带一盏暖色点光源（灯笼与火苗随 `world.time` 呼吸）。
@@ -144,30 +145,30 @@
 | 构建 | `npm run build` | 通过，`dist/mountain.html` 3.32 MB（gzip 833.8 kB）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（7 机位近景：正面/前侧/右侧/后侧/背面/半身/游玩视角） | 零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净 |
 | 人物回归 | `probe-game-moves.mjs` `probe-outpost.mjs` `probe-cg.mjs` | 真实键鼠四兵器 `strike` 均 0→3、行走位移 6.854 m、零 `pageerror`（fps 38.9 单次读数）；山顶寨/湖面/远景探针零报错 |
-| 山寨几何自检 | 临时 node 脚本（导入 `SUMMIT_OUTPOST` 直接测） | 外墙 224 桩、内墙 107 桩（北面 `innerHallGap` ±0.46 rad 不设桩，最近桩离开口中心 0.470 rad）；聚义厅/营房/铁匠铺/库房/粮仓/马厩/3 茅屋/主望楼/4 角楼/10 旗杆全部落在内墙 10.78 m 与外墙 22 m 之间，朝向矩形两两不重叠、不压内外墙线；门洞净宽 8.4 m、内门 4.4 m，匪首/弓手出生点 `blockedAt` 为 false；中轴 z=-150/-153/-156/-158 可走到聚义厅前，厅身挡人 |
+| 山寨几何自检 | 临时 node 脚本（导入 `SUMMIT_OUTPOST` 直接测） | 外墙 224 桩、内墙 107 桩（北面 `innerHallGap` ±0.46 rad 不设桩，最近桩离开口中心 0.470 rad）；聚义厅/营房/铁匠铺/库房/粮仓/马厩/3 茅屋/主望楼/4 角楼/10 旗杆全部落在内墙 10.78 m 与外墙 22 m 之间，朝向矩形两两不重叠、不压内外墙线；上山路穿外墙点 `x=-1.65` 落在门洞内（±4.2 m）；门洞净宽 8.4 m、内门 4.4 m，匪首/弓手出生点 `blockedAt` 为 false；中轴 z=-150/-153/-156/-158 可走到聚义厅前，厅身挡人 |
 | 山顶寨/匪首/山海图 | `probe-outpost.mjs` `probe-boss2.mjs` `probe-boss-map.mjs` | 寨子 13 个 `outpost-op-*` 材质网格（扩建后全场景 378 个网格）、门洞可进、匪首名牌金色双倍血条、小地图 166 px 常驻、`M` 开图暂停世界（`frozen: true`）、`Esc` 关闭；零页面报错 |
 | CG 改造 | `probe-cg.mjs` `probe-perf.mjs`（headed 真显卡） | 俯瞰/寨门/院内/望楼近景/林间/湖面/远景/山脚开局/山顶游玩 9 机位截图；页面零报错、`gl.getError()=0`；材质 70、灯光 5（太阳 + 天光 + 3 盏暖光）、thin instance 网格 85 |
 | 四兵器招式 | `probe-moves.mjs`（16 招 × 侧/前侧 × 关键帧截图）、`probe-game-moves.mjs`（真实键鼠） | 16 招逐招截图：剑下劈/横砍/突刺、枪上挑/横扫/下砸、鞭下劈/横扫/上撩、弓速射/仰射/平射方向正确，弓步与屈膝可见、无关节反折；游戏内 `1–4` 切兵器后连点 4 次，四兵器 `strike` 均按 0→1→2→3 轮换，剑/枪/鞭在 active 帧、弓在 recover 放箭帧截图；零页面报错；固定侧视 1200 × 720 实测 42–56 fps |
 | 动作叠加 | `probe-sway.mjs` | `idle` 传 `time=0.9/2.7` 时 spine/head/双臂四元数随呼吸变化，`gait=0.25` 时 hips/spine 出现行走摆动；攻击帧传不传 `time` 读数完全一致（不抢招） |
 | 帧率（CG 后） | `probe-perf.mjs` 4 s rAF 采样，1200 × 720，DPR 上限 1.5 | 共享开发机高负载下实测约 11–25 fps 波动（山脚 12.7–24.6、山顶 11.1–12.3）；关后处理 +10–25%，关级联阴影再 +15–80%，主要开销为 CSM 与草丛 alpha 卡片。已把阴影降到 1024/PCF 低档并只让建筑与人物投影、地形与植被分块合并到 128 m 以压低 draw call |
-| 渲染冒烟 | `MOUNTAIN_HEADED=1 node scripts/mountain-check.mjs` | 通过：16 敌人 / 6 据点 / 1836 道具 / 378 网格，按住 W 移动 9.15 m（模拟 2.48 s），画面方差 16.78（非纯色），零报错；山顶机位改为进外门后的院内视角，另加一张调试机位全景 `mountain-summit-overview.png` |
+| 渲染冒烟 | `MOUNTAIN_HEADED=1 node scripts/mountain-check.mjs` | 通过：16 敌人 / 6 据点 / 1836 道具 / 378 网格，按住 W 移动 9.25 m（模拟 2.45 s），画面方差 17.3（非纯色），零报错；山顶机位改为进外门后的院内视角，另加一张调试机位全景 `mountain-summit-overview.png` |
 | 湖泊 | `probe-lake4.mjs` | 全周岸线 72/72 可走，入水即游泳，能自行上岸 |
 | 山顶寨专测 | `MOUNTAIN_HEADED=1 node scripts/mountain-summit-check.mjs 3 240` | 探针把玩家摆到南门外 8 m 起跑，一路穿外门 → 外院 → 内门 → 内寨 → 聚义厅前清掉匪首与弓手：215 s CLEARED、零死亡、零报错（每 5 s 打一行状态；headless 下 Chrome 节流 rAF 会假性超时，必须 headed 且 `bringToFront()`） |
 | 山寨外观 | `node scripts/outpost-shots.mjs` | 六机位 `op-aerial/op-inside-yard/op-gate-south/op-oblique-se/op-west-side/op-gate-close.png` 存 `D:/opencode_temp/shots`，零报错；内院机位可见内门楼、石阶中轴、校场铺地、火堆与聚义厅正面 |
-| 全山通关 | `MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 3 240` | 扩建后 headed 复跑：松林、溪谷、断崖、寨门四据点依次清掉后止步山顶寨——原因不是寨子挡路，而是探针里硬编码的「先对 (0,-132.5) 再穿门」在新半径下已经落在寨墙里面，玩家被挡在西墙外 240 s。已把探针改成按新寨门 `z = -126` 先对到门外 6 m、进寨后直冲据点；山顶专测（从门外 8 m 起跑）headed 下清掉匪首 + 弓手、零死亡（见上一行）。松林/断崖仍偶发探针战斗循环超时（与扩建无关，改动前既有） |
+| 全山通关 | `MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 240` | headed 从山脚存档重置起跑，六个据点依次全清：山脚、松林、溪谷、断崖隘口（1 次死亡）、寨门、山顶寨（0 死亡），零报错，终点 `(-3.4,-157.6)` 在聚义厅前台阶下。山顶段是沿修好的山路直接走进外门洞（到达 `(-2.6,-125.6)`，海拔 128.3）→ 外院 → 内门 → 内寨，清掉匪首 + 弓手。此前两轮止步山顶寨是因为旧山路尾段穿过新扩的西墙（探针沿路点被墙挡住）；路由改到南门后不再需要探针特判，只沿路点走 |
 | 手机 | 390 × 844 + `hasTouch` | 摇杆推进 13.84 m、触屏出手、守/跳/攀/换均生效，HUD 不重叠 |
 | 存档 | 清据点 → 死亡 → 重开 | 「继续上次」恢复位置/据点/血量 |
 
-本轮改动后全山探针一次连续跑完的实测轨迹（`node scripts/mountain-campaign.mjs 3 240`）：
+山寨扩建后全山探针一次连续跑完的实测轨迹（`MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 240`）：
 
 ```
-foothill    CLEARED hp=98  deaths=0
-pine-ambush CLEARED hp=68  deaths=2
-creek-ford  CLEARED hp=100 deaths=0
-cliff-pass  CLEARED hp=69  deaths=1
-stockade    CLEARED hp=76  deaths=0
-summit      CLEARED hp=100 deaths=0
-end: missing=- deaths=3
+foothill    CLEARED hp=89  deaths=0
+pine-ambush CLEARED hp=54  deaths=0
+creek-ford  CLEARED hp=80  deaths=0
+cliff-pass  CLEARED hp=26  deaths=1
+stockade    CLEARED hp=48  deaths=0
+summit      CLEARED hp=50  deaths=0
+end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=- deaths=1
 ```
 
 ## 已知限制

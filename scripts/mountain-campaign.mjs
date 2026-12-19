@@ -105,21 +105,9 @@ async function stepToward(target, campId) {
   let aimX = target.x;
   let aimZ = target.z;
   const straight = Math.hypot(target.x - s.x, target.z - s.z);
-  // 山顶寨有双层木栅：从南面上山时先对到寨门外 6 m 的正前方，再沿中线穿门；
-  // 已经进寨（在寨门以北）就直接朝据点走。
-  const SUMMIT_GATE_Z = -126;
-  const nearSummit = campId === "summit" && straight < 45;
-  if (nearSummit) {
-    const inside = s.z < SUMMIT_GATE_Z - 0.5;
-    const aligned = Math.abs(s.x) <= 1.2;
-    if (inside || aligned) {
-      aimX = target.x;
-      aimZ = target.z;
-    } else {
-      aimX = 0;
-      aimZ = SUMMIT_GATE_Z + 6;
-    }
-  } else if (straight > 5 && s.pathLen > 4) {
+  // 山路已在山顶寨南门收口（穿过 8.4 m 外门洞、沿石阶中轴进内门到厅前），
+  // 直接跟着路点走就能进寨；只有快到据点（5 m 内）才脱离路点直冲。
+  if (straight > 5 && s.pathLen > 4) {
     const idx = Math.min(s.pathLen - 1, s.near + 7);
     const pt = await page.evaluate((i) => window.__mountain.path[i], idx);
     aimX = pt.x;
