@@ -190,5 +190,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 2. 据点清掉之后换成己方旗帜，现在旗色不随战况变。
 3. 敌人绕行只做局部切线，长断崖仍会放弃；要更远的追击需要一张导航图。
 4. 真机（iOS Safari / Android Chrome）各跑一遍触屏。
+5. 玩法扩建方案（数量换节奏、弹反/翻滚、铜锣警报、信筒主线等，**提案未实施**）：见 [mountain-plan.md](mountain-plan.md)。
+6. 开源资产/玩法调研与许可核对（长风、ZzFX、字体图标等）：见 [mountain-open-source.md](mountain-open-source.md)。
 
 
