@@ -12,6 +12,7 @@ const browser = await launchGameBrowser({ headless: process.env.MOUNTAIN_HEADED 
 const page = await browser.newPage({ viewport: { width: 1000, height: 620 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
+await page.bringToFront(); // headed 窗口被遮挡时 Chrome 会节流 rAF，探针会假性超时
 const say = (line) => console.log(line);
 
 const snap = (campId) =>
@@ -104,12 +105,20 @@ async function stepToward(target, campId) {
   let aimX = target.x;
   let aimZ = target.z;
   const straight = Math.hypot(target.x - s.x, target.z - s.z);
-  // 山顶寨有栅栏围墙：走到寨外 30 m 内先对到寨门正前方，再沿中线穿门，别贴着寨墙磨。
-  const nearSummit = campId === "summit" && straight < 30;
+  // 山顶寨有双层木栅：从南面上山时先对到寨门外 6 m 的正前方，再沿中线穿门；
+  // 已经进寨（在寨门以北）就直接朝据点走。
+  const SUMMIT_GATE_Z = -126;
+  const nearSummit = campId === "summit" && straight < 45;
   if (nearSummit) {
-    const aligned = Math.abs(s.x) <= 2.3;
-    aimX = aligned ? target.x : 0;
-    aimZ = aligned ? target.z : -132.5;
+    const inside = s.z < SUMMIT_GATE_Z - 0.5;
+    const aligned = Math.abs(s.x) <= 1.2;
+    if (inside || aligned) {
+      aimX = target.x;
+      aimZ = target.z;
+    } else {
+      aimX = 0;
+      aimZ = SUMMIT_GATE_Z + 6;
+    }
   } else if (straight > 5 && s.pathLen > 4) {
     const idx = Math.min(s.pathLen - 1, s.near + 7);
     const pt = await page.evaluate((i) => window.__mountain.path[i], idx);

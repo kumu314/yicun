@@ -21,7 +21,7 @@ import { CreateLathe } from "@babylonjs/core/Meshes/Builders/latheBuilder";
 import { PointLight } from "@babylonjs/core/Lights/pointLight";
 import { heightAt } from "./terrain.ts";
 import type { Materials } from "./materials.ts";
-import type { Outpost, Hut } from "./outpost.ts";
+import type { Outpost, Hut, Annex, Tower } from "./outpost.ts";
 
 export type CampMark = Readonly<{ id: string; x: number; z: number }>;
 
@@ -377,7 +377,7 @@ export function createArchitecture(
   const baseL = heightAt(o.x - gatePost, o.gateZ);
   const baseR = heightAt(o.x + gatePost, o.gateZ);
   const gateBase = Math.max(baseL, baseR);
-  const gateTop = gateBase + 4.35;
+  const gateTop = gateBase + 5.15;
 
   // 1) 寨墙：原木 + 削尖新木 + 绳箍 + 内侧横栏/斜撑。
   {
@@ -437,6 +437,45 @@ export function createArchitecture(
       const bx = a.x - (dx / len) * 2.4;
       const bz = a.z - (dz / len) * 2.4;
       beam(M.bark, a.x, a.base + 0.3, a.z, bx, a.base + 2.75, bz, 0.16, 0.14);
+    }
+  }
+
+  // 1b) 内寨木栅：细一圈、密一圈，南面留内门。
+  {
+    const n = o.innerStakes.length;
+    for (const s of o.innerStakes) {
+      const h = s.h;
+      const cx = s.x + Math.sin(s.lean) * (h / 2);
+      const cy = s.base + Math.cos(s.lean) * (h / 2) - 0.05;
+      const log = CreateCylinder("inner-stake", { height: h, diameterTop: 0.14, diameterBottom: 0.2, tessellation: 8 }, scene);
+      scaleUV(log, 1.0, h / 1.2);
+      place(log, cx, cy, s.z, 0, s.rot, s.lean);
+      B.keep(M.bark, log);
+      const tipY = s.base + Math.cos(s.lean) * h - 0.05;
+      const tip = CreateCylinder("inner-stake-tip", { height: 0.3, diameterTop: 0.012, diameterBottom: 0.16, tessellation: 8 }, scene);
+      place(tip, s.x - Math.sin(s.lean) * (h + 0.13), tipY + 0.12, s.z, 0, s.rot, s.lean);
+      B.keep(M.pale, tip);
+      for (const frac of [0.38, 0.76]) {
+        const ring = CreateTorus("inner-rope", { diameter: 0.2, thickness: 0.03, tessellation: 8 }, scene);
+        place(ring, s.x - Math.sin(s.lean) * h * frac, s.base + Math.cos(s.lean) * h * frac, s.z, 0, 0, s.lean);
+        B.keep(M.rope, ring);
+      }
+    }
+    for (let i = 0; i < n - 1; i++) {
+      const a = o.innerStakes[i];
+      const b = o.innerStakes[i + 1];
+      const inward = (p: (typeof o.innerStakes)[number]) => {
+        const len = Math.hypot(p.x - o.x, p.z - o.z) || 1;
+        return [p.x - ((p.x - o.x) / len) * 0.14, p.z - ((p.z - o.z) / len) * 0.14] as const;
+      };
+      const [ax, az] = inward(a);
+      const [bx, bz] = inward(b);
+      if (i % 7 !== 4) beam(M.timber, ax, a.base + 0.92, az, bx, b.base + 0.92, bz, 0.07, 0.06);
+      if (i % 11 === 3 && i + 5 < n) {
+        const c = o.innerStakes[i + 5];
+        const [cx2, cz2] = inward(c);
+        beam(M.pale, ax, a.base + 0.3, az, cx2, c.base + 1.45, cz2, 0.075, 0.07);
+      }
     }
   }
 
@@ -579,6 +618,45 @@ export function createArchitecture(
     gateLight.specular = Color3.FromHexString("#ffcf8a");
     gateLight.range = 11;
     lights.push({ light: gateLight, base: 0.85, phase: 1.3, speed: 5.3 });
+  }
+
+  // 2b) 内门：较矮的木门楼，把外院与内寨分开。
+  {
+    const iz = o.z + o.innerRadius;
+    const ip = o.innerRadius * Math.sin(o.innerGateHalf + 0.02);
+    const il = heightAt(o.x - ip, iz);
+    const ir = heightAt(o.x + ip, iz);
+    const ibase = Math.max(il, ir);
+    const itop = ibase + 3.5;
+    for (const side of [-1, 1]) {
+      const px = o.x + side * ip;
+      const base = side < 0 ? il : ir;
+      cylAt(M.stone, 0.74, 0.88, 0.42, px, base + 0.18, iz, 0, 0, 0, 10, 1.1);
+      const h = itop + 0.4 - base;
+      const post = CreateCylinder("inner-gate-post", { height: h, diameterTop: 0.34, diameterBottom: 0.44, tessellation: 10 }, scene);
+      place(post, px, base + h / 2, iz);
+      B.keep(M.bark, post);
+      for (const hy of [1.1, 2.2]) {
+        const ring = CreateTorus("inner-gate-ring", { diameter: 0.46, thickness: 0.055, tessellation: 10 }, scene);
+        place(ring, px, base + hy, iz);
+        B.keep(M.rope, ring);
+      }
+    }
+    boxAt(M.timber, ip * 2 + 0.8, 0.3, 0.34, o.x, itop - 0.45, iz, 0, 0, 0, 1.6);
+    boxAt(M.bark, ip * 2 + 1.5, 0.24, 0.3, o.x, itop + 0.12, iz, 0, 0, 0, 1.6);
+    const iRoofHalf = ip + 1.2;
+    for (const sz of [-1, 1] as const) {
+      boxAt(M.thatch, iRoofHalf * 2, 0.18, 1.1, o.x, itop + 0.62, iz + sz * 0.58, sz * 0.46, 0, 0, 1.4);
+      for (let k = -3; k <= 3; k++) {
+        beam(M.pale, o.x + k * (ip / 2.1), itop + 0.9, iz + sz * 0.05, o.x + k * (ip / 2.1), itop - 0.2, iz + sz * 1.15, 0.06, 0.075);
+      }
+    }
+    const ridge = CreateCylinder("inner-gate-ridge", { height: iRoofHalf * 2 + 0.3, diameter: 0.24, tessellation: 8 }, scene);
+    place(ridge, o.x, itop + 0.92, iz, 0, 0, Math.PI / 2);
+    B.keep(M.bark, ridge);
+    const innerFlag = M.banner("summit-inner-gate", "#8c1f1a", "#e0b64e", "义", "flame", 256, 320);
+    addCloth(innerFlag, 0.78, 1.5, "hang", o.x, itop + 1.3, iz + 0.22, 0, 1.3, 0.07, 5, 4);
+    boxAt(M.stone, ip * 2 - 0.5, 0.08, 0.5, o.x, ibase + 0.01, iz + 0.2, 0, 0, 0, 1.2);
   }
 
   // 3) 三间茅屋。
@@ -788,6 +866,199 @@ export function createArchitecture(
       boxF(M.pale, f, 0.08, 1.45, 0.08, -w / 2 - 0.5, padTop + 0.74, 0.5, 0.24, 0, 0, 1.2);
     }
   }
+  // 3b) 六座功能建筑：聚义厅、营房、粮仓、马厩、铁匠铺、库房。
+  function buildAnnex(a: Annex, idx: number) {
+    const f = frame(a.x, a.z, a.rot);
+    const wallTop = a.padTop + a.wallH;
+    const padH = a.padTop - a.padBase;
+    const isHall = a.kind === "hall";
+    const halfW = a.w / 2;
+    const halfD = a.d / 2;
+
+    // 石台基：台阶朝门（+z 局部）。
+    boxF(M.stone, f, a.w + 0.9, padH + 0.4, a.d + 0.9, 0, a.padBase + (padH + 0.4) / 2 - 0.1, 0, 0, 0, 0, 1.3);
+    boxF(M.stone, f, a.w + 1.2, 0.18, a.d + 1.2, 0, a.padTop - 0.08, 0, 0, 0, 0, 1.2);
+    const stepP = fl(f, 0, halfD + 1.0);
+    const stepY = heightAt(stepP.x, stepP.z);
+    const stepTop = Math.max(stepY, a.padTop - 0.52);
+    for (let k = 0; k < 2; k++) {
+      boxF(M.stone, f, 1.9 + k * 0.35, Math.max(0.14, (a.padTop - stepY) / 3), 0.46,
+        0, a.padTop - 0.18 - k * 0.34, halfD + 0.52 + k * 0.46, 0, 0, 0, 1.15);
+    }
+
+    // 木骨：四角柱 + 门柱 + 圈梁 + 腰枋。
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        boxF(M.timber, f, 0.26, a.wallH + 0.1, 0.26, sx * halfW, a.padTop + a.wallH / 2, sz * halfD, 0, 0, 0, 1.2);
+      }
+      boxF(M.timber, f, 0.22, a.wallH, 0.22, sx * (isHall ? 1.1 : 0.62), a.padTop + a.wallH / 2, halfD, 0, 0, 0, 1.2);
+    }
+    for (const sz of [-1, 1]) {
+      boxF(M.timber, f, a.w + 0.34, 0.22, 0.22, 0, wallTop - 0.08, sz * halfD, 0, 0, 0, 1.4);
+      boxF(M.timber, f, a.w + 0.12, 0.18, 0.2, 0, a.padTop + 0.12, sz * halfD, 0, 0, 0, 1.4);
+    }
+    for (const sx of [-1, 1]) {
+      boxF(M.timber, f, 0.2, 0.2, a.d + 0.32, sx * halfW, wallTop - 0.08, 0, 0, 0, 0, 1.4);
+    }
+
+    // 墙：马厩两侧敞开；其余四周围合，下半木板墙裙。
+    const openSides = a.kind === "stable" || a.kind === "forge";
+    if (!openSides) {
+      const sideW = halfW - (isHall ? 1.15 : 0.7);
+      for (const sx of [-1, 1]) {
+        boxF(M.plaster, f, sideW, a.wallH - 0.16, 0.14, sx * (isHall ? 1.15 + sideW / 2 : 0.7 + sideW / 2), a.padTop + a.wallH / 2 - 0.02, halfD - 0.02, 0, 0, 0, 1.5);
+        boxF(M.plaster, f, sideW, a.wallH - 0.16, 0.14, sx * (isHall ? 1.15 + sideW / 2 : 0.7 + sideW / 2), a.padTop + a.wallH / 2 - 0.02, -halfD + 0.02, 0, 0, 0, 1.5);
+        boxF(M.planks, f, sideW - 0.08, 0.65, 0.06, sx * (isHall ? 1.15 + sideW / 2 : 0.7 + sideW / 2), a.padTop + 0.45, halfD + 0.05, 0, 0, 0, 1.2);
+        boxF(M.planks, f, sideW - 0.08, 0.65, 0.06, sx * (isHall ? 1.15 + sideW / 2 : 0.7 + sideW / 2), a.padTop + 0.45, -halfD - 0.05, 0, 0, 0, 1.2);
+        boxF(M.plaster, f, 0.14, a.wallH - 0.16, a.d - 0.12, sx * (halfW - 0.02), a.padTop + a.wallH / 2 - 0.02, 0, 0, 0, 0, 1.5);
+      }
+      boxF(M.plaster, f, a.w - 0.14, a.wallH - 0.16, 0.14, 0, a.padTop + a.wallH / 2 - 0.02, -halfD + 0.02, 0, 0, 0, 1.5);
+      boxF(M.plaster, f, (isHall ? 2.2 : 1.4), 0.28, 0.14, 0, wallTop - 0.34, halfD - 0.02, 0, 0, 0, 1.4);
+    } else {
+      for (const sx of [-1, 1]) {
+        boxF(M.planks, f, a.w - 0.16, 0.82, 0.1, 0, a.padTop + 0.52, sx * halfD, 0, 0, 0, 1.2);
+      }
+    }
+
+    // 木格纸窗：厅和营房多开几扇。
+    const windowAt = (lx: number, lz: number, face: "x" | "z", side: number) => {
+      const wy = a.padTop + (isHall ? 1.5 : 1.24);
+      const ww = isHall ? 0.92 : 0.72;
+      if (face === "z") {
+        boxF(M.timber, f, ww + 0.18, ww + 0.18, 0.1, lx, wy, lz, 0, 0, 0, 1.0);
+        boxF(M.paper, f, ww, ww, 0.05, lx, wy, lz + side * 0.045, 0, 0, 0, 1.0);
+        for (let k = -1; k <= 1; k++) {
+          boxF(M.pale, f, 0.045, ww, 0.03, lx + k * (ww / 3), wy, lz + side * 0.08, 0, 0, 0, 1.0);
+          boxF(M.pale, f, ww, 0.045, 0.03, lx, wy + k * (ww / 3), lz + side * 0.08, 0, 0, 0, 1.0);
+        }
+      } else {
+        boxF(M.timber, f, 0.1, ww + 0.18, ww + 0.18, lx, wy, lz, 0, 0, 0, 1.0);
+        boxF(M.paper, f, 0.05, ww, ww, lx + side * 0.045, wy, lz, 0, 0, 0, 1.0);
+        for (let k = -1; k <= 1; k++) {
+          boxF(M.pale, f, 0.03, ww, 0.045, lx + side * 0.08, wy, lz + k * (ww / 3), 0, 0, 0, 1.0);
+          boxF(M.pale, f, 0.03, 0.045, ww, lx + side * 0.08, wy + k * (ww / 3), lz, 0, 0, 0, 1.0);
+        }
+      }
+    };
+    if (!openSides) {
+      windowAt(halfW + 0.1, 0, "x", 1);
+      windowAt(-halfW - 0.1, 0, "x", -1);
+      if (isHall) {
+        windowAt(-a.w / 4, halfD + 0.09, "z", 1);
+        windowAt(a.w / 4, halfD + 0.09, "z", 1);
+      } else {
+        windowAt(0.75, halfD + 0.09, "z", 1);
+      }
+    }
+
+    // 门：聚义厅双扇大门，其余单扇。
+    const doorW = isHall ? 2.5 : 1.15;
+    const doorH = isHall ? 2.5 : 1.75;
+    for (const sx of [-1, 1]) {
+      boxF(M.pale, f, 0.17, doorH + 0.18, 0.2, sx * doorW / 2, a.padTop + doorH / 2, halfD + 0.07, 0, 0, 0, 1.2);
+    }
+    boxF(M.timber, f, doorW + 0.45, 0.24, 0.26, 0, a.padTop + doorH + 0.1, halfD + 0.08, 0, 0, 0, 1.2);
+    for (const sx of [-1, 1]) {
+      if (isHall && sx < 0) continue;
+      boxF(M.planks, f, doorW / (isHall ? 2 : 1) * 0.94, doorH, 0.09,
+        isHall ? sx * doorW / 4 : 0, a.padTop + doorH / 2, halfD + 0.03, 0, 0, 0, 1.2);
+      for (const frac of [0.18, 0.82]) {
+        boxF(M.iron, f, doorW / (isHall ? 2 : 1), 0.08, 0.11,
+          isHall ? sx * doorW / 4 : 0, a.padTop + doorH * frac, halfD + 0.05, 0, 0, 0, 1.0);
+      }
+    }
+    // 雨搭。
+    boxF(M.thatch, f, doorW + 1.4, 0.12, 0.9, 0, wallTop + 0.14, halfD + 0.48, 0.48, 0, 0, 1.3);
+
+    // 双坡顶：分层草瓦 + 圆脊 + 草穗 + 椽子。
+    const tilt = isHall ? 0.5 : 0.54;
+    const roofHalf = halfD + (isHall ? 1.05 : 0.8);
+    const rise = roofHalf * Math.tan(tilt);
+    const eaveY = wallTop - 0.02;
+    const ridgeY = eaveY + rise;
+    const overX = a.w + (isHall ? 2.0 : 1.4);
+    for (const sz of [-1, 1] as const) {
+      const rows = isHall ? 3 : 2;
+      for (let k = 0; k < rows; k++) {
+        const tMid = ((k + 0.5) / rows) * roofHalf;
+        boxF(M.thatch, f, overX, 0.19, (roofHalf / rows) * 1.45, 0, ridgeY - tMid * Math.tan(tilt) + 0.06, sz * tMid, sz * tilt, 0, 0, 1.5);
+      }
+      for (let k = 0; k < 15; k++) {
+        const fx = -overX / 2 + 0.32 + (k / 14) * (overX - 0.64);
+        const len = 0.22 + ((k * 29 + idx * 7) % 11) / 55;
+        cylF(M.thatch, f, 0.07, 0.11, len, fx, eaveY - 0.1 - len * 0.3, sz * (roofHalf + 0.04), 0.2 * sz, 0, ((k % 3) - 1) * 0.12, 5, 1.0);
+      }
+      for (let k = 0; k < 6; k++) {
+        const rx = -halfW - 0.4 + (k / 5) * (a.w + 0.4);
+        beamF(M.pale, f, rx, ridgeY + 0.02, 0, rx, eaveY - 0.03, sz * (roofHalf + 0.12), 0.075, 0.085);
+      }
+    }
+    const ridge = CreateCylinder("annex-ridge", { height: overX + 0.12, diameter: isHall ? 0.5 : 0.4, tessellation: 9 }, scene);
+    putF(ridge, f, 0, ridgeY + 0.15, 0, 0, 0, Math.PI / 2);
+    B.keep(M.thatch, ridge);
+    for (const sx of [-1, 1]) {
+      beamF(M.pale, f, sx * (overX / 2 - 0.18), ridgeY - 0.03, 0, sx * (overX / 2 + 0.4), ridgeY + 0.58, 0, 0.11, 0.12);
+    }
+
+    // 聚义厅专属：匾额、金边、门前旗与灯笼。
+    if (isHall) {
+      boxAt(M.timber, 2.5, 0.95, 0.12, a.x + Math.sin(a.rot) * (halfD + 0.15), wallTop - 0.5, a.z + Math.cos(a.rot) * (halfD + 0.15), 0, a.rot, 0, 1.4);
+      const plaqueP = fl(f, 0, halfD + 0.28);
+      const hallPlaque = plaqueQuad(scene, "hall-plaque", 2.24, 0.78, M.plaque);
+      hallPlaque.position.set(plaqueP.x, wallTop - 0.5, plaqueP.z);
+      hallPlaque.rotation.y = a.rot;
+      const hallFlag = M.banner("summit-hall", "#8c1f1a", "#e0b64e", "聚义", "mountain", 320, 448);
+      for (const sx of [-1, 1]) {
+        const pp = fl(f, sx * (halfW + 0.5), halfD + 0.2);
+        addCloth(hallFlag, 0.78, 2.0, "hang", pp.x, wallTop - 0.1, pp.z, 0, sx * 1.4, 0.09, 5, 5);
+      }
+      for (const sx of [-1, 1]) {
+        const pp = fl(f, sx * (halfW - 0.3), halfD + 0.85);
+        const lamp = CreateSphere("hall-lamp", { diameterX: 0.34, diameterY: 0.42, diameterZ: 0.34, segments: 9 }, scene);
+        place(lamp, pp.x, wallTop - 0.65, pp.z);
+        B.keep(M.paper, lamp);
+      }
+    }
+
+    // 功能陈设。
+    const prop = (lx: number, lz: number) => fl(f, lx, lz);
+    if (a.kind === "granary") {
+      for (let k = 0; k < 9; k++) {
+        const p = prop(-1.6 + (k % 3) * 1.6, -0.8 + Math.floor(k / 3) * 0.85);
+        sphereAt(M.planks, 0.62, 0.5, 0.62, p.x, a.padTop + 0.28, p.z, 0, k * 0.4, 0, 8);
+      }
+    } else if (a.kind === "stable") {
+      for (let k = 0; k < 4; k++) {
+        const p = prop(-2.2 + k * 1.45, 0);
+        cylAt(M.thatch, 0.52, 0.66, 0.4, p.x, a.padTop + 0.22, p.z, 0, 0, 0, 8, 1.0);
+      }
+      for (const sz of [-1, 1]) {
+        const p0 = prop(-2.9, sz * 0.9);
+        const p1 = prop(2.9, sz * 0.9);
+        beam(M.timber, p0.x, a.padTop + 0.8, p0.z, p1.x, a.padTop + 0.8, p1.z, 0.1, 0.1);
+      }
+    } else if (a.kind === "forge") {
+      const p = prop(0, 0);
+      boxAt(M.stone, 1.45, 0.95, 1.1, p.x, a.padTop + 0.5, p.z, 0, a.rot, 0, 1.1);
+      boxAt(M.iron, 0.8, 0.1, 0.6, p.x, a.padTop + 1.0, p.z, 0, a.rot, 0, 1.0);
+      cylAt(M.stone, 0.5, 0.62, 1.65, prop(1.5, -0.9).x, a.padTop + 1.4, prop(1.5, -0.9).z, 0, 0, 0, 8, 1.1);
+      sphereAt(M.ember, 0.38, 0.16, 0.38, p.x, a.padTop + 1.08, p.z, 0, 0, 0, 8);
+      addCampfireFlamesOnly(p.x, a.padTop + 1.12, p.z, 0.5);
+    } else if (a.kind === "store" || a.kind === "barracks") {
+      const barrelShape = [new Vector3(0.24, 0, 0), new Vector3(0.32, 0.24, 0), new Vector3(0.35, 0.52, 0), new Vector3(0.31, 0.8, 0), new Vector3(0.24, 0.98, 0)];
+      for (let k = 0; k < 3; k++) {
+        const p = prop(-1.4 + k * 1.4, halfD + 0.75);
+        const gy = heightAt(p.x, p.z);
+        const barrel = CreateLathe("barrel", { shape: barrelShape, tessellation: 10, cap: Mesh.CAP_ALL }, scene);
+        place(barrel, p.x, gy, p.z);
+        B.keep(M.planks, barrel);
+        torusAt(M.iron, 0.66, 0.045, p.x, gy + 0.24, p.z, 0, 0, 0, 12);
+        torusAt(M.iron, 0.72, 0.045, p.x, gy + 0.74, p.z, 0, 0, 0, 12);
+      }
+    }
+  }
+  o.annexes.forEach(buildAnnex);
+
   o.huts.forEach(buildHut);
 
   // 4) 望楼。
@@ -1076,6 +1347,118 @@ export function createArchitecture(
       B.keep(M.planks, barrel);
       torusAt(M.iron, 0.66, 0.045, spot.x, gy + 0.24, spot.z, 0, 0, 0, 12);
       torusAt(M.iron, 0.72, 0.045, spot.x, gy + 0.74, spot.z, 0, 0, 0, 12);
+    }
+  }
+
+  // 6) 四座角楼：比主望楼矮，木骨 + 栏板 + 攒尖顶 + 小旗。
+  function buildCornerTower(tw: Tower, idx: number) {
+    const half = tw.size / 2 - 0.16;
+    const roofTop = tw.deck + 1.85;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const x = tw.x + sx * half;
+        const z = tw.z + sz * half;
+        const gy = heightAt(x, z) - 0.35;
+        cylAt(M.stone, 0.62, 0.74, 0.44, x, gy + 0.24, z, 0, 0, 0, 8, 1.1);
+        const h = roofTop - gy;
+        cylAt(M.bark, 0.2, 0.28, h, x, gy + h / 2, z, 0, 0, 0, 8, 1.2);
+        beam(M.timber, x, tw.base + 1.0, z, x - sx * 0.62, tw.deck - 0.3, z - sz * 0.62, 0.09, 0.08);
+      }
+    }
+    for (const y of [tw.base + 1.05, tw.deck - 0.28]) {
+      for (const s of [-1, 1]) {
+        beam(M.timber, tw.x - half, y, tw.z + s * half, tw.x + half, y, tw.z + s * half, 0.12, 0.11);
+        beam(M.timber, tw.x + s * half, y, tw.z - half, tw.x + s * half, y, tw.z + half, 0.12, 0.11);
+      }
+    }
+    const deckW = tw.size + 0.6;
+    boxAt(M.planks, deckW, 0.14, deckW, tw.x, tw.deck, tw.z, 0, 0, 0, 1.5);
+    const rail = half + 0.24;
+    for (const s of [-1, 1]) {
+      beam(M.pale, tw.x - rail, tw.deck + 0.78, tw.z + s * rail, tw.x + rail, tw.deck + 0.78, tw.z + s * rail, 0.075, 0.09);
+      beam(M.pale, tw.x + s * rail, tw.deck + 0.78, tw.z - rail, tw.x + s * rail, tw.deck + 0.78, tw.z + rail, 0.075, 0.09);
+      for (let k = -2; k <= 2; k++) {
+        boxAt(M.pale, 0.05, 0.75, 0.05, tw.x + k * (rail / 2.4), tw.deck + 0.42, tw.z + s * rail, 0, 0, 0, 1.0);
+        boxAt(M.pale, 0.05, 0.75, 0.05, tw.x + s * rail, tw.deck + 0.42, tw.z + k * (rail / 2.4), 0, 0, 0, 1.0);
+      }
+    }
+    const eave = tw.size / 2 + 0.8;
+    const apex = roofTop + 1.25;
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2;
+      const b = ((k + 1) / 4) * Math.PI * 2;
+      const ax = tw.x + Math.cos(a) * eave;
+      const az = tw.z + Math.sin(a) * eave;
+      const bx = tw.x + Math.cos(b) * eave;
+      const bz = tw.z + Math.sin(b) * eave;
+      const roof = new Mesh("corner-roof", scene);
+      const vd = new VertexData();
+      vd.positions = [ax, roofTop, az, bx, roofTop, bz, tw.x, apex, tw.z];
+      vd.uvs = [0, 0, 1, 0, 0.5, 1];
+      vd.indices = [0, 1, 2];
+      const nn = new Float32Array(9);
+      VertexData.ComputeNormals(vd.positions, vd.indices, nn);
+      vd.normals = Array.from(nn);
+      vd.applyToMesh(roof);
+      B.keep(M.thatch, roof);
+      beam(M.pale, ax, roofTop + 0.05, az, bx, roofTop + 0.05, bz, 0.1, 0.1);
+    }
+    sphereAt(M.gold, 0.26, 0.32, 0.26, tw.x, apex + 0.14, tw.z, 0, 0, 0, 8);
+    const flagMat = M.banner(`summit-corner-${idx}`, "#8c1f1a", "#e0b64e", "义", "flame", 160, 160);
+    addCloth(flagMat, 0.72, 0.5, "fly", tw.x, apex + 0.52, tw.z, -0.4, 0.5, 0.11, 5, 3);
+  }
+  o.cornerTowers.forEach(buildCornerTower);
+
+  // 7) 寨墙旗杆：石础、原木杆、铜顶、三角旗。
+  {
+    const flagMat = M.banner("summit-wall-flag", "#8c1f1a", "#e0b64e", "寨", "mountain", 256, 320);
+    o.flagpoles.forEach((fp, i) => {
+      cylAt(M.stone, 0.62, 0.78, 0.44, fp.x, fp.y + 0.18, fp.z, 0, 0, 0, 9, 1.1);
+      const pole = CreateCylinder("wall-flag-pole", { height: fp.h, diameterTop: 0.08, diameterBottom: 0.14, tessellation: 8 }, scene);
+      place(pole, fp.x, fp.y + 0.3 + fp.h / 2, fp.z);
+      B.keep(M.bark, pole);
+      sphereAt(M.gold, 0.16, 0.2, 0.16, fp.x, fp.y + fp.h + 0.4, fp.z, 0, 0, 0, 8);
+      beam(M.pale, fp.x, fp.y + fp.h - 0.2, fp.z, fp.x + fp.side * 1.35, fp.y + fp.h - 0.12, fp.z, 0.06, 0.06);
+      addCloth(flagMat, 1.25, 0.9, "fly", fp.x + fp.side * 0.05, fp.y + fp.h - 0.18, fp.z, 0, fp.side * 1.1 + i * 0.3, 0.15, 6, 4);
+    });
+  }
+
+  // 8) 石阶与校场：把外门、内门、聚义厅串成一条轴线。
+  {
+    const z0 = o.gateZ - 1.2;
+    const z1 = o.z - 10.7;
+    for (let i = 0; i < 40; i++) {
+      const z = z0 + (z1 - z0) * (i / 39);
+      const gy = heightAt(o.x, z);
+      boxAt(M.stone, 3.3, 0.07, 0.82, o.x, gy + 0.04, z, 0, 0, 0, 1.1);
+      if (i % 3 === 0) {
+        for (const side of [-1, 1]) {
+          boxAt(M.stone, 0.12, 0.32, 0.12, o.x + side * 1.85, gy + 0.2, z, 0, 0, 0, 1.0);
+        }
+      }
+    }
+    // 校场石铺地：两翼各铺一片，让出中轴石阶；石板相互压边，不露白缝。
+    const fire = o.fires[0];
+    for (let ix = -4; ix <= 4; ix++) {
+      for (let iz = -3; iz <= 3; iz++) {
+        const px = o.x + ix * 1.66;
+        const pz = o.yard.z + iz * 1.56;
+        if (Math.abs(px - o.x) < 2.25) continue;
+        if (Math.hypot(px - fire.x, pz - fire.z) < 1.55) continue;
+        const gy = heightAt(px, pz);
+        // 厚板一直埋到坡下，相邻两块在坡上也不会露白缝。
+        boxAt(M.stone, 1.76, 0.62, 1.66, px, gy - 0.26, pz, 0, 0, 0, 1.25);
+      }
+    }
+    // 校场边的兵器靶与木桩。
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      const px = o.x + Math.cos(a) * o.yard.rx;
+      const pz = o.yard.z + Math.sin(a) * o.yard.rz;
+      const gy = heightAt(px, pz);
+      cylAt(M.bark, 0.12, 0.17, 1.5, px, gy + 0.78, pz, 0, 0, 0, 7, 1.0);
+      boxAt(M.planks, 0.62, 0.62, 0.1, px, gy + 1.32, pz, 0, -a, 0, 1.0);
+      torusAt(M.rope, 0.5, 0.03, px, gy + 1.32, pz, 0, -a, 0, 8);
     }
   }
 

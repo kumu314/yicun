@@ -22,13 +22,13 @@ page.on("response", (res) => {
   if (res.status() >= 400) failed.push(`${res.status()} ${res.url()}`);
 });
 
-await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 60000 });
+await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
 
 // 等渲染器就绪（按钮解禁）。
 await page.waitForFunction(() => {
   const btn = document.getElementById("start-go");
   return btn && !btn.disabled;
-}, { timeout: 90000 });
+}, { timeout: 180000 });
 
 await page.screenshot({ ...SHOT, path: `${outDir}/mountain-start.png` });
 
@@ -84,17 +84,29 @@ await page.evaluate(() => {
 await page.waitForTimeout(1400);
 await page.screenshot({ ...SHOT, path: `${outDir}/mountain-mid.png` });
 
-// 山顶。
+// 山顶寨：站进南门里的外院，看内门、校场与聚义厅。
 await page.evaluate(() => {
   const w = window.__mountain.world;
   const p = w.player.body;
   p.x = 0;
-  p.z = -140;
-  p.y = w.world.heightAt(0, -140);
+  p.z = -134.4;
+  p.y = w.world.heightAt(0, -134.4);
   p.vx = 0; p.vz = 0; p.vy = 0;
+  window.__mountain.aimAt(0, -150);
 });
 await page.waitForTimeout(1600);
 await page.screenshot({ ...SHOT, path: `${outDir}/mountain-summit.png` });
+
+// 山顶寨全景：临时调试机位俯瞰整座山寨，拍完还原。
+await page.evaluate(() => {
+  const t = window.__mountain.renderer;
+  const w = window.__mountain.world;
+  const gy = w.world.heightAt(0, -148);
+  t.debugCamera({ x: 0, y: gy + 34, z: -148 + 52 }, { x: 0, y: gy + 2, z: -148 });
+});
+await page.waitForTimeout(900);
+await page.screenshot({ ...SHOT, path: `${outDir}/mountain-summit-overview.png` });
+await page.evaluate(() => window.__mountain.renderer.debugCamera(null));
 
 // 湖：站到岸边看水面。
 await page.evaluate(() => {

@@ -116,7 +116,7 @@ export const CAMPS: readonly Omit<Camp, "cleared">[] = [
     id: "summit",
     name: "山顶寨",
     story: "匪首在山顶等着，最后一战没有退路。",
-    x: 0, z: -148, radius: 26,
+    x: 0, z: -148, radius: 32,
     enemies: [
       // 最后一战是决斗：匪首一人守顶，弓手在寨墙上放冷箭。
       { kind: "spear-guard", dx: 0.4, dz: -1.4, hp: 160, boss: true },

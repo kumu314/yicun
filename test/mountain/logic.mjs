@@ -577,10 +577,17 @@ test("存档键名固定，坏存档被丢弃", () => {
 test("山顶寨：栅栏成圈、门朝南、三间茅屋与望楼确定", () => {
   const o = SUMMIT_OUTPOST;
   assert.equal(o.id, "summit");
-  assert.ok(o.stakes.length >= 120, `木桩 ${o.stakes.length} 根`);
+  assert.equal(o.radius, 22, "山顶寨扩为 44 m 直径的双层山寨");
+  assert.ok(o.stakes.length >= 200, `外墙木桩 ${o.stakes.length} 根`);
+  assert.ok(o.innerStakes.length >= 100, `内墙木桩 ${o.innerStakes.length} 根`);
+  assert.ok(o.innerRadius < o.radius && o.innerRadius > o.radius * 0.4, "内寨在外墙之内");
   assert.equal(o.huts.length, 3);
   assert.equal(o.fires.length, 1);
   assert.equal(o.crates.length, 3);
+  assert.equal(o.annexes.length, 6, "聚义厅/营房/粮仓/马厩/铁匠铺/库房");
+  assert.ok(o.annexes.some((a) => a.kind === "hall"), "有聚义厅");
+  assert.ok(o.flagpoles.length >= 8, "寨墙旗杆");
+  assert.equal(o.cornerTowers.length, 4, "四座角楼");
   assert.equal(o.gateZ, o.z + o.radius, "寨门在南侧圆环上");
   assert.ok(o.tower.deck > o.tower.base + 3.5, "望楼楼板高出地面");
   // 所有木桩都在圆环附近，没有飞出去的。
@@ -588,6 +595,11 @@ test("山顶寨：栅栏成圈、门朝南、三间茅屋与望楼确定", () =>
     const d = Math.hypot(s.x - o.x, s.z - o.z);
     assert.ok(Math.abs(d - o.radius) < 0.4, `木桩离圆心 ${d.toFixed(2)}`);
     assert.ok(s.h > 2.1);
+  }
+  for (const s of o.innerStakes) {
+    const d = Math.hypot(s.x - o.x, s.z - o.z);
+    assert.ok(Math.abs(d - o.innerRadius) < 0.4, `内墙木桩离圆心 ${d.toFixed(2)}`);
+    assert.ok(s.h > 1.6);
   }
   // 茅屋台基都压在自己的场地上，且高过地面。
   for (const h of o.huts) {
@@ -608,15 +620,26 @@ test("山顶寨碰撞：门洞放行，寨墙、茅屋、望楼、火堆挡人",
     assert.equal(o.blockedAt(x, o.gateZ, r), false, `门洞 x=${x} 应放行`);
   }
   // 圆环其余方向是墙。
-  for (const [x, z] of [[0, -161], [13, -148], [-13, -148], [5, -136]]) {
+  for (const [x, z] of [[o.x, o.z - o.radius], [o.x + o.radius, o.z], [o.x - o.radius, o.z], [o.x + 9, o.z + Math.sqrt(o.radius ** 2 - 81)]]) {
     assert.equal(o.blockedAt(x, z, r), true, `寨墙 (${x},${z}) 应挡人`);
   }
+  assert.equal(o.blockedAt(o.x, o.z + o.innerRadius, r), false, "内门放行");
+  // 内寨北面不设桩、由聚义厅门脸封口：沿中轴从内门一路走到厅前台阶，厅身本身挡人。
+  for (const dz of [2, 5, 8, 10]) {
+    assert.equal(o.blockedAt(o.x, o.z - dz, r), false, `中轴 z=${o.z - dz} 应能走到聚义厅前`);
+  }
+  assert.equal(o.blockedAt(o.x, o.z - 11.2, r), true, "聚义厅门脸挡人");
+  // 开口两端的木桩已经在厅身两侧，不能漏人能绕进内寨北侧。
+  assert.equal(o.blockedAt(5.2, o.z - o.innerRadius + 0.4, r), true, "聚义厅与内墙之间封死");
+  assert.equal(o.blockedAt(o.x + o.innerRadius, o.z, r), true, "内墙挡人");
   // 门柱挡人：紧贴门洞边缘（±(radius·sin(gateHalf)+0.1)）。
   const post = o.radius * Math.sin(o.gateHalf);
   assert.equal(o.blockedAt(post, o.gateZ, r), true, "门柱应挡人");
   assert.equal(o.blockedAt(-post, o.gateZ, r), true, "门柱应挡人");
   // 屋内、望楼脚、火堆、木箱都不能站。
   for (const h of o.huts) assert.equal(o.blockedAt(h.x, h.z, r), true, "茅屋挡人");
+  for (const a of o.annexes) assert.equal(o.blockedAt(a.x, a.z, r), true, "功能建筑挡人");
+  for (const tw of o.cornerTowers) assert.equal(o.blockedAt(tw.x, tw.z, r), true, "角楼挡人");
   assert.equal(o.blockedAt(o.tower.x, o.tower.z, r), true, "望楼挡人");
   assert.equal(o.blockedAt(o.fires[0].x, o.fires[0].z, r), true, "火堆挡人");
   assert.equal(o.blockedAt(o.crates[0].x, o.crates[0].z, r), true, "木箱挡人");
@@ -624,8 +647,8 @@ test("山顶寨碰撞：门洞放行，寨墙、茅屋、望楼、火堆挡人",
   assert.equal(o.blockedAt(o.x, o.z - 2, r), false);
   assert.equal(o.blockedAt(0.4, -149.4, 0.42), false, "匪首出生点不卡");
   assert.equal(o.blockedAt(3.6, -155.2, 0.42), false, "弓手出生点不卡");
-  assert.equal(o.inside(0, -146), true);
-  assert.equal(o.inside(0, -134), false);
+  assert.equal(o.inside(o.x, o.z), true);
+  assert.equal(o.inside(o.x, o.z + o.radius + 4), false);
 });
 
 test("世界碰撞把山顶寨算进去：穿门能进，撞墙被挡", () => {
@@ -634,7 +657,7 @@ test("世界碰撞把山顶寨算进去：穿门能进，撞墙被挡", () => {
   world.camps.find((c) => c.id === "summit").cleared = true;
   for (const e of world.enemies) if (e.id.startsWith("summit-")) e.dead = true;
   assert.equal(world.world.blockedAt(0, SUMMIT_OUTPOST.gateZ, 0.3), false, "门洞不挡");
-  assert.equal(world.world.blockedAt(0, -161, 0.3), true, "北寨墙挡人");
+  assert.equal(world.world.blockedAt(SUMMIT_OUTPOST.x, SUMMIT_OUTPOST.z - SUMMIT_OUTPOST.radius, 0.3), true, "北寨墙挡人");
   assert.equal(world.world.blockedAt(SUMMIT_OUTPOST.huts[0].x, SUMMIT_OUTPOST.huts[0].z, 0.3), true, "茅屋挡人");
 
   const walk = (x, z, yaw, frames) => {
