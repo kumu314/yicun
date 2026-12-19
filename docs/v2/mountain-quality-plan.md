@@ -253,7 +253,7 @@
 
 **自动**：`npx tsc --noEmit`；`node test/mountain/logic.mjs` 与 `npm run test:mountain`（现有 41 项 + 每项新增确定性用例）；`npm run build`；每项报 `dist/mountain.html` raw / gzip 体积，并写清压缩级别与构建 SHA。现有 `npm run test:logic` 等驿站套件不得回归。
 
-**浏览器探针**（headed，截图存 `D:/opencode_temp/shots`）：以仓库实际存在并已入库的脚本为准——现有 `scripts/mountain-check.mjs`、`mountain-campaign.mjs`、`mountain-summit-check.mjs`、`outpost-shots.mjs`、`browser-touch.mjs`；`mountain-proto.md` 验收记录里引用但不在仓的 `probe-perf.mjs`、`probe-moves.mjs`、`probe-game-moves.mjs`、`probe-cg.mjs`、`probe-outpost.mjs`、`mountain-boss-map.mjs` 等由 **0.0 补齐入仓或更正记录**，之后才可作为门证据。按需新增性能、音频、弹反、铜锣、换旗、练习木人探针。零 `pageerror`。
+**浏览器探针**（headed，截图存 `D:/opencode_temp/shots`，结果 JSON 同目录 `mountain-*-report.json`）：以仓库实际存在并已入库的脚本为准——0.0 入仓：`scripts/mountain-check.mjs`、`mountain-campaign.mjs`、`mountain-summit-check.mjs`、`outpost-shots.mjs`、`mountain-perf.mjs`、`mountain-moves.mjs`、`mountain-cg.mjs`、`mountain-touch.mjs`（山地 390 × 844 触屏；`browser-touch.mjs` 属驿站，不作山地证据）、`mountain-outpost.mjs`。`mountain-proto.md` 里旧引用的 `probe-char / probe-game-moves / probe-cg / probe-outpost / probe-boss2 / probe-boss-map / probe-perf / probe-moves / probe-sway / probe-lake4` 从未入仓，相关旧读数已更正为上述实际脚本或标「待复测」。按需新增性能、音频、弹反、铜锣、换旗、练习木人探针。零 `pageerror`。
 
 **真机**：iOS Safari / Android Chrome 手动清单 + 截图。记录机型、系统、浏览器版本；性能按四基准场景 30 s 采样，CDP 限速只做 CPU 回归。
 
@@ -281,7 +281,7 @@
 | **可直接引（保留声明）** | 长风 Long Wind 代码 MIT（只取代码与数值；`public/assets/models/*`（Tripo AI）、`anims/mixamo.glb`（Mixamo）不在 MIT 内，绝不碰）；ZzFX / ZzFXM MIT（先出声的极小程序化音效）；jsfxr Unlicense 只当调音工具；Ma Shan Zheng 等 OFL 字体（子集化，附 `OFL.txt`）；game-icons.net CC BY 3.0（必须逐图标署名）或自绘；Kenney/KayKit CC0 仅在缺单件小道具时考虑（风格不搭默认不用） |
 | **只参考，不引** | OpenShanshui（代码 MIT 可参考配色/时间脚本，配乐 `music/score.wav` 不在 MIT；不整包进手机包）；shan-hai-scroll-3d；Yuka（导航图/AI 思路）；Field-of-View（视野锥思路，现有 `blocksSight` 可扩展）；Fantasy-Map-Generator（标注避让思路）；GPL/AGPL/自定义许可项目（Wuxia GO、guizang-game-skill、Veloren、OpenMW、Luanti）只看设计 |
 | **不用** | GPL / AGPL / CC-BY-SA；无许可或不明许可；Quaternius 现行 QAL（2026-08-28 起已非 CC0，默认不引）；Poly Haven（写实扫描与单文件体积冲突）；Tripo / Mixamo 资产 |
-| **体积** | 当前单文件约 3.32 MB / gzip 833.8 kB（复测约 811–814 kB，需在 0.0 统一压缩级别与构建 SHA）。**封顶 gzip 1.0 MB**（余量约 190–210 kB），提案分配：音频/配乐代码 ≤ 35 kB、字体子集 ≤ 60 kB、图标 ≤ 15 kB、新增逻辑与数据 ≤ 40 kB、机动余量 ≥ 40 kB（0.0 复测后按实调整并写死）。不新增外部 GLB/贴图/音频文件；声音程序化、字体子集、图标自绘优先。每项同时报 raw 与 gzip 增量（base64 内联对 raw 的膨胀约 33%，gzip 口径另测，不能混算） |
+| **体积** | 0.0 基线（2026-12-20，`docs/v2/mountain-proto.md` 0.0 节）：`dist/mountain.html` raw 3,316,222 B；gzip-6 833,783 B；gzip-9 830,496 B；gzip-1 946,977 B；SHA-256 `5a633a880b45…`。**封顶 gzip-6 1.0 MB（1,048,576 B）**，余量 214,793 B（约 209.8 KiB）。提案分配（均按 gzip-6 增量）：音频/配乐代码 ≤ 35 kB、字体子集 ≤ 60 kB、图标 ≤ 15 kB、新增逻辑与数据 ≤ 40 kB（小计 ≤ 150 kB），机动余量 ≥ 64 kB；每项落地时按实测增量报账，总额不得越过封顶。不新增外部 GLB/贴图/音频文件；声音程序化、字体子集、图标自绘优先。每项同时报 raw 与 gzip 增量（base64 内联对 raw 的膨胀约 33%，gzip 口径另测，不能混算） |
 | **登记** | 首次引入第三方内容时新建 `THIRD_PARTY_NOTICES.md`：名称、作者、来源 URL、快照日期（commit SHA）、许可原文、用到的文件、是否修改；引入前重读仓库 `LICENSE` 原文（调研快照会过期）。节点：1.1（长风/ZzFX）、4.2（字体/图标） |
 
 ---

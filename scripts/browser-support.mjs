@@ -4,14 +4,18 @@ import { chromium } from "playwright-core";
 export async function launchGameBrowser(options = {}) {
   // 无头默认走 swiftshader（CI 无 GPU）；本地肉眼验收可用 { headless: false } 走真显卡。
   const headless = options.headless ?? true;
-  const args = process.env.GAME_HARDWARE === "1" || !headless
-    ? ["--no-sandbox", "--disable-dev-shm-usage"]
-    : [
-        "--no-sandbox",
-        "--disable-dev-shm-usage",
-        "--use-angle=swiftshader",
-        "--enable-unsafe-swiftshader",
-      ];
+  const extra = Array.isArray(options.args) ? options.args : [];
+  const args = [
+    ...(process.env.GAME_HARDWARE === "1" || !headless
+      ? ["--no-sandbox", "--disable-dev-shm-usage"]
+      : [
+          "--no-sandbox",
+          "--disable-dev-shm-usage",
+          "--use-angle=swiftshader",
+          "--enable-unsafe-swiftshader",
+        ]),
+    ...extra,
+  ];
   const launch = (path) =>
     chromium.launch({
       ...(path ? { executablePath: path } : {}),

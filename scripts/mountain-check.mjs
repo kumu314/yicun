@@ -50,10 +50,24 @@ await page.waitForFunction(
 await page.keyboard.up("w");
 await page.waitForTimeout(300);
 
-const after = await page.evaluate(() => {
+const after = await page.evaluate(async () => {
   const w = window.__mountain?.world;
   if (!w) return null;
   const t = window.__mountain.renderer;
+  // _drawCalls.current 在未开 SceneInstrumentation 时是累计值；量「一整个引擎帧」的回落增量。
+  let drawCallsPerFrame = null;
+  let drawCallsCounterTotal = null;
+  if (t?.engine?._drawCalls) {
+    drawCallsCounterTotal = t.engine._drawCalls.current;
+    const c0 = drawCallsCounterTotal;
+    drawCallsPerFrame = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), 1500);
+      t.scene.onAfterRenderObservable.addOnce(() => {
+        clearTimeout(timer);
+        resolve(t.engine._drawCalls.current - c0);
+      });
+    });
+  }
   return {
     x: w.player.body.x,
     y: w.player.body.y,
@@ -65,7 +79,8 @@ const after = await page.evaluate(() => {
     camps: w.camps.length,
     props: w.scatter.props.length,
     sceneMeshes: t ? t.scene.meshes.length : -1,
-    drawCalls: t ? t.engine._drawCalls?.current : -1,
+    drawCallsPerFrame,
+    drawCallsCounterTotal,
     camera: t ? { x: t.camera.position.x, y: t.camera.position.y, z: t.camera.position.z } : null,
   };
 });
