@@ -99,9 +99,11 @@
 | `veloren/veloren`（GPL-3.0，7,762★）、`OpenMW/openmw`（GPL-3.0，6,850★） | GPL-3.0 | 开源开放世界 RPG 的据点/任务/阵营/NPC 日程设计思路；代码与资产不能进本项目 |
 | `luanti-org/luanti`（原 Minetest） | 混合（API 显示 NOASSERTION） | 沙盒模组生态里的中式建筑/玩法点子；不改用其引擎与资产 |
 
-## E. 对应「一周计划」的落地映射
+## E. 按模块的落地映射（质量优先总方案）
 
-| 先做 | 用什么 | 预计改动 |
+> 原标题为「对应一周计划的落地映射」；时间盒已由 [mountain-quality-plan.md](mountain-quality-plan.md) 取代，模块与资产的对应关系不变，分层顺序与过门判据以总方案为准。
+
+| 模块 | 用什么 | 预计改动 |
 |---|---|---|
 | 1. 声音层 | 移植长风 `src/audio/engine.js` + `sfx.js` 的骨架与音色（MIT 声明），加自写的脚步/弓弦/木箭/铜锣；若想先出声，用 ZzFXMicro 顶一版 | 新 `src/mountain/audio.ts`，在 `world.ts` / `combat.ts` 既有事件上挂回调；首次触屏 `AudioContext.resume()`；静音开关与驿站一致；不改 `battle-sound.ts` |
 | 2. 弹反 + 翻滚 + 处决 | 长风 `combat.js` / `player.js` 的数值与状态机语义 | `combat.ts` 加 `perfectWindow`（0.15 s）、架势条、翻滚状态与无敌帧、处决；`test/mountain/logic.mjs` 加确定性用例（无浏览器） |

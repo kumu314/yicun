@@ -1,6 +1,6 @@
 # 山地模式玩法方案（头脑风暴保留稿）
 
-状态：**提案，未实施**。2026-12-20 与开源调研（[mountain-open-source.md](mountain-open-source.md)）一并留档；基线提交 `d2730c8`（山顶寨扩建完成后全山通关通过）。以下顺序与内容即当轮讨论原案，实施时再拆任务单。
+状态：**头脑风暴原稿（未实施）**。2026-12-20 与开源调研（[mountain-open-source.md](mountain-open-source.md)）一并留档；基线提交 `d2730c8`（山顶寨扩建完成后全山通关通过）。**本页的「一周取舍 / 两周版」时间盒已由质量优先总方案 [mountain-quality-plan.md](mountain-quality-plan.md) 取代，执行口径以总方案为准；本页保留为点子原稿。**
 
 判断：这座山现在「有地形、有寨、有兵器、有敌人」，但玩家每一分钟要做的决定太少。山路只有一条，据点都是「冲进去砍 3 个」，四把兵器换不换都行，清完寨什么也没改变。下面每一条都只做一件事：**增加有代价的选择**。
 
@@ -72,6 +72,8 @@
 
 ## 如果只做一周，我的取舍
 
+> 注：以下时间盒取舍已被 [mountain-quality-plan.md](mountain-quality-plan.md) 取代，留作原稿记录。
+
 | 顺序 | 做什么 | 理由 |
 |---|---|---|
 | 1 | 声音（脚步 + 兵击 + 格挡 + 鼓） | 投入产出比最高，零素材、零新系统 |
@@ -93,6 +95,7 @@
 
 ## 相关文档
 
+- 质量优先总方案（合并四份文档，取代本页时间盒，执行口径）：[mountain-quality-plan.md](mountain-quality-plan.md)
 - 同类游戏经验、玩家期盼与反模式：[mountain-player-research.md](mountain-player-research.md)
 - 开源可借用清单、许可与落地映射：[mountain-open-source.md](mountain-open-source.md)
 - 山地模式现状与验收记录：[mountain-proto.md](mountain-proto.md)

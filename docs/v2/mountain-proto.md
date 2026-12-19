@@ -193,5 +193,6 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 5. 玩法扩建方案（数量换节奏、弹反/翻滚、铜锣警报、信筒主线等，**提案未实施**）：见 [mountain-plan.md](mountain-plan.md)。
 6. 开源资产/玩法调研与许可核对（长风、ZzFX、字体图标等）：见 [mountain-open-source.md](mountain-open-source.md)。
 7. 同类游戏经验与玩家反馈（弹反判定、引导、难度、触屏与网页门槛）：见 [mountain-player-research.md](mountain-player-research.md)。
+8. 质量优先总方案（合并现状、玩法、开源与玩家反馈；不设工期，按质量门分层推进）：见 [mountain-quality-plan.md](mountain-quality-plan.md)。
 
 
