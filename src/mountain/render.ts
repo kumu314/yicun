@@ -20,6 +20,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
+import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { loadActors, mountArms, mountFigure } from "../integration/artwork.ts";
 import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import { phaseSeconds, type Fighter } from "./combat.ts";
@@ -335,6 +336,23 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   // —— 练习木人：木桩 + 横臂 + 头，外加一块小木牌 ——
   let dummyRoot: TransformNode | null = null;
   let propPreview: Mesh[] = [];
+  const gongMeshes = new Map<string, { root: TransformNode; disc: Mesh }>();
+  function ensureGongs(world: World) {
+    for (const gong of world.gongs) {
+      if (gongMeshes.has(gong.campId)) continue;
+      const root = new TransformNode(`gong-${gong.campId}`, scene);
+      root.position.set(gong.x, gong.y, gong.z);
+      const rope = CreateCylinder(`gong-rope-${gong.campId}`, { height: 0.55, diameter: 0.03, tessellation: 5 }, scene);
+      rope.position.y = 0.55;
+      rope.material = M.rope;
+      rope.parent = root;
+      const disc = CreateCylinder(`gong-disc-${gong.campId}`, { height: 0.08, diameter: 1.2, tessellation: 20 }, scene);
+      disc.rotation.x = Math.PI / 2;
+      disc.material = M.gold;
+      disc.parent = root;
+      gongMeshes.set(gong.campId, { root, disc });
+    }
+  }
   function ensureDummy(world: World) {
     if (dummyRoot || !world.training) return;
     dummyRoot = new TransformNode("training-dummy-root", scene);
@@ -501,6 +519,13 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
 
     const player = world.player;
     ensureDummy(world);
+    ensureGongs(world);
+    for (const gong of world.gongs) {
+      const m = gongMeshes.get(gong.campId);
+      if (!m) continue;
+      m.root.setEnabled(gong.state !== "broken");
+      m.disc.rotation.z = gong.state === "alerted" ? Math.sin(world.time * 7) * 0.35 : 0;
+    }
     if (dummyRoot && world.training) {
       dummyRoot.position.set(world.training.body.x, world.training.body.y, world.training.body.z);
       dummyRoot.setEnabled(!world.training.dead);

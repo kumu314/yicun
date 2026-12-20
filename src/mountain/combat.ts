@@ -108,6 +108,8 @@ export type CombatWorld = TerrainWorld &
   Readonly<{
     /** 两点之间是否被山体挡视线（胸高）。 */
     blocksSight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean;
+    /** 可被箭射落的铜锣目标（WP3）。 */
+    gongs?: readonly Readonly<{ campId: string; x: number; y: number; z: number; r: number }>[];
   }>;
 
 export type CombatEvent =
@@ -121,7 +123,8 @@ export type CombatEvent =
   | Readonly<{ kind: "kill"; target: string; by: string }>
   | Readonly<{ kind: "shot"; owner: string; weapon: WeaponId }>
   | Readonly<{ kind: "arrowHit"; owner: string; target: string; damage: number }>
-  | Readonly<{ kind: "arrowMiss"; x: number; y: number; z: number }>;
+  | Readonly<{ kind: "arrowMiss"; x: number; y: number; z: number }>
+  | Readonly<{ kind: "gongHit"; campId: string }>;
 
 const TICKS_PER_SECOND = 30;
 const CHEST = 1.05;
@@ -504,6 +507,29 @@ export function stepArrows(
     if (!consumed && world.blocksSight(px, py, pz, arrow.x, arrow.y, arrow.z)) {
       events.push({ kind: "arrowMiss", x: arrow.x, y: arrow.y, z: arrow.z });
       consumed = true;
+    }
+    if (!consumed) {
+      for (const gong of world.gongs ?? []) {
+        const sx = gong.x;
+        const sy = gong.y;
+        const sz = gong.z;
+        const abx = arrow.x - px;
+        const aby = arrow.y - py;
+        const abz = arrow.z - pz;
+        const apx = sx - px;
+        const apy = sy - py;
+        const apz = sz - pz;
+        const len2 = abx * abx + aby * aby + abz * abz;
+        const t = len2 > 0 ? Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / len2)) : 0;
+        const cx = px + abx * t - sx;
+        const cy = py + aby * t - sy;
+        const cz = pz + abz * t - sz;
+        if (cx * cx + cy * cy + cz * cz <= gong.r * gong.r) {
+          events.push({ kind: "gongHit", campId: gong.campId });
+          consumed = true;
+          break;
+        }
+      }
     }
     if (!consumed) {
       for (const target of fighters) {

@@ -689,6 +689,29 @@ test("六片路引齐全后可选三结局", () => {
   assert.equal(world.ending, "give");
 });
 
+test("铜锣：寨门/山顶可响可射落，破锣后敌人散开", () => {
+  const world = createWorld(null);
+  const gong = world.gongs.find((g) => g.campId === "stockade");
+  assert.ok(gong);
+  assert.equal(gong.state, "silent");
+  assert.equal(world.ringGong("stockade"), true);
+  assert.equal(gong.state, "alerted");
+  assert.equal(world.ringGong("stockade"), false, "同一面锣不重复响");
+  const foe = world.enemies.find((e) => e.id.startsWith("stockade-"));
+  assert.ok(foe && foe.aggro > 20, "锣响后敌人警戒范围扩大");
+  assert.equal(world.strikeGong("stockade"), true);
+  assert.equal(gong.state, "broken");
+  assert.ok(foe.giveUp >= 3, "破锣后敌人应散开/放弃追击");
+
+  // 箭矢可以射中锣：从锣前 2 m 朝锣飞。
+  const w2 = createWorld(null);
+  const g2 = w2.gongs.find((g) => g.campId === "stockade");
+  const events = [];
+  const arrow = { id: "gong-arrow", team: "player", owner: "p", x: g2.x - 2, y: g2.y, z: g2.z, vx: 20, vy: 0, vz: 0, ttl: 1, damage: 1 };
+  stepArrows([arrow], [], w2.world, 0.2, events);
+  assert.ok(events.some((e) => e.kind === "gongHit" && e.campId === "stockade"));
+});
+
 console.log("世界");
 
 test("体力耗尽、撞墙的提示走事件通道且节流", () => {

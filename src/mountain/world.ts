@@ -157,7 +157,11 @@ export type WorldEvent =
   | Readonly<{ kind: "saved"; at: number }>
   | Readonly<{ kind: "message"; text: string }>
   | Readonly<{ kind: "fragment"; id: string; title: string; text: string }>
+  | Readonly<{ kind: "gong"; campId: string; state: GongState }>
   | Readonly<{ kind: "weapon"; weapon: WeaponId }>;
+
+export type GongState = "silent" | "alerted" | "broken";
+export type Gong = { campId: string; x: number; y: number; z: number; r: number; state: GongState };
 
 export type SaveData = Readonly<{
   version: number;
@@ -196,6 +200,7 @@ export type World = Readonly<{
   hidden: readonly string[];
   shrine: Readonly<Record<string, number>>;
   ending: Ending | null;
+  gongs: readonly Gong[];
   update(dt: number, control: Control): WorldEvent[];
   setWeapon(weapon: WeaponId): void;
   /** 轻松模式：受伤降低、检查点更密（不改弹反窗口，窗口由 main 按设备设置）。 */
@@ -205,6 +210,9 @@ export type World = Readonly<{
   awardFragment(id: string): boolean;
   /** 三结局：写入存档；未知结局返回 false。 */
   setEnding(ending: Ending): boolean;
+  /** 铜锣：响一次/射落；返回是否改变状态。 */
+  ringGong(campId: string): boolean;
+  strikeGong(campId: string): boolean;
   save(): boolean;
   respawn(): void;
   reset(): void;
@@ -322,6 +330,18 @@ export function createWorld(save: SaveData | null = readSave()): World {
     cleared: save ? save.cleared.includes(camp.id) : false,
   }));
   const outpost = SUMMIT_OUTPOST;
+  // WP3：只给寨门与山顶望楼两处铜锣；其余据点不响锣。
+  const gongs: Gong[] = [];
+  {
+    const stockade = camps.find((c) => c.id === "stockade");
+    if (stockade) {
+      const gx = stockade.x;
+      const gz = stockade.z + 6.2;
+      gongs.push({ campId: "stockade", x: gx, y: heightAt(gx, gz) + 3.05, z: gz, r: 0.72, state: "silent" });
+    }
+    const tw = outpost.tower;
+    gongs.push({ campId: "summit", x: tw.x, y: tw.deck + 1.5, z: tw.z + 1.0, r: 0.72, state: "silent" });
+  }
   // 出生点留一块空地：一睁眼先看见主峰，而不是先撞上一堵树墙。
   // 山顶寨要留出整个寨子加院子的空地，否则树会从栅栏里长出来。
   const clearings = [
@@ -415,7 +435,9 @@ export function createWorld(save: SaveData | null = readSave()): World {
     hidden: [...(save?.hidden ?? [])] as string[],
     shrine: { ...(save?.shrine ?? {}) } as Record<string, number>,
     ending: (save?.ending ?? null) as Ending | null,
+    gongs,
   };
+  (terrain as CombatWorld & { gongs?: readonly Gong[] }).gongs = gongs;
 
   // 体力耗尽/撞墙/上岸的提示做节流，避免贴着墙走时每帧弹一条。
   let lastFeedbackAt = -99;
@@ -471,6 +493,9 @@ export function createWorld(save: SaveData | null = readSave()): World {
     },
     get ending() {
       return state.ending;
+    },
+    get gongs() {
+      return state.gongs;
     },
     update(dt, control) {
       const events: WorldEvent[] = [];
@@ -585,6 +610,11 @@ export function createWorld(save: SaveData | null = readSave()): World {
       }
 
       for (const event of combat) {
+        if (event.kind === "gongHit" && api.strikeGong(event.campId)) {
+          events.push({ kind: "gong", campId: event.campId, state: "broken" });
+        }
+      }
+      for (const event of combat) {
         if (event.kind !== "shot") continue;
         const owner = event.owner === player.id ? player : enemies.find((e) => e.id === event.owner);
         if (!owner) continue;
@@ -614,6 +644,9 @@ export function createWorld(save: SaveData | null = readSave()): World {
           if (alive && state.engaged !== camp) {
             state.engaged = camp;
             events.push({ kind: "camp", camp, state: "engaged" });
+            if ((camp.id === "stockade" || camp.id === "summit") && api.ringGong(camp.id)) {
+              events.push({ kind: "gong", campId: camp.id, state: "alerted" });
+            }
           }
         }
         // 收官判定比触发放宽 6 m：最后一刀常常把敌人推倒在圈外，不该因为差半步就白打。
@@ -685,6 +718,37 @@ export function createWorld(save: SaveData | null = readSave()): World {
       if (ending !== "give" && ending !== "burn" && ending !== "read") return false;
       state.ending = ending;
       api.save();
+      return true;
+    },
+    ringGong(campId) {
+      const gong = state.gongs.find((g) => g.campId === campId);
+      if (!gong || gong.state !== "silent") return false;
+      gong.state = "alerted";
+      const camp = camps.find((c) => c.id === campId);
+      if (camp) {
+        for (const e of enemies) {
+          if (!e.dead && e.id.startsWith(campId + "-")) {
+            e.aggro = camp.radius + 18;
+            e.leash = camp.radius + 18;
+          }
+        }
+      }
+      return true;
+    },
+    strikeGong(campId) {
+      const gong = state.gongs.find((g) => g.campId === campId);
+      if (!gong || gong.state === "broken") return false;
+      gong.state = "broken";
+      const camp = camps.find((c) => c.id === campId);
+      if (camp) {
+        for (const e of enemies) {
+          if (!e.dead && e.id.startsWith(campId + "-")) {
+            e.aggro = camp.radius + 4;
+            e.leash = camp.radius + 4;
+            e.giveUp = Math.max(e.giveUp, 3);
+          }
+        }
+      }
       return true;
     },
     save() {

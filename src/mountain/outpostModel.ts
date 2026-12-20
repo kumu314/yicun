@@ -1226,12 +1226,7 @@ export function createArchitecture(
     cylAt(M.bark, 0.045, 0.07, 1.5, tw.x, apexY + 1.15, tw.z, 0, 0, 0, 6);
     const towerFlag = M.banner("summit-tower", "#8c1f1a", "#e0b64e", "义", "flame", 256, 192);
     addCloth(towerFlag, 1.15, 0.72, "fly", tw.x + 0.02, apexY + 1.82, tw.z, -0.35, 0.6, 0.16, 7, 3);
-    // 檐下铜锣。
-    const gongP = fl(frame(tw.x, tw.z, 0), railHalf, -railHalf);
-    cylAt(M.rope, 0.025, 0.025, 0.5, gongP.x, tw.deck + 1.85, gongP.z, 0, 0, 0, 5);
-    const gong = cylPart(0.07, 0.62, 0.62, 14);
-    place(gong, gongP.x, tw.deck + 1.5, gongP.z, Math.PI / 2, 0.3, 0);
-    B.keep(M.gold, gong);
+    // 檐下铜锣：WP3 改为 render.ts 的独立可射落 mesh，不再合批。
     // 楼上一盏灯笼 + 院落的暖光。
     const lamp = spherePart(0.3, 0.38, 0.3, 9);
     place(lamp, tw.x + railHalf - 0.05, tw.deck + 1.72, tw.z + railHalf - 0.05);

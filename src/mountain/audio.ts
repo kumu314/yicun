@@ -39,6 +39,8 @@ export function soundForWorldEvent(event: WorldEvent): SoundName | null {
       return "arrowMiss";
     case "camp":
       return event.state === "cleared" ? "campCleared" : "campEngaged";
+    case "gong":
+      return "gong";
     case "died":
       return "death";
     case "respawn":

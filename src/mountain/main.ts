@@ -672,6 +672,9 @@ function handle(events: readonly WorldEvent[]) {
     }
     if (event.kind === "camp") showBanner(event.camp, event.state);
     if (event.kind === "fragment") showToast(`路引 ${event.title}：${event.text}`, 7);
+    if (event.kind === "gong") {
+      showToast(event.state === "broken" ? "铜锣已破：援兵停了，敌人散开" : "铜锣响了：射锣/杀锣手，或走侧路", 5);
+    }
     if (event.kind === "camp" && event.state === "cleared" && event.camp.id === "summit") {
       if (world.fragments.length >= 6) showEnding();
       else showToast(`路引不全：还差 ${6 - world.fragments.length} 片`, 5);
