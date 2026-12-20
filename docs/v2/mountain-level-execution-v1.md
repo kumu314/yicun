@@ -1,6 +1,6 @@
 # 《一寸》山地关卡/敌人/资产扩展执行方案 v1
 
-状态：执行草案，待子代理审阅。  
+状态：已被 `mountain-level-execution-v2.md` 替代（v1 仅留作审阅前草案）。  
 前置设计：`docs/v2/mountain-level-ideas.md`。  
 当前基线：0.x 与 1.x 代码项完成；`mountain-proto.md` 记录了 0.2 性能待低负载整轮复测、1.x 试玩门未做、iOS 真机待补。  
 当前构建：`dist/mountain.html` gzip-6 844,363 B（1.4），封顶 1,048,576 B，余量约 204 kB。
