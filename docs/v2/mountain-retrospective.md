@@ -1,0 +1,266 @@
+# 《一寸》山地原型 · 会话复盘：经验、教训与工作流
+
+日期：2026-12-20
+范围：质量优先方案第 0 层（0.0 验收资产、0.1 性能、0.2 判定一致性、0.3 Android 真机）
+提交：`3483740`（0.0）→ `a0e2327`（0.1）→ `e86bdc9`（0.2）→ `eb5f200`（0.3 Android）
+
+---
+
+## 一、这次会话实际产出了什么
+
+| 阶段 | 结果 | 证据 |
+| --- | --- | --- |
+| 0.0 | 验收脚本入仓、统一性能/体积口径 | `scripts/mountain-*.mjs`、0.0 基线记录 |
+| 0.1 | 桌面四场景 30 s 通过、冷启动 ≤2 s、画质档位/自动降档 | `D:/opencode_temp/accept1/`、`quality-ui-report.json` |
+| 0.2 | 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；44 项逻辑测试 | `e86bdc9`、`mountain-summit-check`、`mountain-campaign` |
+| 0.3 | Android Chrome 真机触屏/布局/横竖屏/后台恢复全过；四场景手机门 p95 全过 | `D:/opencode_temp/shots-device/`、`scripts/mountain-device-*.mjs` |
+| 未完成 | 0.3 iOS Safari 真机阻塞；0.2 桌面性能仍缺低负载整轮干净读数 | 文档已如实标注 |
+
+**结论一句话**：质量门能挡住“看起来在跑”的假完成，但性能读数必须和机器负载、页面可见性、探针仪器一起解释，否则会被 1 Hz 假帧和共享机噪声带偏。
+
+---
+
+## 二、质量优先工作流（可复用）
+
+### 2.1 阶段门
+
+每一层结束都必须同时过：
+
+1. `tsc --noEmit` 0 错
+2. `node test/mountain/logic.mjs` 全绿
+3. `npm run build` 通过，记录 raw / gzip-6 / SHA-256
+4. 已入仓浏览器探针零 `pageerror`
+5. 该层新增的判据（性能、真机、试玩）单独留证
+
+不满足就不开下一层的新功能。性能/真机这种受环境影响的门，必须把“环境噪声”和“产品回退”分开写。
+
+### 2.2 每轮循环
+
+```
+先复现/测量 → 记录基线 → 单点改动 → 同一口径复测 → 写证据 → 再决定是否提交
+```
+
+不要凭“感觉快了”下结论；不要用不同负载、不同视口、不同构建的读数互相比较。
+
+### 2.3 证据规范
+
+每条性能/真机读数至少写：
+
+- 日期、脚本路径、构建 SHA
+- 视口、DPR、渲染分辨率
+- 采样时长、场景、机器负载（前后）
+- 压缩级别与 gzip 体积
+- 真机型号、系统、浏览器版本、连接方式
+- 截图/JSON 路径
+
+**定性反馈**（试玩、观感）和**统计读数**（p95/p99）分开写，不拿 3 人试玩包装成统计结论。
+
+### 2.4 停止规则
+
+同一门连续 3 轮修不过：降级判据、缩小范围或砍掉，并把决定写进文档与提交。  
+但“共享机负载 100% 导致的单轮失败”不是产品回退，应记录为受污染读数，另找低负载窗口复测；不要把噪声当结论，也不要用孤立通过轮冒充整轮通过。
+
+---
+
+## 三、性能优化工作流
+
+### 3.1 先测量，再改
+
+- 用 `performance.mark` 把启动拆成：解析/求值、引擎、材质、环境、人物、近处建筑、首帧、到可操作。
+- 稳态看：rAF 帧间隔分布、`engine._drawCalls.current` 增量、`scene.getActiveMeshes()`、每材质网格分组。
+- 先找“最大且可解释”的成本，不要先微调。
+
+### 3.2 启动关键路径（本次有效的手段）
+
+1. **按可见性懒建**：开局只建山脚附近据点，山顶寨/远处据点走近或调试相机对准再建。  
+   注意：调试相机也要触发建造，否则截图探针会拍到空寨。
+2. **材质按需生成**：环境只用树皮/松针/岩石/地面/水；建筑材质等真正建它时再生成。
+3. **噪声半分辨率**：fbm 在约半分辨率叠加后双线性放大，视觉几乎不变，计算量约 1/4。
+4. **法线贴图分级**：次要材质 128/64，主材质 256；不要全局降，近景木石会看出来。
+5. **去掉重复 resize**：`setHardwareScalingLevel` 内部已 resize，不要再显式调一次。
+6. **关闭 UBO**：ANGLE/D3D11 首次 `getUniformBlockIndex/uniformBlockBinding` 会同步编译着色器；`engine.disableUniformBuffers = true` 在本机省 ~100 ms。要按设备复测，不是普适真理。
+7. **地图底色延后**：山海图不是开局必需，移出冷启动关键路径。
+8. **植被克隆改几何复制**：`Mesh.clone()` 反射枚举/深拷贝很贵；直接复制 geometry + 模板材质，省 ~90 ms。
+
+### 3.3 稳态优化（本次有效的手段）
+
+- 打开全图时**暂停世界且不重画 3D**：原实现每帧在 backdrop blur 后面重画整座山，43 fps；停画后 60 fps。
+- 火苗/火星合批为 thin instance（每帧写 Y 轴 billboard 矩阵），烟柱保留独立网格（逐片透明度）。
+- 按材质合并建筑为单 subMesh；同材质不要留大量 subMesh。
+- 草丛/花按块 thin instance；运行降档用 `thinInstanceCount` 截短。
+- 质量档位：低档关后处理/阴影/点光、草 0.3 花 0.25、渲染倍率 0.85；中档 FXAA+ACES+暗角；高档 bloom。
+- 自动档只降不升：滚动窗口均值/慢帧比例触发，手动锁定持久化。
+
+### 3.4 阈值怎么读
+
+- 60 Hz 下帧间隔天然量化在 16.7 / 33.4 ms，p95/p99 很容易贴着阈值。
+- 桌面门：p95 ≤20 ms 且 p99 ≤33.4 ms。
+- 手机门：p95 ≤33.4 ms（本次 Android 寨门 p99 33.5 略超，但手机门只判 p95）。
+- 共享机负载 ≥90% 时，低档也会掉到 33 ms；这种轮次只能当回归参考，不能当干净基线。
+
+---
+
+## 四、Android 真机工作流（本次踩通的路）
+
+### 4.1 连接与驱动
+
+1. USB 连电脑，手机开开发者选项 → USB 调试。
+2. Windows 可能把 ADB 接口绑成通用 WinUSB，但**不注册 adb 需要的设备接口**，`adb devices` 为空。
+3. 用 Zadig：
+   - Options → List All Devices
+   - 选 `ADB Interface`，确认 `VID 22D9 / PID 2765 / MI 01`
+   - 目标驱动 `WinUSB (v6.1.7600.16385)` → Replace Driver
+4. 本机 adb 37 还需要 `ADB_LIBUSB=1` 才能枚举这个 OPPO 接口：
+   ```powershell
+   $env:ADB_LIBUSB="1"
+   adb kill-server
+   adb devices -l
+   ```
+5. 首次会显示 `unauthorized`：手机解锁，点“允许 USB 调试”，勾“一律允许”。若没弹窗，开发者选项里“撤销 USB 调试授权”后拔插重试。
+
+### 4.2 无线调试的边界
+
+Android 无线调试要求手机连在 **Wi-Fi** 上；只开手机热点、走流量时开关通常不可用。手机开热点让电脑连，也不等于手机自己是 Wi-Fi 客户端。别在这条路上耗太久，USB 驱动修通更直接。
+
+### 4.3 CDP 接管真机 Chrome
+
+```powershell
+adb reverse tcp:5392 tcp:5392
+adb forward tcp:9222 localabstract:chrome_devtools_remote
+adb shell am start -a android.intent.action.VIEW `
+  -d http://127.0.0.1:5392/mountain.html `
+  -n com.android.chrome/com.google.android.apps.chrome.Main
+```
+
+然后用 `playwright-core` 的 `chromium.connectOverCDP("http://127.0.0.1:9222")` 接管。
+
+### 4.4 真机探针必须处理的四件事
+
+1. **屏幕保持亮**：
+   ```powershell
+   adb shell settings put system screen_off_timeout 2147483647
+   adb shell settings put global stay_on_while_plugged_in 7
+   adb shell input keyevent 26   # 需要时唤醒
+   ```
+2. **只留一个标签页**：反复 `am start` 会开多个 tab；性能探针可能采样到后台 tab，得到 1 Hz 假读数。先 `page.bringToFront()`，并关掉多余 page。
+3. **解除 CDP 附着导致的后台节流**：
+   ```js
+   await cdp.send("Page.setWebLifecycleState", { state: "active" });
+   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+   await page.bringToFront();
+   ```
+   这只是解除 Chrome 的后台节流，等价桌面探针的 `--disable-background-timer-throttling`，不是改画质。
+4. **先确认页面真的可见**：`document.visibilityState === "visible"`、`document.hasFocus() === true`；rAF 间隔若是 1002 ms，先查前台/标签页/屏幕，不要先怀疑 GPU。
+
+### 4.5 真机验收清单（本次落地）
+
+- 安全区：四边 inset
+- 控件：在视口内、两两不重叠、最小 46 px
+- 手势：摇杆位移、守按住、斩、跳、换兵器、开图冻结
+- 后台恢复：HOME → 回 Chrome，世界继续
+- 横竖屏：360×652 ↔ 764×208，控件仍不重叠
+- 四场景 30 s：p95 ≤33.4 ms
+- 零 `pageerror`
+
+---
+
+## 五、这次最值钱的教训
+
+### 5.1 测量类
+
+- **1 Hz 不是性能**：帧间隔恰好 1000 ms，几乎总是 Chrome 后台/遮挡/屏幕关闭节流。
+- **CDP 附着本身会让 Android Chrome 把页面当后台**；`bringToFront + active + focus emulation` 三件套要一起上。
+- **多标签页是隐形杀手**：`context.pages()[0]` 不一定是前台页；性能脚本必须 `bringToFront()` 并清理多余 tab。
+- **共享开发机负载会淹没信号**：同一构建在 40% 和 100% 负载下能差一倍；每轮记录前后负载，分轮留证。
+- **p99 贴着 33.4 时不要过度解读**：60 Hz 量化 + 单帧抖动就能让 p99 从 33.4 变 33.5；先看 p95 与慢帧比例。
+- **headless 会节流 rAF**：长探针用 headed，并 `bringToFront()`；桌面探针加 anti-throttle flags。
+
+### 5.2 探针/工具类
+
+- Playwright 的 `page.click` 有可操作性等待；冷启动读数要把“自动化点击延迟”和“页面首帧”分开看。
+- 探针只传 base URL，脚本自己补 `/mountain.html`；传完整 URL 容易 404。
+- 后台任务不要轮询；给足超时，等完成通知。显式 timeout 会杀掉长 campaign。
+- 不要同时跑多个 headed 浏览器探针：焦点/遮挡会互相污染，长探针会被另一个窗口抢焦点弄死。
+- PowerShell 不支持 `VAR=1 node ...`，要用 `$env:VAR="1"; node ...`。
+- PowerShell 控制台中文会乱码；读中文文档用 read 工具，日志写文件再读。
+
+### 5.3 渲染/实现类
+
+- 全图打开时“世界暂停”不等于“渲染暂停”；backdrop blur 后面的 3D 重画是纯浪费。
+- 懒建建筑要同时处理玩家位置和调试相机，否则截图/验收会看到空场景。
+- `Mesh.clone()` 的反射克隆比想象中贵；能用 geometry 复制/共享材质就别 clone。
+- UBO 关闭是设备/驱动相关优化，必须复测，不要写死成“通用最佳实践”。
+- 横屏媒体查询不能只写 `max-width: 640px`；矮横屏要单独用 `(orientation: landscape) and (max-height: 480px)`。
+
+### 5.4 流程类
+
+- 诊断文件（`vite.profile.config.js`、`dist-prof/`）只作诊断，不入库；提交前检查 `git status`。
+- 验收记录要写“未通过/未验”，不要用“基本通过”“应该没问题”糊过去。
+- 真机证据要区分模拟器与真机；模拟器触屏全绿不能替代真机 GPU/整机结论。
+- 0.2 的性能门本次只拿到分轮证据，文档明确写“需低负载整轮复测”，没有硬说通过。
+
+---
+
+## 六、可复用命令
+
+### 桌面 G0
+
+```powershell
+node_modules/.bin/tsc.cmd --noEmit
+node test/mountain/logic.mjs
+node_modules/.bin/vite.cmd build --config vite.mountain.config.js
+node -e "const fs=require('fs'),z=require('zlib'),c=require('crypto');const b=fs.readFileSync('dist/mountain.html');console.log(b.length,z.gzipSync(b,{level:6}).length,c.createHash('sha256').update(b).digest('hex'))"
+```
+
+### 桌面四场景 + 冷启动
+
+```powershell
+$env:PERF_SECONDS="30"
+$env:PERF_COLD_RUNS="3"
+$env:PERF_OUT_DIR="D:/opencode_temp/accept"
+node scripts/mountain-perf.mjs http://127.0.0.1:5392
+```
+
+### 画质档位 UI
+
+```powershell
+node scripts/mountain-quality-ui.mjs http://127.0.0.1:5392
+```
+
+### Android 真机
+
+```powershell
+$env:ADB_LIBUSB="1"
+adb kill-server
+adb devices -l
+adb reverse tcp:5392 tcp:5392
+adb forward tcp:9222 localabstract:chrome_devtools_remote
+$env:ADB="D:/opencode_temp/platform-tools/adb.exe"
+node scripts/mountain-device-touch.mjs http://127.0.0.1:5392
+$env:PERF_SECONDS="30"
+node scripts/mountain-device-perf.mjs http://127.0.0.1:5392
+```
+
+### 长探针
+
+```powershell
+$env:MOUNTAIN_HEADED="1"
+node scripts/mountain-campaign.mjs 4 240 http://127.0.0.1:5392
+node scripts/mountain-summit-check.mjs 3 240 http://127.0.0.1:5392
+```
+
+---
+
+## 七、下一步（按质量计划）
+
+1. **0.3 iOS Safari 真机**：需要 iPhone/iPad，按 Android 同一清单补安全区/横竖屏/后台恢复/性能。
+2. **0.2 低负载整轮性能复测**：四场景 + 冷启动同时满足判据的干净读数。
+3. 第 1 层战斗核心：音频、读招规则、完美弹反/翻滚/处决/输入缓冲、教学与轻松模式。
+4. 首个可发布切点仍是第 2 层完成；第 3–4 层作为后续独立版本。
+
+---
+
+## 八、一句话总结
+
+这次真正沉淀下来的不是某个优化数字，而是一套**“先取证、再改动、同口径复测、如实记录未通过项”**的工作方式：  
+性能门要能解释每一毫秒，真机门要能解释每一帧；解释不了的读数，宁可标“待复测”，也不要写成“已通过”。
