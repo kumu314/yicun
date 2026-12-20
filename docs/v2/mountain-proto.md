@@ -140,9 +140,9 @@
 
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
-| 纯逻辑 | `node test/mountain/logic.mjs` | 44 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 新增寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力耗尽/撞墙提示） |
+| 纯逻辑 | `node test/mountain/logic.mjs` | 47 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.33 MB（gzip-6 840.1 kB，0.3 横屏修复后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.34 MB（gzip-6 841.2 kB，1.2 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -249,7 +249,17 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **iOS Safari 真机仍阻塞/未验**：本机没有 iOS 设备，无法完成 iOS Safari 的安全区（刘海/动态岛）、横竖屏、按钮防误触、切后台恢复清单与截图。按质量计划，0.3 整体仍标「iOS 阻塞」，不宣布整层通过；需要 iOS 真机时按同一清单补测。首次触摸发声按计划推迟到 1.1（音频层）。
 
+**停止规则决定（2026-12-20）**：用户确认没有苹果设备，iOS 真机门无法在可预见时间内补齐。按停止规则第 2 条把 iOS 门降级为「待补」：Android Chrome 真机作为 0.3 已验部分，iOS 门不作为进入第 1 层的前置阻塞；0.3 不标「整层通过」，后续有 iOS 设备时按同清单补测并回填。此决定写进文档并随 1.2 提交。
+
 **模拟器侧复核**：`MOUNTAIN_HEADED=1 node scripts/mountain-touch.mjs http://127.0.0.1:5392`（390 × 844、`hasTouch + isMobile`、DPR 2、真实 CDP `Input.dispatchTouchEvent`）全绿；这不是真机证据。
+
+### 1.2 读招规则与防御体系（2026-12-20）
+
+**落点**：`combat.ts` 增加 `AttackKind`（normal/red/break）、破绽 `posture/executable`、`guardAge/parryWindow`、翻滚 `rollTimer/invulnerable`、输入缓冲 `buffer/bufferTimer/guardBuffer`；`startAttack(f, yaw, kind, heavy)`、`startRoll`、`tryExecute`；`resolveMelee` 按白招弹反窗口（桌面 0.15 s、触屏 0.21 s）、普通格挡、红光不可格挡、破防招崩架势、重击 1.35× 结算；`world.ts` 接重击/翻滚/缓冲/处决，`main.ts` 用 pointerdown 时间戳算守的 `guardAge`、长按斩 0.35 s 置 heavy、双击 WASD 翻滚；触屏守/斩沿用既有手势。
+
+**验证**：`node test/mountain/logic.mjs` **47/47**（原 44 + 新 3：弹反窗口边界与红/破防招、翻滚无敌帧/体力/处决、重击标记与输入缓冲）；`tsc --noEmit` 0 错；`dist/mountain.html` raw 3,336,659 B、gzip-6 841,209 B、SHA-256 `6bea5febf543…`。桌面探针 `mountain-check.mjs`、`mountain-summit-check.mjs 3 240`（20 s 清匪首+弓手、0 死亡）与全山 `MOUNTAIN_HEADED=1 mountain-campaign.mjs 4 240`（六据点全清、2 次死亡、零报错）均通过。
+
+**已知边界**：翻滚目前接桌面双击 WASD 与触屏双击摇杆，不加第六键；架势条/破绽的视觉表现已加到敌人名牌（破绽满变金色闪烁），但命中停顿/镜头震动等反馈留给 1.3；1.1 音频尚未接。
 
 ## 已知限制
 

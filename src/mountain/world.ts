@@ -13,6 +13,8 @@ import {
   stepArrows,
   stepFighter,
   startAttack,
+  startRoll,
+  tryExecute,
   updateAI,
   type Arrow,
   type CombatEvent,
@@ -132,6 +134,12 @@ export type Control = Readonly<{
   jump: boolean;
   climb: boolean;
   attack: boolean;
+  /** 长按蓄力：≥0.35 s 后由主循环置 true，出重击。 */
+  heavy?: boolean;
+  /** 翻滚（方向取 aimYaw）。 */
+  roll?: boolean;
+  /** 由输入事件时间戳算出的按住守时长（秒），用于完美弹反窗口。 */
+  guardAge?: number;
   guard: boolean;
   aimYaw: number;
   weapon: WeaponId | null;
@@ -386,13 +394,38 @@ export function createWorld(save: SaveData | null = readSave()): World {
 
       // —— 玩家移动 ——
       if (!player.dead) {
+        const wasGuard = player.guard;
+        // 输入缓冲：收招/翻滚期间按下的攻击、翻滚、格挡，在恢复后短窗口内兑现。
+        if (player.phase !== "idle" || player.rollTimer > 0) {
+          if (control.roll) { player.buffer = "roll"; player.bufferTimer = 0.18; }
+          if (control.attack) { player.buffer = "attack"; player.bufferTimer = 0.18; }
+          if (control.guard && !wasGuard) { player.buffer = "guard"; player.bufferTimer = 0.18; }
+        }
+        if (player.bufferTimer > 0 && player.phase === "idle" && player.rollTimer <= 0 && player.cooldown <= 0) {
+          const act = player.buffer;
+          player.buffer = null;
+          player.bufferTimer = 0;
+          if (act === "roll") {
+            if (startRoll(player, control.aimYaw)) events.push({ kind: "roll", fighter: player.id });
+          } else if (act === "guard") {
+            player.guardBuffer = 0.2;
+          } else if (act === "attack") {
+            if (!tryExecute(player, [player, ...enemies], terrain, combat)) {
+              startAttack(player, control.aimYaw, control.heavy ? "break" : "normal", !!control.heavy);
+            }
+          }
+        }
+        if (control.roll && player.phase === "idle" && player.rollTimer <= 0) {
+          if (startRoll(player, control.aimYaw)) events.push({ kind: "roll", fighter: player.id });
+        }
+        const rolling = player.rollTimer > 0;
         const input = {
-          forward: control.forward,
-          right: control.right,
-          yaw: control.aimYaw,
-          jump: control.jump,
-          climb: control.climb,
-          sprint: control.sprint,
+          forward: rolling ? 1 : control.forward,
+          right: rolling ? 0 : control.right,
+          yaw: rolling ? player.rollYaw : control.aimYaw,
+          jump: !rolling && control.jump,
+          climb: !rolling && control.climb,
+          sprint: rolling ? true : control.sprint,
         };
         const bodyEvents = stepBody(player.body, input, terrain, dt);
         for (const event of bodyEvents) {
@@ -407,16 +440,22 @@ export function createWorld(save: SaveData | null = readSave()): World {
         }
 
         const moving = Math.hypot(player.body.vx, player.body.vz) > 0.4;
-        if (control.attack || control.guard || player.phase !== "idle") {
-          player.yaw = control.aimYaw;
+        if (control.attack || control.guard || player.phase !== "idle" || rolling) {
+          player.yaw = rolling ? player.rollYaw : control.aimYaw;
         } else if (moving) {
           const target = Math.atan2(player.body.vx, player.body.vz);
           player.yaw = turn(player.yaw, target, 10 * dt);
         }
-        player.guard = control.guard && player.phase === "idle";
+        player.guard = (control.guard || player.guardBuffer > 0) && player.phase === "idle" && !rolling;
+        if (!player.guard) player.guardAge = 0;
+        else if (!wasGuard) player.guardAge = 0;
+        if (player.guard && control.guardAge != null && control.guard) player.guardAge = control.guardAge;
 
-        if (control.attack && player.phase === "idle") {
-          startAttack(player, control.aimYaw);
+        if (control.attack && player.phase === "idle" && !rolling && player.cooldown <= 0) {
+          // 破绽满且硬直的目标优先处决；否则按是否长按出白招/重击。
+          if (!tryExecute(player, [player, ...enemies], terrain, combat)) {
+            startAttack(player, control.aimYaw, control.heavy ? "break" : "normal", !!control.heavy);
+          }
         }
       }
       player.body.hp = player.hp;

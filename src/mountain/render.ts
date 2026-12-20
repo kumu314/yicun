@@ -254,7 +254,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     if (f.team === "bandit") {
       const tag = document.createElement("div");
       tag.className = f.boss ? "enemy-tag boss" : "enemy-tag";
-      tag.innerHTML = `<span>${f.name}</span><i><b></b></i>`;
+      tag.innerHTML = `<span>${f.name}</span><i><b></b></i><em><b></b></em>`;
       tagLayer.appendChild(tag);
       actor.tag = tag;
     }
@@ -462,8 +462,11 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
         const dist = Math.hypot(f.body.x - player.body.x, f.body.z - player.body.z);
         actor.tag.style.display = p.visible && dist < 55 ? "block" : "none";
         actor.tag.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`;
-        const bar = actor.tag.querySelector("b") as HTMLElement;
+        const bar = actor.tag.querySelector("i b") as HTMLElement;
         if (bar) bar.style.width = `${Math.max(0, (f.hp / f.maxHp) * 100)}%`;
+        const posture = actor.tag.querySelector("em b") as HTMLElement;
+        if (posture) posture.style.width = `${Math.min(100, (f.posture / f.postureMax) * 100)}%`;
+        actor.tag.classList.toggle("executable", f.executable > 0);
       }
     }
     for (const [id, actor] of actors) {

@@ -495,6 +495,30 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   transition: width 120ms linear;
 }
 
+/* 破绽条：弹反/格挡累积；满了变金色并闪一下，提示可处决。 */
+.enemy-tag em {
+  display: block;
+  width: 32px;
+  height: 2px;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.enemy-tag em b {
+  background: #d9c68c;
+}
+
+.enemy-tag.executable em b {
+  background: #ffd764;
+  animation: stagger-glow 620ms ease-in-out infinite alternate;
+}
+
+@keyframes stagger-glow {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
 /* 匪首：名号更大、血条更宽，金色。 */
 .enemy-tag.boss span {
   font-size: 14.5px;

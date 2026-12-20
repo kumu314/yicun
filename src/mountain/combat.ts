@@ -22,6 +22,7 @@ import {
 
 export type Team = "player" | "bandit";
 export type Phase = "idle" | "windup" | "active" | "recover";
+export type AttackKind = "normal" | "red" | "break";
 export type AIState = "camp" | "chase" | "strafe" | "return";
 
 export type Fighter = {
@@ -64,6 +65,27 @@ export type Fighter = {
   giveUp: number;
   /** 招式变体序号：按 weapon 在 moves.ts 的招式表里轮换（四种兵器各 4 招）。 */
   strike: number;
+  /** 当前这一招的读法：白招 / 红光危招 / 破防招。 */
+  attackKind: AttackKind;
+  /** 重击（玩家长按斩）标记：破防值更高。 */
+  heavy: boolean;
+  /** 破绽条 0..postureMax；完美弹反/格挡累积，满了可处决。 */
+  posture: number;
+  postureMax: number;
+  /** 架势崩溃且可处决的剩余时间（秒）。 */
+  executable: number;
+  /** 按住守之后的秒数；用于完美弹反窗口。 */
+  guardAge: number;
+  /** 完美弹反窗口（秒）：桌面 0.15，触屏 0.20–0.22。 */
+  parryWindow: number;
+  /** 翻滚剩余时间（秒）与无敌帧剩余时间（秒）。 */
+  rollTimer: number;
+  invulnerable: number;
+  rollYaw: number;
+  /** 输入缓冲：收招前按下的攻击/翻滚/格挡，在恢复后短窗口内兑现。 */
+  buffer: "attack" | "roll" | "guard" | null;
+  bufferTimer: number;
+  guardBuffer: number;
 };
 
 export type Arrow = {
@@ -87,9 +109,13 @@ export type CombatWorld = TerrainWorld &
   }>;
 
 export type CombatEvent =
-  | Readonly<{ kind: "swing"; fighter: string; weapon: WeaponId }>
-  | Readonly<{ kind: "hit"; fighter: string; target: string; damage: number; x: number; y: number; z: number }>
+  | Readonly<{ kind: "swing"; fighter: string; weapon: WeaponId; attackKind: AttackKind }>
+  | Readonly<{ kind: "hit"; fighter: string; target: string; damage: number; x: number; y: number; z: number; unblockable?: boolean }>
   | Readonly<{ kind: "block"; fighter: string; target: string; x: number; y: number; z: number }>
+  | Readonly<{ kind: "parry"; fighter: string; target: string; x: number; y: number; z: number }>
+  | Readonly<{ kind: "guardBreak"; fighter: string; target: string; x: number; y: number; z: number }>
+  | Readonly<{ kind: "execute"; fighter: string; target: string; x: number; y: number; z: number }>
+  | Readonly<{ kind: "roll"; fighter: string }>
   | Readonly<{ kind: "kill"; target: string; by: string }>
   | Readonly<{ kind: "shot"; owner: string; weapon: WeaponId }>
   | Readonly<{ kind: "arrowHit"; owner: string; target: string; damage: number }>
@@ -98,6 +124,13 @@ export type CombatEvent =
 const TICKS_PER_SECOND = 30;
 const CHEST = 1.05;
 const HIT_RADIUS = 0.42;
+export const PARRY_WINDOW_DESKTOP = 0.15;
+export const PARRY_WINDOW_TOUCH = 0.21;
+export const ROLL_IFRAMES = 0.24;
+export const ROLL_DURATION = 0.42;
+export const ROLL_STAMINA = 18;
+export const POSTURE_MAX = 100;
+export const HEAVY_HOLD = 0.35;
 
 export function phaseSeconds(weapon: WeaponId) {
   const spec = weapons[weapon];
@@ -159,19 +192,46 @@ export function makeFighter(input: {
     giveUp: 0,
     // 初始指向招式表末尾：第一次出手 +1 后落在第 0 招（原素材的看家招）。
     strike: WEAPON_MOVES[input.weapon].length - 1,
+    attackKind: "normal",
+    heavy: false,
+    posture: 0,
+    postureMax: POSTURE_MAX,
+    executable: 0,
+    guardAge: 1,
+    parryWindow: PARRY_WINDOW_DESKTOP,
+    rollTimer: 0,
+    invulnerable: 0,
+    rollYaw: 0,
+    buffer: null,
+    bufferTimer: 0,
+    guardBuffer: 0,
   };
 }
 
-export function startAttack(fighter: Fighter, yaw: number): boolean {
-  if (fighter.dead || fighter.stagger > 0) return false;
+export function startAttack(fighter: Fighter, yaw: number, kind: AttackKind = "normal", heavy = false): boolean {
+  if (fighter.dead || fighter.stagger > 0 || fighter.rollTimer > 0) return false;
   if (fighter.phase !== "idle" || fighter.cooldown > 0) return false;
   const spec = weapons[fighter.weapon];
   fighter.phase = "windup";
   fighter.timer = spec.windup / TICKS_PER_SECOND;
   fighter.yaw = yaw;
+  fighter.attackKind = kind;
+  fighter.heavy = heavy;
   // 四兵器各自在招式表里轮换（剑：横扫/下劈/横砍/突刺，枪/鞭/弓同理）；
   // 伤害、射程与计时仍由武器表决定，招式只改变出手动作与兵器指向。
   fighter.strike = (fighter.strike + 1) % WEAPON_MOVES[fighter.weapon].length;
+  return true;
+}
+
+export function startRoll(fighter: Fighter, yaw: number): boolean {
+  if (fighter.dead || fighter.phase !== "idle" || fighter.rollTimer > 0) return false;
+  if (fighter.body.stamina < ROLL_STAMINA) return false;
+  fighter.rollTimer = ROLL_DURATION;
+  fighter.invulnerable = Math.max(fighter.invulnerable, ROLL_IFRAMES);
+  fighter.rollYaw = yaw;
+  fighter.body.stamina -= ROLL_STAMINA;
+  fighter.guard = false;
+  fighter.guardAge = 0;
   return true;
 }
 
@@ -224,18 +284,56 @@ export function resolveMelee(
       continue;
     }
     const falloff = attacker.weapon === "spear" && hits >= 2 ? 0.5 : 1;
-    let damage = spec.damage * attacker.damageScale * heightScale(attacker, target) * falloff;
-    if (target.guard && angleGap(Math.atan2(-dx, -dz), target.yaw) < 1.25) {
+    let damage = spec.damage * attacker.damageScale * heightScale(attacker, target) * falloff * (attacker.heavy ? 1.35 : 1);
+    // 翻滚无敌帧：这一步攻击直接穿过。
+    if (target.invulnerable > 0) continue;
+    const facing = angleGap(Math.atan2(-dx, -dz), target.yaw) < 1.25;
+    if (target.guard && facing && attacker.attackKind !== "red") {
+      // 白招在窗口内按下守 = 完美弹反：攻击者硬直，目标攒破绽。
+      if (attacker.attackKind === "normal" && target.guardAge <= target.parryWindow) {
+        attacker.stagger = Math.max(attacker.stagger, 0.9);
+        attacker.phase = "idle";
+        attacker.timer = 0;
+        attacker.cooldown = 0.55;
+        target.posture = Math.min(target.postureMax, target.posture + 40);
+        if (target.posture >= target.postureMax) {
+          target.executable = 2.2;
+          target.stagger = Math.max(target.stagger, 1.2);
+        }
+        events.push({ kind: "parry", fighter: target.id, target: attacker.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
+        hits++;
+        continue;
+      }
+      // 破防招：格挡会崩架势，不造成正常伤害。
+      if (attacker.attackKind === "break") {
+        target.guard = false;
+        target.guardAge = 0;
+        target.stagger = Math.max(target.stagger, 0.9);
+        target.posture = Math.min(target.postureMax, target.posture + 25);
+        if (target.posture >= target.postureMax) target.executable = 2.2;
+        events.push({ kind: "guardBreak", fighter: attacker.id, target: target.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
+        hits++;
+        continue;
+      }
       damage *= 0.2;
       target.hp = Math.max(0, target.hp - Math.round(damage));
       target.stagger = Math.max(target.stagger, 0.28);
+      target.posture = Math.min(target.postureMax, target.posture + (attacker.heavy ? 18 : 8));
+      if (target.posture >= target.postureMax) {
+        target.executable = 2.2;
+        target.stagger = Math.max(target.stagger, 1.0);
+      }
       events.push({ kind: "block", fighter: attacker.id, target: target.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
     } else {
       target.hp = Math.max(0, target.hp - Math.round(damage));
       target.lastHitAt = 0;
       // 玩家有霸体：挨打不被自己的起手打断，否则两名匪徒轮刀会把玩家锁死。
       target.stagger = Math.max(target.stagger, target.team === "player" ? 0.05 : 0.22);
-      events.push({ kind: "hit", fighter: attacker.id, target: target.id, damage: Math.round(damage), x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
+      events.push({
+        kind: "hit", fighter: attacker.id, target: target.id, damage: Math.round(damage),
+        x: target.body.x, y: target.body.y + CHEST, z: target.body.z,
+        unblockable: attacker.attackKind === "red" ? true : undefined,
+      });
     }
     if (target.hp <= 0) {
       target.dead = true;
@@ -245,6 +343,35 @@ export function resolveMelee(
     target.giveUp = 0;
     hits++;
   }
+}
+
+/** 处决：目标破绽满、处于硬直且在兵器可达范围内，一刀带走。 */
+export function tryExecute(attacker: Fighter, fighters: readonly Fighter[], world: CombatWorld, events: CombatEvent[]): boolean {
+  if (attacker.dead || attacker.phase !== "idle" || attacker.stagger > 0) return false;
+  const spec = weapons[attacker.weapon];
+  const ax = attacker.body.x;
+  const az = attacker.body.z;
+  for (const target of fighters) {
+    if (target === attacker || target.dead || target.team === attacker.team) continue;
+    if (target.executable <= 0 || target.stagger <= 0) continue;
+    const dx = target.body.x - ax;
+    const dz = target.body.z - az;
+    const horizontal = Math.hypot(dx, dz);
+    const dy = target.body.y - attacker.body.y;
+    if (horizontal > meleeReach(attacker.weapon, dy) + 0.2) continue;
+    if (angleGap(Math.atan2(dx, dz), attacker.yaw) > spec.halfAngle + 0.25) continue;
+    if (world.blocksSight(ax, attacker.body.y + CHEST, az, target.body.x, target.body.y + CHEST, target.body.z)) continue;
+    target.hp = 0;
+    target.dead = true;
+    target.phase = "idle";
+    target.executable = 0;
+    target.posture = 0;
+    target.stagger = 0;
+    events.push({ kind: "execute", fighter: attacker.id, target: target.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
+    events.push({ kind: "kill", target: target.id, by: attacker.id });
+    return true;
+  }
+  return false;
 }
 
 /** 推进一个战斗者的招式计时；命中在 windup → active 的那一帧一次性结算。 */
@@ -259,6 +386,14 @@ export function stepFighter(
   f.lastHitAt += dt;
   f.stagger = Math.max(0, f.stagger - dt);
   f.cooldown = Math.max(0, f.cooldown - dt);
+  f.guardAge = f.guard ? f.guardAge + dt : 0;
+  f.executable = Math.max(0, f.executable - dt);
+  f.invulnerable = Math.max(0, f.invulnerable - dt);
+  f.rollTimer = Math.max(0, f.rollTimer - dt);
+  f.bufferTimer = Math.max(0, f.bufferTimer - dt);
+  if (f.bufferTimer <= 0) f.buffer = null;
+  f.guardBuffer = Math.max(0, f.guardBuffer - dt);
+  if (f.executable <= 0 && f.posture >= f.postureMax) f.posture = 0;
 
   if (f.phase === "idle") return;
   if (f.stagger > 0) return;
@@ -277,7 +412,7 @@ export function stepFighter(
     }
     f.phase = "active";
     f.timer = timing.active;
-    events.push({ kind: "swing", fighter: f.id, weapon: f.weapon });
+    events.push({ kind: "swing", fighter: f.id, weapon: f.weapon, attackKind: f.attackKind });
     resolveMelee(f, fighters, world, events);
   } else if (f.phase === "active") {
     f.phase = "recover";
@@ -557,7 +692,9 @@ export function updateAI(
     f.detourStreak = 0;
     f.chaseBest = Infinity;
     f.chaseNoProgress = 0;
-    startAttack(f, yawTo);
+    const nextStrike = (f.strike + 1) % WEAPON_MOVES[f.weapon].length;
+    const kind: AttackKind = f.boss && nextStrike % 3 === 0 ? "red" : f.boss && nextStrike % 5 === 0 ? "break" : "normal";
+    startAttack(f, yawTo, kind);
   } else if (f.phase === "windup" && distance > reach * 1.05) {
     // 起手后玩家跑出射程：不追着结算，收招。
     f.phase = "idle";

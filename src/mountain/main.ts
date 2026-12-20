@@ -8,6 +8,7 @@ import { createMapAtlas, drawFullMap, drawMinimap } from "./map.ts";
 import { createRenderer } from "./render.ts";
 import { LAKE, START, heightAt, pathSamples } from "./terrain.ts";
 import { createWorld, loadSave, type Camp, type World, type WorldEvent } from "./world.ts";
+import { HEAVY_HOLD, PARRY_WINDOW_DESKTOP, PARRY_WINDOW_TOUCH } from "./combat.ts";
 import { mark } from "./perf.ts";
 import { CHOICE_LABEL, TIER_LABEL, readQualityChoice, writeQualityChoice, type QualityChoice } from "./quality.ts";
 
@@ -198,10 +199,16 @@ let distance = 7.2;
 
 const keys = new Set<string>();
 let attackHeld = false;
+let attackHeldSince = 0;
+let heavyHeld = false;
 let guardHeld = false;
+let guardPressedAt = -1;
 let climbHeld = false;
 let sprintHeld = false;
 let jumpQueued = false;
+let rollQueued = false;
+let lastTapKey = "";
+let lastTapAt = -1;
 let pendingWeapon: WeaponId | null = null;
 let toastTimer = 0;
 let bannerTimer = 0;
@@ -229,7 +236,10 @@ function toggleMap(open = !mapOpen) {
     // 看地图时别让角色继续走：清掉按住的方向和出手状态，并放开指针锁。
     keys.clear();
     attackHeld = false;
+    heavyHeld = false;
     guardHeld = false;
+    guardPressedAt = -1;
+    rollQueued = false;
     climbHeld = false;
     sprintHeld = false;
     dragging = false;
@@ -264,6 +274,16 @@ addEventListener("keydown", (event) => {
     return;
   }
   keys.add(key);
+  if (["w", "a", "s", "d"].includes(key) && !event.repeat) {
+    const t = performance.now() / 1000;
+    if (lastTapKey === key && t - lastTapAt < 0.28) {
+      rollQueued = true;
+      lastTapAt = -1;
+    } else {
+      lastTapKey = key;
+      lastTapAt = t;
+    }
+  }
   if (key === " ") jumpQueued = true;
   if (key === "shift") sprintHeld = true;
   if (key === "c") climbHeld = true;
@@ -284,7 +304,10 @@ addEventListener("keyup", (event) => {
 addEventListener("blur", () => {
   keys.clear();
   attackHeld = false;
+  heavyHeld = false;
   guardHeld = false;
+  guardPressedAt = -1;
+  rollQueued = false;
   climbHeld = false;
   sprintHeld = false;
 });
@@ -311,9 +334,13 @@ canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
 canvas.addEventListener("pointerdown", (event) => {
   if (event.pointerType === "touch") return;
-  if (event.button === 0) attackHeld = true;
+  if (event.button === 0) {
+    if (!attackHeld) attackHeldSince = performance.now() / 1000;
+    attackHeld = true;
+  }
   if (event.button === 2) {
     guardHeld = true;
+    guardPressedAt = performance.now() / 1000;
     if (document.pointerLockElement !== canvas) {
       dragging = true;
       dragX = event.clientX;
@@ -323,9 +350,13 @@ canvas.addEventListener("pointerdown", (event) => {
 });
 
 addEventListener("pointerup", (event) => {
-  if (event.button === 0) attackHeld = false;
+  if (event.button === 0) {
+    attackHeld = false;
+    heavyHeld = false;
+  }
   if (event.button === 2) {
     guardHeld = false;
+    guardPressedAt = -1;
     dragging = false;
   }
 });
@@ -355,6 +386,7 @@ const knob = el("knob");
 let stickPointer: number | null = null;
 let stickX = 0;
 let stickY = 0;
+let lastStickTapAt = -1;
 
 stick.addEventListener("pointerdown", (event) => {
   stickPointer = event.pointerId;
@@ -362,6 +394,14 @@ stick.addEventListener("pointerdown", (event) => {
   const rect = stick.getBoundingClientRect();
   stickX = event.clientX - (rect.left + rect.width / 2);
   stickY = event.clientY - (rect.top + rect.height / 2);
+  // 不加第六个按钮：0.28 s 内双击摇杆 = 翻滚。
+  const t = performance.now() / 1000;
+  if (t - lastStickTapAt < 0.28) {
+    rollQueued = true;
+    lastStickTapAt = -1;
+  } else {
+    lastStickTapAt = t;
+  }
   event.stopPropagation();
   event.preventDefault();
 });
@@ -427,8 +467,20 @@ function bindHold(id: string, down: () => void, up: () => void) {
   button.addEventListener("pointerleave", release);
 }
 
-bindHold("touch-attack", () => { attackHeld = true; }, () => { attackHeld = false; });
-bindHold("touch-guard", () => { guardHeld = true; }, () => { guardHeld = false; });
+bindHold("touch-attack", () => {
+  if (!attackHeld) attackHeldSince = performance.now() / 1000;
+  attackHeld = true;
+}, () => {
+  attackHeld = false;
+  heavyHeld = false;
+});
+bindHold("touch-guard", () => {
+  guardHeld = true;
+  guardPressedAt = performance.now() / 1000;
+}, () => {
+  guardHeld = false;
+  guardPressedAt = -1;
+});
 bindHold("touch-climb", () => { climbHeld = true; }, () => { climbHeld = false; });
 el("touch-jump").addEventListener("pointerdown", (event) => {
   jumpQueued = true;
@@ -581,6 +633,9 @@ function frame(now: number) {
   }
   acc += dt;
   let steps = 0;
+  const nowSec = now / 1000;
+  if (attackHeld && !heavyHeld && nowSec - attackHeldSince >= HEAVY_HOLD) heavyHeld = true;
+  const guardAge = guardHeld && guardPressedAt >= 0 ? Math.max(0, nowSec - guardPressedAt) : undefined;
   while (acc >= STEP && steps < 5) {
     const forward = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0) - stickY;
     const right = (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0) + stickX;
@@ -591,6 +646,9 @@ function frame(now: number) {
       jump: jumpQueued,
       climb: climbHeld,
       attack: attackHeld,
+      heavy: heavyHeld,
+      roll: rollQueued,
+      guardAge,
       guard: guardHeld,
       aimYaw: yaw,
       weapon: pendingWeapon,
@@ -598,6 +656,7 @@ function frame(now: number) {
     const events = world.update(STEP, control);
     handle(events);
     jumpQueued = false;
+    rollQueued = false;
     pendingWeapon = null;
     acc -= STEP;
     steps++;
@@ -616,6 +675,7 @@ function frame(now: number) {
 async function boot() {
   mark("boot-start");
   world = createWorld(saved);
+  world.player.parryWindow = isTouch ? PARRY_WINDOW_TOUCH : PARRY_WINDOW_DESKTOP;
   mark("world-done");
   weaponSlots();
   syncWeaponSlots();

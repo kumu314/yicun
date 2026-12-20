@@ -33,9 +33,15 @@ import {
   launchArrow,
   makeFighter,
   meleeReach,
+  PARRY_WINDOW_DESKTOP,
+  PARRY_WINDOW_TOUCH,
   resolveMelee,
+  ROLL_STAMINA,
   startAttack,
+  startRoll,
   stepArrows,
+  stepFighter,
+  tryExecute,
   updateAI,
 } from "../../src/mountain/combat.ts";
 import { WEAPON_MOVES, moveCount, moveSpec, sampleHand } from "../../src/mountain/moves.ts";
@@ -538,6 +544,91 @@ test("长崖绕不过去时敌人放弃追击，不原地顶墙", () => {
   assert.equal(enemy.detourStreak, 0);
   assert.ok(enemy.body.z < 1.2, `不该停在墙前磨：z=${enemy.body.z}`);
   assert.equal(events.filter((e) => e.kind === "swing").length, 0, "隔墙不应出手");
+});
+
+test("完美弹反窗口：桌面 0.15 s、触屏 0.20–0.22 s，红光不可格挡、破防招崩架势", () => {
+  const world = realWorld();
+  const duel = (age, window = PARRY_WINDOW_DESKTOP, kind = "normal") => {
+    const a = makeFighter({ id: "a", team: "bandit", x: 0, z: 0, y: heightAt(0, 0), weapon: "sword" });
+    const t = makeFighter({ id: "t", team: "player", x: 0, z: 1.6, y: heightAt(0, 1.6), weapon: "sword" });
+    a.yaw = 0;
+    t.yaw = Math.PI;
+    t.guard = true;
+    t.guardAge = age;
+    t.parryWindow = window;
+    a.attackKind = kind;
+    const events = [];
+    resolveMelee(a, [a, t], world, events);
+    return { a, t, events };
+  };
+  const p1 = duel(0.14);
+  assert.ok(p1.events.some((e) => e.kind === "parry"), "桌面 0.14 s 应完美弹反");
+  assert.ok(p1.a.stagger > 0 && p1.t.hp === 100 && p1.t.posture > 0);
+
+  const b1 = duel(0.16);
+  assert.ok(b1.events.some((e) => e.kind === "block"), "桌面 0.16 s 应普通格挡");
+  assert.ok(b1.t.hp < 100 && !b1.events.some((e) => e.kind === "parry"));
+
+  const p2 = duel(0.20, PARRY_WINDOW_TOUCH);
+  assert.ok(p2.events.some((e) => e.kind === "parry"), "触屏 0.20 s 应完美弹反");
+  const b2 = duel(0.22, PARRY_WINDOW_TOUCH);
+  assert.ok(b2.events.some((e) => e.kind === "block"), "触屏 0.22 s 应普通格挡");
+
+  const red = duel(0.02, PARRY_WINDOW_DESKTOP, "red");
+  assert.ok(red.events.some((e) => e.kind === "hit" && e.unblockable), "红光不可格挡/弹反");
+  assert.ok(red.t.hp < 100);
+
+  const brk = duel(0.02, PARRY_WINDOW_DESKTOP, "break");
+  assert.ok(brk.events.some((e) => e.kind === "guardBreak"), "破防招格挡应崩架势");
+  assert.ok(brk.t.stagger > 0 && brk.t.hp === 100);
+});
+
+test("翻滚有无敌帧与体力代价，破绽满可处决", () => {
+  const world = realWorld({ blocksSight: () => false });
+  const target = makeFighter({ id: "t", team: "player", x: 0, z: 1.6, y: heightAt(0, 1.6), weapon: "sword" });
+  target.body.stamina = 100;
+  assert.ok(startRoll(target, Math.PI));
+  assert.ok(Math.abs(target.body.stamina - (100 - ROLL_STAMINA)) < 1e-6);
+  assert.ok(target.invulnerable > 0);
+  const attacker = makeFighter({ id: "a", team: "bandit", x: 0, z: 0, y: heightAt(0, 0), weapon: "sword" });
+  attacker.yaw = 0;
+  const e1 = [];
+  resolveMelee(attacker, [attacker, target], world, e1);
+  assert.equal(e1.filter((e) => e.kind === "hit").length, 0, "翻滚无敌帧应穿过攻击");
+  stepFighter(target, [attacker, target], world, 0.3, []);
+  assert.equal(target.invulnerable, 0);
+  const e2 = [];
+  resolveMelee(attacker, [attacker, target], world, e2);
+  assert.ok(e2.some((e) => e.kind === "hit"), "无敌帧结束后应命中");
+
+  target.body.stamina = 5;
+  assert.equal(startRoll(target, 0), false, "体力不足不能翻滚");
+
+  const p = makeFighter({ id: "p", team: "player", x: 0, z: 0, y: heightAt(0, 0), weapon: "sword" });
+  p.yaw = 0;
+  const foe = makeFighter({ id: "e", team: "bandit", x: 0, z: 1.2, y: heightAt(0, 1.2), weapon: "sword" });
+  foe.executable = 2;
+  foe.stagger = 1;
+  const e3 = [];
+  assert.equal(tryExecute(p, [p, foe], world, e3), true);
+  assert.ok(foe.dead && e3.some((e) => e.kind === "execute"));
+});
+
+test("重击标记与输入缓冲：收招后兑现攻击", () => {
+  const world = createWorld(null);
+  const p = world.player;
+  assert.ok(startAttack(p, 0, "break", true));
+  assert.equal(p.attackKind, "break");
+  assert.equal(p.heavy, true);
+  // 手动制造收招末尾 + 缓冲攻击，世界推进到 idle 后应自动起手。
+  p.phase = "recover";
+  p.timer = 0.04;
+  p.cooldown = 0;
+  p.buffer = "attack";
+  p.bufferTimer = 0.18;
+  const control = { forward: 0, right: 0, sprint: false, jump: false, climb: false, attack: false, guard: false, aimYaw: 0, weapon: null };
+  for (let i = 0; i < 12; i++) world.update(1 / 60, control);
+  assert.notEqual(p.phase, "idle", "缓冲的攻击应在收招后兑现");
 });
 
 console.log("世界");
