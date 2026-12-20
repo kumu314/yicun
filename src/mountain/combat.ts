@@ -55,6 +55,13 @@ export type Fighter = {
   detour: number;
   detourSign: 1 | -1;
   detourCount: number;
+  /** 连续绕行次数与这一轮追击的最佳距离：长时间没接近就放弃这道坎，不原地磨。 */
+  detourStreak: number;
+  chaseBest: number;
+  /** 这一轮追击连续没更接近目标的秒数：超过阈值就放弃，不绕着崖磨。 */
+  chaseNoProgress: number;
+  /** 放弃追击后的冷静期（秒），期内不再被同一目标重新拉回墙前。 */
+  giveUp: number;
   /** 招式变体序号：按 weapon 在 moves.ts 的招式表里轮换（四种兵器各 4 招）。 */
   strike: number;
 };
@@ -146,6 +153,10 @@ export function makeFighter(input: {
     detour: 0,
     detourSign: 1,
     detourCount: 0,
+    detourStreak: 0,
+    chaseBest: Infinity,
+    chaseNoProgress: 0,
+    giveUp: 0,
     // 初始指向招式表末尾：第一次出手 +1 后落在第 0 招（原素材的看家招）。
     strike: WEAPON_MOVES[input.weapon].length - 1,
   };
@@ -231,6 +242,7 @@ export function resolveMelee(
       target.phase = "idle";
       events.push({ kind: "kill", target: target.id, by: attacker.id });
     }
+    target.giveUp = 0;
     hits++;
   }
 }
@@ -350,6 +362,11 @@ export function stepArrows(
       events.push({ kind: "arrowMiss", x: arrow.x, y: arrow.y, z: arrow.z });
       consumed = true;
     }
+    // 这一步跨过寨墙/厅堂就钉在墙上，不能再隔栅栏射人（门洞处没有木桩，照常穿过）。
+    if (!consumed && world.blocksSight(px, py, pz, arrow.x, arrow.y, arrow.z)) {
+      events.push({ kind: "arrowMiss", x: arrow.x, y: arrow.y, z: arrow.z });
+      consumed = true;
+    }
     if (!consumed) {
       for (const target of fighters) {
         if (target.dead || target.team === arrow.team) continue;
@@ -373,6 +390,7 @@ export function stepArrows(
           target.hp = Math.max(0, target.hp - damage);
           target.lastHitAt = 0;
           target.stagger = Math.max(target.stagger, 0.2);
+          target.giveUp = 0;
           events.push({ kind: "arrowHit", owner: arrow.owner, target: target.id, damage });
           if (target.hp <= 0) {
             target.dead = true;
@@ -434,10 +452,48 @@ export function updateAI(
   const homeDistance = Math.hypot(f.home.x - f.body.x, f.home.z - f.body.z);
   const playerAlive = !player.dead;
 
+  // 放弃追击后的冷静期：回老窝待着，直到玩家真的打上来或冷静期结束。
+  if (f.giveUp > 0) {
+    f.giveUp = Math.max(0, f.giveUp - dt);
+    f.ai = "return";
+    if (Math.hypot(f.home.x - f.body.x, f.home.z - f.body.z) > 1.6) {
+      walkFighter(f, f.home, world, dt, 0.55);
+    } else {
+      f.detour = 0;
+      f.detourCount = 0;
+    }
+    f.guard = false;
+    return;
+  }
+
   // 脱战回血：让玩家可以换一个据点再打，而不是被残血敌人一路追杀。
   // 但必须真的脱战——玩家就在旁边游走时不能边打边回，否则会在原地变成无解的拉锯。
   if (f.lastHitAt > 7 && f.phase === "idle" && f.ai !== "chase" && distance > 14) {
     f.hp = Math.min(f.maxHp, f.hp + 4 * dt);
+  }
+
+  // 同一道坎连续绕了三次，或连续 5.5 s 没更接近目标：放弃这一轮追击回老窝，
+  // 不在崖下/栅栏前来回顶墙。已经贴身开打时不用这个判据。
+  if (playerAlive && distance < f.chaseBest - 1.2) {
+    f.chaseBest = distance;
+    f.detourStreak = 0;
+    f.chaseNoProgress = 0;
+  } else if (playerAlive && distance > 3 && f.phase === "idle") {
+    f.chaseNoProgress += dt;
+  }
+  if (f.chaseNoProgress > 10.5 || f.detourStreak >= 6) {
+    f.ai = "return";
+    f.detourStreak = 0;
+    f.detourCount = 0;
+    f.chaseBest = Infinity;
+    f.chaseNoProgress = 0;
+    f.detour = 0;
+    f.stall = 0;
+    f.giveUp = 8;
+    if (Math.hypot(f.home.x - f.body.x, f.home.z - f.body.z) > 1.6) {
+      walkFighter(f, f.home, world, dt, 0.55);
+    }
+    return;
   }
 
   if (!playerAlive || distance > f.aggro || homeDistance > f.leash) {
@@ -447,6 +503,9 @@ export function updateAI(
     } else {
       f.detour = 0;
       f.detourCount = 0;
+      f.detourStreak = 0;
+      f.chaseBest = Infinity;
+      f.chaseNoProgress = 0;
     }
     f.guard = false;
     return;
@@ -495,6 +554,9 @@ export function updateAI(
     f.guard = false;
     f.detour = 0;
     f.detourCount = 0;
+    f.detourStreak = 0;
+    f.chaseBest = Infinity;
+    f.chaseNoProgress = 0;
     startAttack(f, yawTo);
   } else if (f.phase === "windup" && distance > reach * 1.05) {
     // 起手后玩家跑出射程：不追着结算，收招。
@@ -559,6 +621,7 @@ function walkFighter(
   if (f.stall > 0.28 && f.detour <= 0) {
     f.detourSign = f.detourCount === 0 ? detourSide(f, desired, world) : (-f.detourSign as 1 | -1);
     f.detourCount++;
+    f.detourStreak++;
     f.detour = 0.85;
     f.stall = 0;
   }

@@ -21,7 +21,7 @@ import {
 } from "./combat.ts";
 import { makeBody, stepBody } from "./physics.ts";
 import { WEAPON_MOVES } from "./moves.ts";
-import { SUMMIT_OUTPOST, type Outpost } from "./outpost.ts";
+import { SUMMIT_OUTPOST, outpostBlocksSegment, type Outpost } from "./outpost.ts";
 import { scatterProps, type Scatter } from "./scatter.ts";
 import {
   heightAt,
@@ -188,7 +188,9 @@ function makeWorldTerrain(scatter: Scatter, outpost: Outpost): CombatWorld {
     blockedAt: (x, z, radius) => scatter.blockedAt(x, z, radius) || outpost.blockedAt(x, z, radius),
     bounds: { minX: -WORLD_HALF + 6, maxX: WORLD_HALF - 6, minZ: -WORLD_HALF + 6, maxZ: WORLD_HALF - 6 },
     blocksSight(ax, ay, az, bx, by, bz) {
-      return raycastTerrain(ax, ay, az, bx, by, bz) !== null;
+      // 山脊挡刀/挡箭，寨墙与厅堂的木石也挡；门洞按真实几何留空。
+      return raycastTerrain(ax, ay, az, bx, by, bz) !== null
+        || outpostBlocksSegment(outpost, ax, ay, az, bx, by, bz);
     },
   };
 }
@@ -323,6 +325,9 @@ export function createWorld(save: SaveData | null = readSave()): World {
     diedAt: undefined as number | undefined,
   };
 
+  // 体力耗尽/撞墙/上岸的提示做节流，避免贴着墙走时每帧弹一条。
+  let lastFeedbackAt = -99;
+
   const api: World = {
     get player() {
       return player;
@@ -360,6 +365,11 @@ export function createWorld(save: SaveData | null = readSave()): World {
     update(dt, control) {
       const events: WorldEvent[] = [];
       const combat: CombatEvent[] = [];
+      const feedback = (text: string, gap = 2.4) => {
+        if (state.time - lastFeedbackAt < gap) return;
+        lastFeedbackAt = state.time;
+        events.push({ kind: "message", text });
+      };
       state.time += dt;
       state.saveTimer += dt;
 
@@ -391,6 +401,9 @@ export function createWorld(save: SaveData | null = readSave()): World {
             events.push({ kind: "message", text: `坠落 ${event.drop.toFixed(1)} m，伤 ${Math.round(event.damage)}` });
           }
           if (event.kind === "entered-water") events.push({ kind: "message", text: "入水：WASD 游泳，空格可扒岸" });
+          if (event.kind === "left-water") feedback("上岸了", 1.5);
+          if (event.kind === "exhausted") feedback("体力耗尽，松手回气再攀");
+          if (event.kind === "blocked") feedback("前面过不去：找坡或绕开");
         }
 
         const moving = Math.hypot(player.body.vx, player.body.vz) > 0.4;

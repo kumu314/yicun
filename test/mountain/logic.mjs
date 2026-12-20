@@ -41,7 +41,7 @@ import {
 import { WEAPON_MOVES, moveCount, moveSpec, sampleHand } from "../../src/mountain/moves.ts";
 import { CAMPS, SAVE_KEY, createWorld } from "../../src/mountain/world.ts";
 import { scatterProps } from "../../src/mountain/scatter.ts";
-import { SUMMIT_OUTPOST } from "../../src/mountain/outpost.ts";
+import { SUMMIT_OUTPOST, outpostBlocksSegment } from "../../src/mountain/outpost.ts";
 import { ATLAS_SIZE, MINIMAP_SPAN, mapPoint } from "../../src/mountain/map.ts";
 
 let passed = 0;
@@ -470,7 +470,107 @@ test("箭矢会被山体挡住，命中判定按球体", () => {
   assert.ok(events.length > 0, "箭应落地或命中");
 });
 
+test("寨墙挡住近战与箭矢，门洞放行", () => {
+  const onlyWalls = (...p) => outpostBlocksSegment(SUMMIT_OUTPOST, ...p);
+  const world = realWorld({ blocksSight: onlyWalls });
+  const y0 = heightAt(23.1, -148) + 1;
+  const y1 = heightAt(21.4, -148) + 1;
+  const events = [];
+  const attacker = makeFighter({ id: "a", team: "player", x: 23.1, z: -148, y: y0, weapon: "sword" });
+  const target = makeFighter({ id: "b", team: "bandit", x: 21.4, z: -148, y: y1, weapon: "sword" });
+  attacker.yaw = -Math.PI / 2; // 朝 -x，面向墙后的目标
+  resolveMelee(attacker, [attacker, target], world, events);
+  assert.equal(events.filter((e) => e.kind === "hit").length, 0, "隔着东墙不该砍到人");
+  assert.equal(target.hp, 100);
+
+  // 南门洞（角度 0）在同一条线上则放行。
+  const gateY = heightAt(0, -129) + 1;
+  const gateEvents = [];
+  const gateA = makeFighter({ id: "ga", team: "player", x: 0, z: -128, y: gateY, weapon: "sword" });
+  const gateB = makeFighter({ id: "gb", team: "bandit", x: 0, z: -129.6, y: gateY, weapon: "sword" });
+  gateA.yaw = Math.PI; // 朝 -z
+  resolveMelee(gateA, [gateA, gateB], world, gateEvents);
+  assert.ok(gateEvents.some((e) => e.kind === "hit"), "门洞里近战应命中");
+
+  // 箭矢一步跨过同一道墙：钉在墙上，不能再隔墙射人。
+  const arrowEvents = [];
+  const arrow = {
+    id: "wall-arrow", team: "player", owner: "o",
+    x: 23.1, y: y0, z: -148,
+    vx: -19, vy: 0, vz: 0, ttl: 2.6, damage: 20,
+  };
+  stepArrows([arrow], [target], world, 0.1, arrowEvents);
+  assert.ok(arrowEvents.some((e) => e.kind === "arrowMiss"), "箭应被寨墙挡下");
+  assert.equal(arrowEvents.filter((e) => e.kind === "arrowHit").length, 0);
+
+  const gateArrowEvents = [];
+  const gateArrow = {
+    id: "gate-arrow", team: "player", owner: "o",
+    x: 0, y: gateY + 1.05, z: -125.5,
+    vx: 0, vy: 0, vz: -19, ttl: 2.6, damage: 20,
+  };
+  const arrowTarget = makeFighter({ id: "gate-arrow-target", team: "bandit", x: 0, z: -127.2, y: gateY, weapon: "sword" });
+  stepArrows([gateArrow], [arrowTarget], world, 0.1, gateArrowEvents);
+  assert.ok(gateArrowEvents.some((e) => e.kind === "arrowHit"), "门洞里箭应命中");
+
+  // 高过墙头的箭仍可飞过（判定带高度，不是纯 2D 圆）。
+  assert.equal(onlyWalls(23.1, heightAt(22, -148) + 5, -148, 20.9, heightAt(22, -148) + 5, -148), false);
+});
+
+test("长崖绕不过去时敌人放弃追击，不原地顶墙", () => {
+  const world = {
+    heightAt: () => 0,
+    slopeAt: () => 0,
+    walkableAt: () => true,
+    inWater: () => false,
+    waterDepthAt: () => 0,
+    waterLevel: -100,
+    blockedAt: (x, z, r) => Math.abs(z - 2) < 0.45 + r,
+    blocksSight: () => true,
+  };
+  const player = makeFighter({ id: "p", team: "player", x: 0, z: 8, y: 0, weapon: "sword" });
+  const enemy = makeFighter({ id: "e", team: "bandit", x: 0, z: 0, y: 0, weapon: "sword", aggro: 30, leash: 40 });
+  const events = [];
+  for (let i = 0; i < 780; i++) {
+    updateAI(enemy, player, [player, enemy], world, 1 / 60, events);
+  }
+  assert.equal(enemy.ai, "return", "连续绕行无进展应放弃追击");
+  assert.equal(enemy.detourStreak, 0);
+  assert.ok(enemy.body.z < 1.2, `不该停在墙前磨：z=${enemy.body.z}`);
+  assert.equal(events.filter((e) => e.kind === "swing").length, 0, "隔墙不应出手");
+});
+
 console.log("世界");
+
+test("体力耗尽、撞墙的提示走事件通道且节流", () => {
+  const world = createWorld(null);
+  const p = world.player.body;
+  p.x = -92;
+  p.z = -60; // 湖盆北侧冰斗后壁，与攀爬测试同一个陡坡
+  p.y = heightAt(p.x, p.z);
+  p.stamina = 1.2;
+  const control = {
+    forward: 1, right: 0, sprint: false, jump: false, climb: true,
+    attack: false, guard: false, aimYaw: Math.PI, weapon: null,
+  };
+  const texts = [];
+  for (let i = 0; i < 180; i++) {
+    for (const e of world.update(1 / 60, control)) {
+      if (e.kind === "message") texts.push(e.text);
+    }
+  }
+  const exhausted = texts.filter((t) => t.includes("体力耗尽"));
+  assert.ok(exhausted.length > 0, "体力耗尽应有可见提示");
+  assert.ok(exhausted.length <= 2, `提示应节流，实际 ${exhausted.length} 条`);
+
+  const blockedWorld = {
+    heightAt: () => 0, slopeAt: () => 0, walkableAt: () => true,
+    waterDepthAt: () => 0, waterLevel: -100, blockedAt: () => true,
+  };
+  const body = makeBody(0, 0, 0, 100);
+  const events = stepBody(body, input({ forward: 1, yaw: 0 }), blockedWorld, 1 / 60);
+  assert.ok(events.some((e) => e.kind === "blocked"), "撞墙应发出 blocked 事件供上层提示");
+});
 
 test("六个据点、敌人数量正确", () => {
   const world = createWorld(null);

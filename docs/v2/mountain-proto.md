@@ -140,9 +140,9 @@
 
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
-| 纯逻辑 | `node test/mountain/logic.mjs` | 41 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合） |
+| 纯逻辑 | `node test/mountain/logic.mjs` | 44 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 新增寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力耗尽/撞墙提示） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.32 MB（gzip 833.8 kB）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.33 MB（gzip-6 839.9 kB，0.2 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -224,6 +224,22 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **未过/未验**：手机中端真机 p95 ≤33.4 ms 无设备可测（0.3 门明确阻塞，CDP 限速只算 CPU 回归）；0.2 判定与物理一致性尚未开始。`vite.profile.config.js` 与 `dist-prof/` 只作诊断，不入库；0.1 未引入第三方素材，G7 预检仍为「无需登记」。
 
+### 0.2 判定与物理一致性修补（2026-12-20）
+
+**结论**：寨墙/木栅现在挡近战与箭矢，门洞仍放行；敌人连续绕不过去的坎会放弃追击；体力耗尽/撞墙/上岸有节流提示。逻辑测试 44/44（原 41 + 新 3），`tsc --noEmit` 0 错，`npm run build` 与单文件构建均过；`dist/mountain.html` raw **3,331,810 B**、gzip-6 **839,971 B**（zlib level 6，SHA-256 `b8bfa65dfe0c…`），比 0.1 增 ~1,000 B（gzip-6），仍在 1.0 MB 封顶内。功能探针全过；**性能门未拿到一次同时满足所有判据的干净读数**：共享开发机负载在 40–100% 间跳变，证据分轮留档（见下），未据此宣称产品回退。
+
+**落点**：`src/mountain/outpost.ts` 新增 `outpostBlocksSegment(outpost, ax, ay, az, bx, by, bz)`：按两道栅栏的真实角度留门洞/内门/聚义厅北口，圆/旋转矩形/望楼带高度判断，低于墙头的近战与箭被挡、高过墙头的箭可飞过；`world.ts` 的 `blocksSight` 在地形射线之外并上这段判定，`combat.ts` 的 `stepArrows` 逐段检查，命中即 `arrowMiss`，`resolveMelee` 沿用既有 `blocksSight`；`updateAI` 增加 10.5 s 无进展或 6 次连续绕行后的放弃追击（8 s 冷静期，挨打立即重新接战），保留原局部绕行；`world.update` 把 `exhausted / left-water / blocked` 转成 2.4 s 节流的 `message`，`landed` 伤害与 `entered-water` 提示沿用。`mountain-campaign.mjs` 无需为穿墙戳人写特判：探针按南门路线进入后照常通关（结果见下）。
+
+**证据**：`node test/mountain/logic.mjs` 44/44，新增用例为「寨墙挡住近战与箭矢，门洞放行」（东墙隔断命中、门洞命中、箭被墙挡、门洞箭命中、高过墙头放行）、「长崖绕不过去时敌人放弃追击，不原地顶墙」（无限横墙模拟 13 s 后 `ai=return`、退离墙前、不空挥）、「体力耗尽、撞墙的提示走事件通道且节流」（陡坡攀爬 3 s 内提示 1–2 条、`blocked` 事件存在）。浏览器：`mountain-check.mjs`、`mountain-cg.mjs`（9 机位）、`mountain-moves.mjs`、`mountain-touch.mjs`、`outpost-shots.mjs` 全过且零 `pageerror`；`mountain-summit-check.mjs 3 240` 15 s 清匪首+弓手（0 死亡）；`MOUNTAIN_HEADED=1 mountain-campaign.mjs 4 240` 六据点全清（1 次死亡、零报错，终点 `(-2.6,-157.4)`）；探针无需为穿墙戳人写特判。
+
+**性能复测（0.2，30 s × 4 场景 + 冷启动 3 次，1280 × 720 DPR 1）**：分轮结果在 `D:/opencode_temp/accept-02{d,e,f,g,h,i}/`。`accept-02e` 四场景全过（山脚 p95 16.8/p99 17.0、寨门 16.8/33.4、山顶 16.9/33.3、全图 16.8/16.9），但冷启动受当时 100% 负载影响为 2199/3040/2742 ms；`accept-02h` 冷启动 1805/1678/1597 ms 且负载 ≤69% 的干净基线，但山顶 p95 32.2/p99 33.5；`accept-02d` 冷启动 1962/1434/1435 ms、山顶 p99 33.5；单独山顶 30 s（`summit-perf-02/`）在 57→47% 负载下 p95 16.8/p99 17.0、>33.4 ms 仅 0.12%。这些读数的差异与共享机负载（40–100%，含 `msedgewebview2`/`ChatGPT`/`ZCode` 等无关进程）同步变化，没有证据指向本轮代码回退；按证据纪律标为「0.2 性能门需低负载整轮复测」，不把高负载轮当通过，也不把孤立轮冒充整轮通过。
+
+### 0.3 真机与触屏基线（阻塞，未验）
+
+- **真机门未通过/未做**：本机没有 iOS Safari 或 Android Chrome 设备，无法完成「各跑一遍：安全区、横竖屏切换、按钮大小与防误触、镜头遮挡、切后台回来恢复；记录机型/系统/浏览器版本」的清单，也没有真机截图与问题清单。CDP 限速只算 CPU 回归，**不能**代替手机 GPU/整机 p95 ≤33.4 ms 的判据（质量计划 0.1/0.3 已写明）。
+- **已在模拟器侧验证**：`MOUNTAIN_HEADED=1 node scripts/mountain-touch.mjs http://127.0.0.1:5392`（390 × 844、`hasTouch + isMobile`、DPR 2、真实 CDP `Input.dispatchTouchEvent`）全绿：开始键可触摸开局、摇杆推行走、斩/守/跳/换/攀手势与山海图开关都成立，8 个 HUD/控件全在视口内且两两不重叠，零 `pageerror`。这不是真机证据。
+- **下一步**：需要有一台 iOS Safari 与一台 Android Chrome 真机时按清单补测并留档；在此之前 0.3 保持「阻塞/未验」，不宣布通过。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
@@ -233,7 +249,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - 树、岩石、灌木、草丛不投射阴影（只接收建筑/人物阴影），以免阴影通道被 thin instance 拖垮；湖面是单层平面 + 法线流动，没有真实反射与折射；远山是无雾的三层环形剪影，不是真几何。
 - 存档只写 `localStorage`（`yicun.mountain.save.v2`），不涉及后端与回放契约。
 - 望楼不能爬上去，只是地标；匪首和普通敌人在同一套走路/战斗 AI 里，只是更大更能打。
-- 寨墙碰撞只挡移动，不挡近战与箭矢：理论上可以隔着栅栏戳人（探针在山顶就是这么清完的）。
+- 寨墙/木栅现在挡移动、近战与箭矢（门洞、内门与聚义厅北口放行）；局部绕行仍有上限，长崖绕不过去时敌人会放弃追击。
 - 派生招式只装在山地渲染器里；驿站模式仍用原素材的 8 段动画，四兵器多招不跨模式共享。弓在战斗层没有 `active` 帧（`windup` 结束直接进入 `recover` 并放箭），验收截图取的是放箭瞬间。
 - 山海图是 2D 静态底图（启动时生成一次），不显示敌人朝向，也不随清剿改底图；标记每帧重绘。
 

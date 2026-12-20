@@ -376,3 +376,135 @@ export function createOutpost(input: {
 
 /** 山顶据点的那座寨子。world 与 render 都从这里取，不各算一份。 */
 export const SUMMIT_OUTPOST: Outpost = createOutpost({ id: "summit", x: 0, z: -148, radius: 22 });
+
+// —— 判定用的「线段是否被寨墙/建筑挡住」——
+// 只算真正看得见的墙、厅堂、望楼；石阶、火堆与箱子太矮，不挡胸高视线也不挡箭。
+// 门洞/内门/聚义厅北口按同一份几何参数留空，视觉上过得去就判得过去。
+
+/** 线段与 XZ 平面圆的交点参数集合（0..1）。 */
+function segCircle(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, r: number): number[] {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const A = dx * dx + dz * dz;
+  if (A < 1e-9) return [];
+  const fx = ax - cx;
+  const fz = az - cz;
+  const B = 2 * (fx * dx + fz * dz);
+  const C = fx * fx + fz * fz - r * r;
+  const disc = B * B - 4 * A * C;
+  if (disc < 0) return [];
+  const s = Math.sqrt(disc);
+  return [(-B - s) / (2 * A), (-B + s) / (2 * A)].filter((t) => t >= 0 && t <= 1);
+}
+
+/** 线段与带朝向的矩形（厅堂/营房）相交的进入参数；无交返回 null。 */
+function segBox(ax: number, az: number, bx: number, bz: number, box: Readonly<{ x: number; z: number; rot: number; w: number; d: number }>): number | null {
+  const c = Math.cos(box.rot);
+  const s = Math.sin(box.rot);
+  const lx = (x: number, z: number) => (x - box.x) * c - (z - box.z) * s;
+  const lz = (x: number, z: number) => (x - box.x) * s + (z - box.z) * c;
+  const x0 = lx(ax, az);
+  const z0 = lz(ax, az);
+  const x1 = lx(bx, bz);
+  const z1 = lz(bx, bz);
+  const hx = box.w / 2 + 0.6;
+  const hz = box.d / 2 + 0.6;
+  let tmin = 0;
+  let tmax = 1;
+  for (const [p, q, h] of [[x0, x1, hx], [z0, z1, hz]] as const) {
+    const d = q - p;
+    if (Math.abs(d) < 1e-9) {
+      if (p < -h || p > h) return null;
+      continue;
+    }
+    let t0 = (-h - p) / d;
+    let t1 = (h - p) / d;
+    if (t0 > t1) [t0, t1] = [t1, t0];
+    tmin = Math.max(tmin, t0);
+    tmax = Math.min(tmax, t1);
+    if (tmin > tmax) return null;
+  }
+  return tmin;
+}
+
+/**
+ * 胸口到胸口（或箭矢一步）的线段是否被寨墙/建筑挡住。
+ * 两道栅栏按实际是否有木桩的角度留门洞；高过墙头的箭可以从上方飞过。
+ */
+export function outpostBlocksSegment(
+  outpost: Outpost,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  if (len2 < 1e-9) return false;
+  // 远离寨子的线段直接放行：绝大多数山野交战不会走到这里。
+  const t = Math.max(0, Math.min(1, ((outpost.x - ax) * dx + (outpost.z - az) * dz) / len2));
+  const cx = ax + dx * t;
+  const cz = az + dz * t;
+  if (Math.hypot(cx - outpost.x, cz - outpost.z) > outpost.radius + 4) return false;
+  const yAt = (u: number) => ay + (by - ay) * u;
+  const angleAt = (px: number, pz: number) => normAngle(Math.atan2(px - outpost.x, pz - outpost.z) - outpost.gateAngle);
+  const da = Math.hypot(ax - outpost.x, az - outpost.z);
+  const db = Math.hypot(bx - outpost.x, bz - outpost.z);
+  // 两端都在内寨空场：栅栏、门柱、外圈茅屋与角楼都不可能挡，只剩厅堂/营房要看。
+  const insideInner = da < outpost.innerRadius - 3 && db < outpost.innerRadius - 3;
+
+  // 外墙与内墙：只有穿到木桩那一段且高于地面、低于桩顶才算挡。
+  // 两端都在外墙内就不用再算外圈；都在内圈外就不用算内圈（院内 AI 每帧都查这条）。
+  for (const ring of [
+    { r: outpost.radius, half: outpost.gateHalf, gap: null as null | { center: number; half: number }, skip: insideInner || (da < outpost.radius - 3 && db < outpost.radius - 3) },
+    { r: outpost.innerRadius, half: outpost.innerGateHalf, gap: outpost.innerHallGap, skip: da > outpost.innerRadius + 3 && db > outpost.innerRadius + 3 },
+  ]) {
+    if (ring.skip) continue;
+    for (const u of segCircle(ax, az, bx, bz, outpost.x, outpost.z, ring.r)) {
+      const px = ax + dx * u;
+      const pz = az + dz * u;
+      const a = angleAt(px, pz);
+      if (Math.abs(a) <= ring.half) continue;
+      if (ring.gap && Math.abs(normAngle(a - ring.gap.center)) < ring.gap.half) continue;
+      const y = yAt(u);
+      if (y < heightAt(px, pz) + 2.8) return true;
+    }
+  }
+
+  // 门柱：比栅栏高，门洞中央仍可穿过。两端都在内寨里时碰不到门柱。
+  if (!insideInner && !(da < outpost.innerRadius - 3 && db < outpost.innerRadius - 3)) {
+    const gatePost = outpost.radius * Math.sin(outpost.gateHalf + 0.02);
+    const innerPost = outpost.innerRadius * Math.sin(outpost.innerGateHalf + 0.02);
+    for (const [px, pz] of [
+      [outpost.x - gatePost, outpost.gateZ], [outpost.x + gatePost, outpost.gateZ],
+      [outpost.x - innerPost, outpost.z + outpost.innerRadius], [outpost.x + innerPost, outpost.z + outpost.innerRadius],
+    ]) {
+      for (const u of segCircle(ax, az, bx, bz, px, pz, POST_RADIUS + 0.18)) {
+        if (yAt(u) < heightAt(px, pz) + 5.4) return true;
+      }
+    }
+  }
+
+  if (!insideInner) {
+    for (const hut of outpost.huts) {
+      for (const u of segCircle(ax, az, bx, bz, hut.x, hut.z, HUT_RADIUS)) {
+        const y = yAt(u);
+        if (y > hut.padBase - 0.2 && y < hut.padTop + hut.wallH) return true;
+      }
+    }
+  }
+  for (const a of outpost.annexes) {
+    const u = segBox(ax, az, bx, bz, a);
+    if (u === null) continue;
+    const y = yAt(u);
+    if (y > a.padBase - 0.2 && y < a.padTop + a.wallH) return true;
+  }
+  if (!insideInner) {
+    for (const tw of [outpost.tower, ...outpost.cornerTowers]) {
+      for (const u of segCircle(ax, az, bx, bz, tw.x, tw.z, TOWER_RADIUS)) {
+        const y = yAt(u);
+        if (y > tw.base - 0.2 && y < tw.deck + 2.5) return true;
+      }
+    }
+  }
+  return false;
+}
