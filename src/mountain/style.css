@@ -381,7 +381,8 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   color: var(--muted);
 }
 
-#start #sound-toggle {
+#start #sound-toggle,
+#start #shake-toggle {
   padding: 5px 10px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -391,7 +392,8 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   letter-spacing: 0.06em;
 }
 
-#start #sound-toggle[aria-pressed="true"] {
+#start #sound-toggle[aria-pressed="true"],
+#start #shake-toggle[aria-pressed="true"] {
   color: var(--gold);
   border-color: rgba(200, 162, 60, 0.55);
 }
@@ -550,6 +552,21 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 
 .enemy-tag.boss b {
   background: linear-gradient(90deg, #c8a23c, #f0c75e);
+}
+
+.hit-direction {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  display: none;
+  width: 190px;
+  height: 190px;
+  border-top: 4px solid rgba(224, 92, 68, 0.85);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 14;
+  transform-origin: 50% 50%;
+  filter: drop-shadow(0 0 8px rgba(224, 92, 68, 0.6));
 }
 
 .float-number {

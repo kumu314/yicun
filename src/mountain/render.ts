@@ -50,6 +50,17 @@ export type Renderer = Readonly<{
   resize(): void;
   /** 调试用：设定后跳过跟随镜头，直接摆相机（截图验收/排查）。 */
   debugCamera(position: Readonly<{ x: number; y: number; z: number }> | null, target?: Readonly<{ x: number; y: number; z: number }>): void;
+  /** 1.3 打击反馈：命中停顿、镜头轻震、刀光、受击方向、慢镜/定格。 */
+  feedback(event: Readonly<{
+    kind: "swing" | "hit" | "block" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
+    x?: number; y?: number; z?: number;
+    damage?: number;
+    fromX?: number; fromZ?: number;
+  }>): void;
+  /** 推进视觉反馈计时，返回本帧世界时间缩放（0=命中停顿/定格）。 */
+  feedbackStep(dt: number): number;
+  /** 镜头震动开关（手机端默认减幅，玩家可彻底关闭）。 */
+  setShakeEnabled(enabled: boolean): void;
   /** 画质档位：自动档的初判与运行中降档（只降不升）。 */
   quality: Readonly<{
     choice: QualityChoice;
@@ -85,6 +96,7 @@ type Actor = {
 
 export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLElement, choice: QualityChoice): Promise<Renderer> {
   const engine = new Engine(canvas, true, { stencil: true, preserveDrawingBuffer: false, powerPreference: "high-performance" });
+  const isTouch = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
   // ANGLE/D3D11 下首次 getUniformBlockIndex/uniformBlockBinding 会强迫着色器同步编译，
   // 本机冷启动中占 100+ ms；关闭 UBO 走普通 uniform，效果相同且首帧更快。
   engine.disableUniformBuffers = true;
@@ -327,6 +339,33 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     floaters.push({ el, x, y, z, life: 1, vy: 1.6 });
   }
 
+  // —— 1.3 打击反馈状态 ——
+  const fx = {
+    hitstop: 0,
+    shake: 0,
+    shakeX: 0,
+    shakeY: 0,
+    slowmo: 0,
+    freeze: 0,
+    trail: 0,
+    trailKind: "sword" as WeaponId,
+    hitDir: 0,
+    hitDirLife: 0,
+    shakeEnabled: true,
+  };
+  const trailMat = new StandardMaterial("trail-mat", scene);
+  trailMat.emissiveColor = Color3.FromHexString("#f0d9a0");
+  trailMat.diffuseColor = Color3.Black();
+  trailMat.disableLighting = true;
+  trailMat.backFaceCulling = false;
+  const trail = CreateBox("hit-trail", { width: 0.08, height: 0.08, depth: 1.6 }, scene);
+  trail.material = trailMat;
+  trail.isPickable = false;
+  trail.setEnabled(false);
+  const hitDirEl = document.createElement("div");
+  hitDirEl.className = "hit-direction";
+  tagLayer.appendChild(hitDirEl);
+
   // —— 跟随镜头 ——
   const pivot = new Vector3();
   const target = new Vector3();
@@ -361,8 +400,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     const py = pivot.y + Math.sin(pitch) * allowed;
     const pz = pivot.z - Math.cos(yaw) * cos * allowed;
     const blend = 1 - Math.exp(-14 * dt);
-    camera.position.x += (px - camera.position.x) * blend;
-    camera.position.y += (py - camera.position.y) * blend;
+    camera.position.x += (px + fx.shakeX - camera.position.x) * blend;
+    camera.position.y += (py + fx.shakeY - camera.position.y) * blend;
     camera.position.z += (pz - camera.position.z) * blend;
     const floor = heightAt(camera.position.x, camera.position.z) + 0.5;
     if (camera.position.y < floor) camera.position.y = floor;
@@ -510,6 +549,34 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       f.el.style.opacity = String(Math.min(1, f.life * 1.6));
     }
 
+    // 刀光：一次挥砍/弹反在镜头前划一道加性条带，不新增外部资产。
+    if (fx.trail > 0) {
+      const dirX = Math.sin(view.yaw);
+      const dirZ = Math.cos(view.yaw);
+      trail.setEnabled(true);
+      trail.position.set(
+        player.body.x + dirX * 1.15,
+        player.body.y + 1.35,
+        player.body.z + dirZ * 1.15,
+      );
+      trail.rotation.y = view.yaw;
+      trail.rotation.z = Math.sin(world.time * 34) * 0.45;
+      trail.scaling.set(1 + fx.trail * 5, 1, 1);
+      trailMat.alpha = Math.min(0.75, fx.trail * 4);
+    } else {
+      trail.setEnabled(false);
+    }
+
+    // 受击方向弧形提示：相对镜头朝向旋转，不用颜色单独表意。
+    if (fx.hitDirLife > 0) {
+      const rel = fx.hitDir - view.yaw;
+      hitDirEl.style.display = "block";
+      hitDirEl.style.transform = `translate(-50%, -50%) rotate(${rel}rad)`;
+      hitDirEl.style.opacity = String(Math.min(1, fx.hitDirLife));
+    } else {
+      hitDirEl.style.display = "none";
+    }
+
     placeCamera(player, view, dt);
     if (debug) {
       camera.position.copyFrom(debug.position);
@@ -519,12 +586,101 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     scene.render();
   }
 
+  function feedback(event: Readonly<{
+    kind: "swing" | "hit" | "block" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
+    x?: number; y?: number; z?: number;
+    damage?: number;
+    fromX?: number; fromZ?: number;
+  }>) {
+    const strong = isTouch;
+    const shake = (amount: number) => {
+      if (!fx.shakeEnabled) return;
+      fx.shake = Math.max(fx.shake, strong ? amount * 0.4 : amount);
+    };
+    switch (event.kind) {
+      case "swing":
+        fx.trail = Math.max(fx.trail, 0.12);
+        break;
+      case "hit":
+        fx.hitstop = Math.max(fx.hitstop, 0.035);
+        shake(0.12);
+        fx.trail = 0.14;
+        if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
+          floatText(event.x, event.y + 0.35, event.z, `-${Math.round(event.damage ?? 0)}`, "hit");
+        }
+        break;
+      case "hurt":
+        fx.hitstop = Math.max(fx.hitstop, 0.05);
+        shake(0.2);
+        if (event.fromX !== undefined && event.fromZ !== undefined) {
+          fx.hitDir = Math.atan2(event.fromX - (event.x ?? 0), event.fromZ - (event.z ?? 0));
+          fx.hitDirLife = 1.1;
+        }
+        break;
+      case "block":
+        fx.hitstop = Math.max(fx.hitstop, 0.045);
+        shake(0.16);
+        break;
+      case "parry":
+        fx.hitstop = Math.max(fx.hitstop, 0.09);
+        shake(0.28);
+        fx.trail = 0.2;
+        break;
+      case "guardBreak":
+        fx.hitstop = Math.max(fx.hitstop, 0.12);
+        shake(0.35);
+        break;
+      case "execute":
+        fx.slowmo = Math.max(fx.slowmo, 0.4);
+        shake(0.4);
+        break;
+      case "kill":
+        fx.hitstop = Math.max(fx.hitstop, 0.06);
+        shake(0.18);
+        break;
+      case "campCleared":
+        fx.freeze = Math.max(fx.freeze, 1.0);
+        break;
+      case "bossIntro":
+        fx.freeze = Math.max(fx.freeze, 0.8);
+        shake(0.3);
+        break;
+    }
+  }
+
+  function feedbackStep(dt: number) {
+    if (fx.hitstop > 0) {
+      fx.hitstop = Math.max(0, fx.hitstop - dt);
+      return 0;
+    }
+    if (fx.freeze > 0) {
+      fx.freeze = Math.max(0, fx.freeze - dt);
+      return 0;
+    }
+    fx.shake = Math.max(0, fx.shake - dt * 0.9);
+    fx.shakeX = (Math.random() - 0.5) * fx.shake;
+    fx.shakeY = (Math.random() - 0.5) * fx.shake;
+    fx.trail = Math.max(0, fx.trail - dt);
+    fx.hitDirLife = Math.max(0, fx.hitDirLife - dt);
+    if (fx.slowmo > 0) {
+      fx.slowmo = Math.max(0, fx.slowmo - dt);
+      return 0.35;
+    }
+    return 1;
+  }
+
   return {
     scene,
     engine,
     camera,
     render,
     project,
+    feedback,
+    feedbackStep,
+    setShakeEnabled(enabled: boolean) {
+      fx.shakeEnabled = enabled;
+      if (!enabled) fx.shake = 0;
+    },
     resize: () => engine.resize(),
     debugCamera(position, target = { x: 0, y: 0, z: 0 }) {
       debug = position ? { position: new Vector3(position.x, position.y, position.z), target: new Vector3(target.x, target.y, target.z) } : null;

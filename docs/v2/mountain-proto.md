@@ -142,7 +142,7 @@
 | --- | --- | --- |
 | 纯逻辑 | `node test/mountain/logic.mjs` | 48 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.34 MB（gzip-6 842.3 kB，1.1 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.35 MB（gzip-6 843.5 kB，1.3 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -270,6 +270,14 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 **验证**：`node test/mountain/logic.mjs` **47/47**（原 44 + 新 3：弹反窗口边界与红/破防招、翻滚无敌帧/体力/处决、重击标记与输入缓冲）；`tsc --noEmit` 0 错；`dist/mountain.html` raw 3,336,659 B、gzip-6 841,209 B、SHA-256 `6bea5febf543…`。桌面探针 `mountain-check.mjs`、`mountain-summit-check.mjs 3 240`（20 s 清匪首+弓手、0 死亡）与全山 `MOUNTAIN_HEADED=1 mountain-campaign.mjs 4 240`（六据点全清、2 次死亡、零报错）均通过。
 
 **已知边界**：翻滚目前接桌面双击 WASD 与触屏双击摇杆，不加第六键；架势条/破绽的视觉表现已加到敌人名牌（破绽满变金色闪烁），但命中停顿/镜头震动等反馈留给 1.3；1.1 音频尚未接。
+
+### 1.3 打击反馈闭环（2026-12-20）
+
+**落点**：`render.ts` 新增 `feedback(event)` / `feedbackStep(dt)` / `setShakeEnabled`：命中/被击/格挡/弹反/破防/处决/击杀分别设置命中停顿（35–120 ms）、镜头轻震、刀光条带、受击方向弧、慢镜（处决 0.4 s，时间缩放 0.35）与清寨/匪首定格（0.8–1.0 s）；`main.ts` 把世界事件转成反馈、按 `feedbackStep` 缩放世界步进，开始页加 `#shake-toggle`（手机端震动减幅 0.4×，开关写 `localStorage["yicun.mountain.shake"]`）。
+
+**验证**：`node test/mountain/logic.mjs` 48/48；`tsc --noEmit` 0 错；`MOUNTAIN_HEADED=1 node scripts/mountain-feedback.mjs http://127.0.0.1:5392` 通过：受击后方向弧 `display=block/opacity=1`、命中停顿 `feedbackStep=0`、命中刀光 `hit-trail enabled`、飘字 `-26`、震动开关 `aria-pressed=false/stored=0`、零报错。`dist/mountain.html` raw 3,345,329 B、gzip-6 843,548 B、SHA-256 `2e6db2b8579f…`。`mountain-audio.mjs` 仍通过。
+
+**未验**：1.3 试玩门（3 名新玩家至少 2 人能指出弹反成功的反馈；晕动开关生效）尚未做真人试玩；Boss 出场旗落/鼓、清寨换旗动画只接了定格与现有横幅，旗帜替换属于 2.3。
 
 ## 已知限制
 

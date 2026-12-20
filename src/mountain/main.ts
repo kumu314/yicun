@@ -50,7 +50,10 @@ const mapClose = el<HTMLButtonElement>("map-close");
 const qualityOpts = el("quality-opts");
 const qualityNote = el("quality-note");
 const soundToggle = el<HTMLButtonElement>("sound-toggle");
+const shakeToggle = el<HTMLButtonElement>("shake-toggle");
 const audio = createAudio();
+const SHAKE_KEY = "yicun.mountain.shake";
+let shakeEnabled = (() => { try { return localStorage.getItem(SHAKE_KEY) !== "0"; } catch { return true; } })();
 
 function syncSoundUi() {
   soundToggle.textContent = audio.muted ? "声音：关" : "声音：开";
@@ -65,6 +68,16 @@ soundToggle.addEventListener("click", () => {
 // 浏览器要求用户手势后才能出声：第一次点击/按键时恢复 AudioContext。
 addEventListener("pointerdown", () => audio.resume(), { once: true });
 addEventListener("keydown", () => audio.resume(), { once: true });
+function syncShakeUi() {
+  shakeToggle.textContent = shakeEnabled ? "镜头震动：开" : "镜头震动：关";
+  shakeToggle.setAttribute("aria-pressed", String(shakeEnabled));
+  renderer?.setShakeEnabled(shakeEnabled);
+}
+shakeToggle.addEventListener("click", () => {
+  shakeEnabled = !shakeEnabled;
+  try { localStorage.setItem(SHAKE_KEY, shakeEnabled ? "1" : "0"); } catch {}
+  syncShakeUi();
+});
 
 const isTouch = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
 
@@ -73,6 +86,7 @@ continueButton.hidden = !saved;
 
 let world: World;
 let renderer: Awaited<ReturnType<typeof createRenderer>> | null = null;
+syncShakeUi();
 let running = false;
 let last = 0;
 let acc = 0;
@@ -133,6 +147,7 @@ async function mountRenderer(loadingText: string): Promise<void> {
       return;
     }
     renderer = built;
+    syncShakeUi();
     mark(bootDone ? "renderer-rebuilt" : "renderer-done");
   } catch (error) {
     building = false;
@@ -586,6 +601,25 @@ function manualSave() {
 function handle(events: readonly WorldEvent[]) {
   audio.handle(events);
   for (const event of events) {
+    if (renderer) {
+      if (event.kind === "swing") renderer.feedback({ kind: "swing" });
+      if (event.kind === "hit") {
+        if (event.target === world.player.id) {
+          const src = world.enemies.find((e) => e.id === event.fighter);
+          renderer.feedback({ kind: "hurt", x: event.x, y: event.y, z: event.z, fromX: src?.body.x, fromZ: src?.body.z });
+        } else {
+          renderer.feedback({ kind: "hit", x: event.x, y: event.y, z: event.z, damage: event.damage });
+        }
+      }
+      if (event.kind === "block" || event.kind === "parry" || event.kind === "guardBreak" || event.kind === "execute") {
+        renderer.feedback({ kind: event.kind, x: event.x, y: event.y, z: event.z });
+      }
+      if (event.kind === "kill") renderer.feedback({ kind: "kill" });
+      if (event.kind === "camp") {
+        if (event.state === "cleared") renderer.feedback({ kind: "campCleared" });
+        if (event.state === "engaged" && event.camp.id === "summit") renderer.feedback({ kind: "bossIntro" });
+      }
+    }
     if (event.kind === "camp") showBanner(event.camp, event.state);
     if (event.kind === "message") showToast(event.text);
     if (event.kind === "saved") saveFlash = 1.2;
@@ -649,7 +683,7 @@ function frame(now: number) {
     requestAnimationFrame(frame);
     return;
   }
-  acc += dt;
+  acc += dt * (renderer?.feedbackStep(dt) ?? 1);
   let steps = 0;
   const nowSec = now / 1000;
   if (attackHeld && !heavyHeld && nowSec - attackHeldSince >= HEAVY_HOLD) heavyHeld = true;
