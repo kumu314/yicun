@@ -11,6 +11,8 @@
 import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import { weapons } from "../engine/weapons.ts";
 import { WEAPON_MOVES } from "./moves.ts";
+import { hashSeed, nextRandom } from "./rng.ts";
+import { beginAttack, canStartAttack, ringPoint, type Director } from "./director.ts";
 import {
   BODY_RADIUS,
   type Body,
@@ -28,6 +30,8 @@ export type AIState = "camp" | "chase" | "strafe" | "return";
 export type Fighter = {
   id: string;
   name: string;
+  /** 原型种类（spear-guard / saber-bandit / archer / shield-bandit / swift-bandit）；外观染色与规则靠它区分。 */
+  kind: string;
   team: Team;
   body: Body;
   yaw: number;
@@ -88,6 +92,13 @@ export type Fighter = {
   guardBuffer: number;
   /** 受到伤害倍率（轻松模式 0.6）。 */
   damageTaken: number;
+  /** 敌人自己的种子 PRNG 状态（由 id 播种，判定路径不用 Math.random）。 */
+  rngState: number;
+  /** WP6 盾匪：是否持盾、盾被破后还要多久才重新举起（秒）。 */
+  shield: boolean;
+  shieldBroken: number;
+  /** WP6 快刀手：连招还剩几次续斩；0 = 当前不是连招中。 */
+  comboLeft: number;
 };
 
 export type Arrow = {
@@ -116,6 +127,8 @@ export type CombatEvent =
   | Readonly<{ kind: "swing"; fighter: string; weapon: WeaponId; attackKind: AttackKind }>
   | Readonly<{ kind: "hit"; fighter: string; target: string; damage: number; x: number; y: number; z: number; unblockable?: boolean }>
   | Readonly<{ kind: "block"; fighter: string; target: string; x: number; y: number; z: number }>
+  | Readonly<{ kind: "shieldBlock"; fighter: string; target: string; x: number; y: number; z: number }>
+  | Readonly<{ kind: "shieldBreak"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "parry"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "guardBreak"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "execute"; fighter: string; target: string; x: number; y: number; z: number }>
@@ -136,6 +149,16 @@ export const ROLL_DURATION = 0.42;
 export const ROLL_STAMINA = 18;
 export const POSTURE_MAX = 100;
 export const HEAVY_HOLD = 0.35;
+/** WP6 盾匪：正面盾弧半角（约 60°）；正面轻击/箭矢被挡，重击/绕后/鞭扫破防。 */
+export const SHIELD_ARC = 1.05;
+/** 盾被破后落下的时间（秒），期间正面也能打中；到时重新举起。 */
+export const SHIELD_BREAK_TIME = 2.6;
+/** 快刀手一套连招的刀数（首斩 + 2 次续斩）与续斩间隔。 */
+export const SWIFT_COMBO = 3;
+export const SWIFT_CHAIN_GAP = 0.06;
+export const SWIFT_COOLDOWN = 1.15;
+/** 盾匪举盾时的转身速度（rad/s）：低于玩家冲刺绕圈的角速度，绕后才有窗口。 */
+export const SHIELD_TURN = 2.6;
 
 export function phaseSeconds(weapon: WeaponId) {
   const spec = weapons[weapon];
@@ -149,6 +172,7 @@ export function phaseSeconds(weapon: WeaponId) {
 export function makeFighter(input: {
   id: string;
   name?: string;
+  kind?: string;
   team: Team;
   x: number;
   z: number;
@@ -160,12 +184,14 @@ export function makeFighter(input: {
   aggro?: number;
   leash?: number;
   yaw?: number;
+  shield?: boolean;
 }): Fighter {
   const body = makeBody(input.x, input.y, input.z, input.hp ?? 100);
   body.radius = BODY_RADIUS;
   return {
     id: input.id,
     name: input.name ?? input.id,
+    kind: input.kind ?? input.weapon,
     team: input.team,
     body,
     yaw: input.yaw ?? 0,
@@ -211,6 +237,10 @@ export function makeFighter(input: {
     bufferTimer: 0,
     guardBuffer: 0,
     damageTaken: 1,
+    rngState: hashSeed(input.id, "ai"),
+    shield: input.shield ?? input.kind === "shield-bandit",
+    shieldBroken: 0,
+    comboLeft: 0,
   };
 }
 
@@ -294,13 +324,35 @@ export function resolveMelee(
     // 翻滚无敌帧：这一步攻击直接穿过。
     if (target.invulnerable > 0) continue;
     const facing = angleGap(Math.atan2(-dx, -dz), target.yaw) < 1.25;
+    // 盾匪（WP6）：盾还举着、且攻击者在其正面盾弧内时——
+    //   轻击（非重击/非破防招/非鞭）被完全挡下，攻击者反震顿一下；
+    //   重击（长按斩，heavy 或 attackKind=break）与鞭扫破防：盾落下 SHIELD_BREAK_TIME 秒，伤害照常结算；
+    //   绕到侧面/背后（fromFront 为假）直接命中，盾不起作用；破绽满可处决（处决绕开盾）。
+    // 弹反/打崩只会让盾匪硬直，盾本身仍然护着正面——想正面破盾必须换招，而不是靠运气弹反后连砍。
+    if (target.shield && target.shieldBroken <= 0) {
+      const fromFront = facing && angleGap(Math.atan2(-dx, -dz), target.yaw) < SHIELD_ARC;
+      if (fromFront) {
+        const breaker = attacker.heavy || attacker.attackKind === "break";
+        const whip = attacker.weapon === "whip";
+        if (!breaker && !whip) {
+          attacker.stagger = Math.max(attacker.stagger, 0.16);
+          events.push({ kind: "shieldBlock", fighter: attacker.id, target: target.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
+          hits++;
+          continue;
+        }
+        target.shieldBroken = SHIELD_BREAK_TIME;
+        target.stagger = Math.max(target.stagger, breaker ? 0.5 : 0.32);
+        events.push({ kind: "shieldBreak", fighter: attacker.id, target: target.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
+      }
+    }
     if (target.guard && facing && attacker.attackKind !== "red") {
-      // 白招在窗口内按下守 = 完美弹反：攻击者硬直，目标攒破绽。
+      // 白招在窗口内按下守 = 完美弹反：攻击者硬直，目标攒破绽；快刀手连招被打断。
       if (attacker.attackKind === "normal" && target.guardAge <= target.parryWindow) {
         attacker.stagger = Math.max(attacker.stagger, 0.9);
         attacker.phase = "idle";
         attacker.timer = 0;
         attacker.cooldown = 0.55;
+        attacker.comboLeft = 0;
         target.posture = Math.min(target.postureMax, target.posture + 40);
         if (target.posture >= target.postureMax) {
           target.executable = 2.2;
@@ -334,7 +386,11 @@ export function resolveMelee(
       target.hp = Math.max(0, target.hp - Math.round(damage));
       target.lastHitAt = 0;
       // 玩家有霸体：挨打不被自己的起手打断，否则两名匪徒轮刀会把玩家锁死。
-      target.stagger = Math.max(target.stagger, target.team === "player" ? 0.05 : 0.22);
+      // 快刀手连斩中也有霸体：轻击命中不会打断连斩，断连要靠弹反、翻滚或拉开距离（failure case：无脑连打）。
+      // 快刀手每一刀都会把玩家打出 0.3 s 硬直（压制慢兵器/无脑连打）；弹反和翻滚则完全不吃这一下。
+      const swiftPoise = target.kind === "swift-bandit" && (target.comboLeft > 0 || target.phase !== "idle");
+      const swiftHit = attacker.kind === "swift-bandit" && target.team === "player";
+      target.stagger = Math.max(target.stagger, target.team === "player" ? (swiftHit ? 0.3 : 0.05) : swiftPoise ? 0 : 0.22);
       events.push({
         kind: "hit", fighter: attacker.id, target: target.id, damage: Math.round(damage),
         x: target.body.x, y: target.body.y + CHEST, z: target.body.z,
@@ -396,6 +452,7 @@ export function stepFighter(
   f.executable = Math.max(0, f.executable - dt);
   f.invulnerable = Math.max(0, f.invulnerable - dt);
   f.rollTimer = Math.max(0, f.rollTimer - dt);
+  f.shieldBroken = Math.max(0, f.shieldBroken - dt);
   f.bufferTimer = Math.max(0, f.bufferTimer - dt);
   if (f.bufferTimer <= 0) f.buffer = null;
   f.guardBuffer = Math.max(0, f.guardBuffer - dt);
@@ -425,10 +482,15 @@ export function stepFighter(
     f.timer = timing.recover;
   } else {
     f.phase = "idle";
-    // 敌人收招后留出读招窗口：玩家一次挥砍 0.35 s，匪徒若也只歇 0.1 s 会被两人夹死。
-    f.cooldown = f.team === "bandit"
-      ? (f.weapon === "sword" ? 1.0 : 1.25)
-      : (f.weapon === "sword" ? 0.1 : 0.22);
+    if (f.kind === "swift-bandit" && f.comboLeft > 0) {
+      // 快刀手连斩：收招后只顿一下立刻续下一刀；整套连斩沿用同一个出手名额。
+      f.cooldown = SWIFT_CHAIN_GAP;
+    } else {
+      // 敌人收招后留出读招窗口：玩家一次挥砍 0.35 s，匪徒若也只歇 0.1 s 会被两人夹死。
+      f.cooldown = f.team === "bandit"
+        ? (f.weapon === "sword" ? (f.kind === "swift-bandit" ? SWIFT_COOLDOWN : 1.0) : 1.25)
+        : (f.weapon === "sword" ? 0.1 : 0.22);
+    }
   }
 }
 
@@ -550,10 +612,17 @@ export function stepArrows(
         const cy = py + aby * t - sy;
         const cz = pz + abz * t - sz;
         if (cx * cx + cy * cy + cz * cz <= HIT_RADIUS * HIT_RADIUS) {
+          // 盾匪正面挡箭：从正面飞来的箭被盾挡下（绕侧、背后或盾破后才射得中）。
+          if (target.shield && target.shieldBroken <= 0 && angleGap(Math.atan2(px - sx, pz - sz), target.yaw) < SHIELD_ARC) {
+            events.push({ kind: "shieldBlock", fighter: arrow.owner, target: target.id, x: sx, y: sy, z: sz });
+            consumed = true;
+            break;
+          }
           const damage = arrow.damage * target.damageTaken;
           target.hp = Math.max(0, target.hp - damage);
           target.lastHitAt = 0;
-          target.stagger = Math.max(target.stagger, 0.2);
+          const swiftPoise = target.kind === "swift-bandit" && (target.comboLeft > 0 || target.phase !== "idle");
+          if (!swiftPoise) target.stagger = Math.max(target.stagger, 0.2);
           target.giveUp = 0;
           events.push({ kind: "arrowHit", owner: arrow.owner, target: target.id, damage });
           if (target.hp <= 0) {
@@ -608,6 +677,7 @@ export function updateAI(
   world: CombatWorld,
   dt: number,
   events: CombatEvent[],
+  director?: Director,
 ) {
   if (f.dead || f.team === player.team) return;
   const dx = player.body.x - f.body.x;
@@ -679,12 +749,16 @@ export function updateAI(
   else if (distance < f.aggro * 0.32) f.ai = "strafe";
 
   const spec = weapons[f.weapon];
+  // 盾匪举盾时转身慢（2.6 rad/s < 玩家冲刺绕圈的角速度 4.5 rad/s）：正面硬砍会被挡，
+  // 但绕到侧后能打到；破盾后转身恢复常速。举盾移动时也保持面向玩家（keepFacing）。
+  const turnRate = f.kind === "shield-bandit" && f.shieldBroken <= 0 ? SHIELD_TURN : AI_TURN;
   // 光看水平距离不够：站在 46° 陡坡上，两人水平只差 2.6 m，2.4 m 的高差却把枪的
   // 有效水平距离压到 2.4 m 以下，于是双方都以为自己够得着，站着互相空挥。
   // 用与 resolveMelee 同一个折算式算 reach，AI 才会真正往上坡/下坡贴过去。
   const reach = meleeReach(f.weapon, (player.body.y + CHEST) - (f.body.y + CHEST));
   const yawTo = Math.atan2(dx, dz);
-  turnTo(f, yawTo, dt);
+  turnTo(f, yawTo, dt, turnRate);
+  const keepFacing = f.kind === "shield-bandit";
 
   const blockingSight = world.blocksSight(
     f.body.x, f.body.y + CHEST, f.body.z,
@@ -693,7 +767,10 @@ export function updateAI(
 
   if (f.weapon === "bow") {
     if (distance > 7 && distance < 18 && !blockingSight && f.phase === "idle" && f.cooldown <= 0) {
-      startAttack(f, yawTo);
+      // 群战导演：弓手也占出手名额，两个近战在打时弓手先等着放冷箭。
+      if ((!director || canStartAttack(director, f)) && startAttack(f, yawTo) && director) {
+        beginAttack(director, f);
+      }
     } else if (distance < 7) {
       // 弓手后撤比玩家慢一点（3.4 m/s 对 4.2 m/s），不然它会以同速无限风筝，近战永远追不上。
       walkFighter(f, awayPoint(f, player), world, dt, 0.8);
@@ -701,33 +778,63 @@ export function updateAI(
     return;
   }
 
-  if (distance > reach * 0.8) {
-    walkFighter(f, { x: player.body.x, z: player.body.z }, world, dt, f.ai === "chase" ? 1 : 0.7);
+  // 群战导演：先站到自己的环位再出手；环位把同一侧的敌人岔开，不叠在一条线上。
+  const ring = director ? ringPoint(director, f, player) : null;
+  const ringDist = ring ? Math.hypot(f.body.x - ring.x, f.body.z - ring.z) : 0;
+  // 盾匪举盾走得慢一点（给绕后留窗口）；快刀手步子快。
+  const pace = f.kind === "shield-bandit" ? 0.82 : f.kind === "swift-bandit" ? 1.12 : 1;
+  const chaining = f.kind === "swift-bandit" && f.comboLeft > 0;
+  if (chaining) {
+    // 快刀手连招中：直取玩家、不横移，三刀才会真的连在一起；断连靠弹反/翻滚/跑出射程。
+    if (distance > reach * 0.8) walkFighter(f, { x: player.body.x, z: player.body.z }, world, dt, 0.8 * pace);
+  } else if (distance > reach * 0.8) {
+    const approach = ring && distance < 12 ? ring : { x: player.body.x, z: player.body.z };
+    walkFighter(f, approach, world, dt, (f.ai === "chase" ? 1 : 0.7) * pace, keepFacing);
   } else if (distance < spec.min * 0.9) {
-    walkFighter(f, awayPoint(f, player), world, dt, 0.8);
+    walkFighter(f, awayPoint(f, player), world, dt, 0.8, keepFacing);
+  } else if (ring && ringDist > 0.4) {
+    // 已在射程附近但还没站到自己的环位：沿环横移过去。
+    walkFighter(f, ring, world, dt, 0.5, keepFacing);
   } else {
     // 进入射程后横移：给玩家读招窗口，也避免一堆人叠在一条线上。
     const side = f.strafe;
     const tx = f.body.x + Math.cos(yawTo) * side * 0.9;
     const tz = f.body.z - Math.sin(yawTo) * side * 0.9;
-    walkFighter(f, { x: tx, z: tz }, world, dt, 0.42);
-    if (Math.random() < 0.012) f.strafe = -f.strafe as 1 | -1;
+    walkFighter(f, { x: tx, z: tz }, world, dt, 0.42, keepFacing);
+    // 种子 PRNG：同一 id 的同一帧序列结果一致（判定路径不再用 Math.random）。
+    const roll = nextRandom(f.rngState);
+    f.rngState = roll.state;
+    if (roll.value < 0.012) f.strafe = -f.strafe as 1 | -1;
   }
 
   if (distance < reach * 0.95 && !blockingSight && f.phase === "idle" && f.cooldown <= 0) {
-    f.guard = false;
-    f.detour = 0;
-    f.detourCount = 0;
-    f.detourStreak = 0;
-    f.chaseBest = Infinity;
-    f.chaseNoProgress = 0;
-    const nextStrike = (f.strike + 1) % WEAPON_MOVES[f.weapon].length;
-    const kind: AttackKind = f.boss && nextStrike % 3 === 0 ? "red" : f.boss && nextStrike % 5 === 0 ? "break" : "normal";
-    startAttack(f, yawTo, kind);
+    // 群战导演：名额未满且距上次起手 ≥ 0.7 s 才允许起手；占着名额的快刀手可续斩。
+    if (!director || canStartAttack(director, f)) {
+      f.guard = false;
+      f.detour = 0;
+      f.detourCount = 0;
+      f.detourStreak = 0;
+      f.chaseBest = Infinity;
+      f.chaseNoProgress = 0;
+      const nextStrike = (f.strike + 1) % WEAPON_MOVES[f.weapon].length;
+      let kind: AttackKind = f.boss && nextStrike % 3 === 0 ? "red" : f.boss && nextStrike % 5 === 0 ? "break" : "normal";
+      // 快刀手第三刀收尾是红刀（不可格挡/弹反，只能翻滚或跑开），并吃重击倍率；前两刀白招可弹反。
+      const swiftFinisher = f.kind === "swift-bandit" && f.comboLeft === 1;
+      if (swiftFinisher) kind = "red";
+      if (startAttack(f, yawTo, kind, swiftFinisher)) {
+        if (director) beginAttack(director, f);
+        if (f.kind === "swift-bandit") {
+          // 首斩发一套连招；续斩消耗剩余刀数（comboLeft 归零后收招进入长冷却）。
+          if (f.comboLeft > 0) f.comboLeft -= 1;
+          else f.comboLeft = SWIFT_COMBO - 1;
+        }
+      }
+    }
   } else if (f.phase === "windup" && distance > reach * 1.05) {
-    // 起手后玩家跑出射程：不追着结算，收招。
+    // 起手后玩家跑出射程：不追着结算，收招；快刀手连招也断。
     f.phase = "idle";
     f.cooldown = 0.3;
+    f.comboLeft = 0;
   }
 }
 
@@ -738,11 +845,11 @@ function awayPoint(f: Fighter, player: Fighter) {
   return { x: f.body.x + (dx / d) * 3, z: f.body.z + (dz / d) * 3 };
 }
 
-function turnTo(f: Fighter, yaw: number, dt: number) {
+function turnTo(f: Fighter, yaw: number, dt: number, rate: number = AI_TURN) {
   let gap = yaw - f.yaw;
   while (gap > Math.PI) gap -= Math.PI * 2;
   while (gap < -Math.PI) gap += Math.PI * 2;
-  const step = Math.min(Math.abs(gap), AI_TURN * dt);
+  const step = Math.min(Math.abs(gap), rate * dt);
   f.yaw += Math.sign(gap) * step;
 }
 
@@ -752,6 +859,7 @@ function walkFighter(
   world: CombatWorld,
   dt: number,
   scale: number,
+  keepFacing = false,
 ) {
   const dx = target.x - f.body.x;
   const dz = target.z - f.body.z;
@@ -776,7 +884,8 @@ function walkFighter(
     sprint: scale > 1,
   };
   stepBody(f.body, input, world, dt);
-  turnTo(f, yaw, dt);
+  // keepFacing：侧移/后退时不把脸转向移动方向（盾匪要一直用正面的盾对着玩家）。
+  if (!keepFacing) turnTo(f, yaw, dt);
 
   // 卡住判定：想走却没走出去。陡坎、树干、木栅都会这样顶住。
   // 攒够 0.28 s 就沿切线绕 0.85 s，而不是继续拿胸口顶石头。
@@ -818,6 +927,8 @@ export const enemyNames: Record<string, string> = {
   "spear-guard": "枪手",
   "saber-bandit": "刀匪",
   archer: "弓手",
+  "shield-bandit": "盾匪",
+  "swift-bandit": "快刀手",
 };
 
 export function weaponName(weapon: WeaponId) {

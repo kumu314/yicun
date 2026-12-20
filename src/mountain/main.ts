@@ -746,7 +746,14 @@ function handle(events: readonly WorldEvent[]) {
           renderer.feedback({ kind: "hit", x: event.x, y: event.y, z: event.z, damage: event.damage });
         }
       }
-      if (event.kind === "block" || event.kind === "parry" || event.kind === "guardBreak" || event.kind === "execute") {
+      if (
+        event.kind === "block" ||
+        event.kind === "shieldBlock" ||
+        event.kind === "shieldBreak" ||
+        event.kind === "parry" ||
+        event.kind === "guardBreak" ||
+        event.kind === "execute"
+      ) {
         renderer.feedback({ kind: event.kind, x: event.x, y: event.y, z: event.z });
       }
       if (event.kind === "kill") renderer.feedback({ kind: "kill" });
@@ -789,7 +796,9 @@ function updateHud(dt: number) {
     if (d < 14) {
       trainingHintShown = true;
       try { localStorage.setItem("yicun.mountain.trainingHint", "1"); } catch {}
-      showToast("木人：白招格挡/弹反 · 红招翻滚躲 · 破防别硬挡 · 长按斩重击 · 双击方向/摇杆翻滚 · 1-4 换兵器", 9);
+      const base = "木人：白招格挡/弹反 · 红招翻滚躲 · 破防别硬挡 · 长按斩重击 · 双击方向/摇杆翻滚 · 1-4 换兵器";
+      const extra = flags.enemies ? " · 盾匪：重击/绕后/鞭扫破盾 · 快刀手：弹反/翻滚断连" : "";
+      showToast(base + extra, flags.enemies ? 11 : 9);
     }
   }
   const hpMax = player.maxHp;
@@ -908,6 +917,7 @@ async function boot() {
   mark("boot-start");
   world = createWorld(saved);
   world.setSecretsEnabled(flags.secrets);
+  world.setEnemiesEnabled(flags.enemies);
   syncSecretsUi();
   applyEasy();
   mark("world-done");
@@ -1021,9 +1031,37 @@ Object.assign(window, {
       get all() { return { ...flags }; },
       set(name: FeatureName, on: boolean) {
         setFlag(name, on);
-        if (world) world.setSecretsEnabled(flags.secrets);
+        if (world) {
+          world.setSecretsEnabled(flags.secrets);
+          world.setEnemiesEnabled(flags.enemies);
+        }
         syncSecretsUi();
       },
+    },
+    /** WP6 验收用：敌人种类/存活/出手名额与群战导演快照。 */
+    enemies: {
+      get enabled() { return !!world && world.enemiesEnabled; },
+      get roster() {
+        if (!world) return [];
+        return world.enemies.map((e) => ({
+          id: e.id,
+          kind: e.kind,
+          name: e.name,
+          hp: Math.round(e.hp),
+          maxHp: e.maxHp,
+          dead: e.dead,
+          x: e.body.x,
+          y: e.body.y,
+          z: e.body.z,
+          yaw: e.yaw,
+          phase: e.phase,
+          attackKind: e.attackKind,
+          shield: e.shield,
+          shieldBroken: e.shieldBroken,
+          comboLeft: e.comboLeft,
+        }));
+      },
+      get director() { return world ? world.director : null; },
     },
     secrets: {
       get enabled() { return !!world && world.secretsEnabled; },

@@ -766,6 +766,26 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 
 .float-number.block { color: #b9c8d6; }
 .float-number.heal { color: #a9cf9f; }
+.float-number.shield { color: #ffd764; font-weight: 700; }
+
+/* WP6 盾匪/快刀手：状态字（举盾/破盾/连斩）与名号样式，文字+形状双重提示，不只靠颜色。 */
+.enemy-tag u {
+  display: block;
+  min-height: 12px;
+  font-size: 9.5px;
+  line-height: 12px;
+  letter-spacing: 0.14em;
+  text-decoration: none;
+  color: #b9c8d6;
+  text-shadow: 0 1px 4px #000;
+  white-space: nowrap;
+}
+.enemy-tag.shield.shield-up u { color: #9fd6cf; }
+.enemy-tag.shield.shield-down u { color: #ffd764; animation: stagger-glow 520ms ease-in-out infinite alternate; }
+.enemy-tag.shield.shield-down span { color: #d8cfae; }
+.enemy-tag.swift u { color: #f0a37c; }
+.enemy-tag.swift.finisher u { color: #ff6a4d; font-weight: 700; animation: stagger-glow 360ms ease-in-out infinite alternate; }
+.enemy-tag.swift span { letter-spacing: 0.14em; }
 
 /* —— 触屏 —— */
 #touch {

@@ -57,7 +57,7 @@ export type Renderer = Readonly<{
   debugCamera(position: Readonly<{ x: number; y: number; z: number }> | null, target?: Readonly<{ x: number; y: number; z: number }>): void;
   /** 1.3 打击反馈：命中停顿、镜头轻震、刀光、受击方向、慢镜/定格。 */
   feedback(event: Readonly<{
-    kind: "swing" | "hit" | "block" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
+    kind: "swing" | "hit" | "block" | "shieldBlock" | "shieldBreak" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
     x?: number; y?: number; z?: number;
     damage?: number;
     fromX?: number; fromZ?: number;
@@ -119,6 +119,9 @@ type Actor = {
   hitFlash: number;
   lastHp: number;
   tag: HTMLDivElement | null;
+  /** WP6 盾匪：圆盾根节点（破盾时垂下）；快刀手：头巾飘带。 */
+  shield: TransformNode | null;
+  sash: TransformNode | null;
 };
 
 export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLElement, choice: QualityChoice): Promise<Renderer> {
@@ -189,22 +192,29 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     "spear-guard": Color3.FromHexString("#A34F38"),
     "saber-bandit": Color3.FromHexString("#866739"),
     archer: Color3.FromHexString("#505D7E"),
+    "shield-bandit": Color3.FromHexString("#4C7A74"),
+    "swift-bandit": Color3.FromHexString("#C25A2E"),
   };
   const bossTint = Color3.FromHexString("#C8A23C");
   const bossCapeMat = mkMat("boss-cape", "#7c2a1e");
   const bossGoldMat = mkMat("boss-gold", "#c8a23c", 0.12);
   const bossIronMat = mkMat("boss-iron", "#4a4e55");
+  // WP6：盾匪的漆木盾面 + 快刀手的朱红头巾（非颜色提示：盾牌几何与飘带本身可辨）。
+  const shieldFaceMat = mkMat("shield-face", "#3e6a63");
+  const swiftSashMat = mkMat("swift-sash", "#c0442c", 0.16);
   const nameOf: Record<string, { tint: Color3; boss: Color3 }> = {
     "spear-guard": { tint: enemyTint["spear-guard"], boss: bossTint },
     "saber-bandit": { tint: enemyTint["saber-bandit"], boss: bossTint },
     archer: { tint: enemyTint.archer, boss: bossTint },
+    "shield-bandit": { tint: enemyTint["shield-bandit"], boss: bossTint },
+    "swift-bandit": { tint: enemyTint["swift-bandit"], boss: bossTint },
   };
 
   const actors = new Map<string, Actor>();
 
   function tintOf(f: Fighter) {
     if (f.team === "player") return undefined;
-    const key = f.weapon === "spear" ? "spear-guard" : f.weapon === "bow" ? "archer" : "saber-bandit";
+    const key = f.kind in nameOf ? f.kind : f.weapon === "spear" ? "spear-guard" : f.weapon === "bow" ? "archer" : "saber-bandit";
     return f.boss ? nameOf[key].boss : nameOf[key].tint;
   }
 
@@ -269,7 +279,52 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       part(plume, bossCapeMat, 0, 1.99, -0.04);
       plume.rotation.x = -0.18;
     }
-    // 给人物（与匪首配件）登记投影。
+    // 盾匪：左手圆盾（铁边 + 漆木面 + 铜脐），平时护在胸前，破盾时垂到身侧。
+    let shield: TransformNode | null = null;
+    if (f.shield) {
+      shield = new TransformNode(`shield-${f.id}`, scene);
+      shield.parent = root;
+      shield.position.set(-0.34, 1.05, 0.34);
+      shield.rotation.set(0.08, -0.28, 0.12);
+      const rim = CreateCylinder(`shield-rim-${f.id}`, { height: 0.06, diameter: 1.0, tessellation: 10 }, scene);
+      rim.rotation.x = Math.PI / 2;
+      rim.material = bossIronMat;
+      rim.parent = shield;
+      const face = CreateCylinder(`shield-face-${f.id}`, { height: 0.08, diameter: 0.9, tessellation: 10 }, scene);
+      face.rotation.x = Math.PI / 2;
+      face.position.z = 0.025;
+      face.material = shieldFaceMat;
+      face.parent = shield;
+      const boss = CreateSphere(`shield-boss-${f.id}`, { diameter: 0.2, segments: 8 }, scene);
+      boss.scaling.set(1, 1, 0.55);
+      boss.position.z = 0.085;
+      boss.material = bossGoldMat;
+      boss.parent = shield;
+      for (const m of [rim, face, boss]) m.isPickable = false;
+    }
+    // 快刀手：朱红头巾 + 两条脑后飘带（跑动时轻轻摆），远看轮廓就与刀匪不同。
+    let sash: TransformNode | null = null;
+    if (f.kind === "swift-bandit") {
+      sash = new TransformNode(`sash-${f.id}`, scene);
+      sash.parent = root;
+      const band = CreateBox(`sash-band-${f.id}`, { width: 0.34, height: 0.07, depth: 0.34 }, scene);
+      band.position.set(0, 1.52, 0.0);
+      band.material = swiftSashMat;
+      band.parent = sash;
+      const tail = CreateBox(`sash-tail-${f.id}`, { width: 0.08, height: 0.46, depth: 0.05 }, scene);
+      tail.position.set(-0.05, 1.28, -0.3);
+      tail.rotation.x = 0.42;
+      tail.material = swiftSashMat;
+      tail.parent = sash;
+      const tail2 = CreateBox(`sash-tail2-${f.id}`, { width: 0.07, height: 0.38, depth: 0.05 }, scene);
+      tail2.position.set(0.08, 1.31, -0.28);
+      tail2.rotation.x = 0.55;
+      tail2.rotation.z = 0.2;
+      tail2.material = swiftSashMat;
+      tail2.parent = sash;
+      for (const m of [band, tail, tail2]) m.isPickable = false;
+    }
+    // 给人物（与匪首配件、盾、头巾）登记投影。
     const casters = root
       .getChildMeshes(false)
       .filter((m): m is Mesh => m instanceof Mesh && !m.name.startsWith("shadow-"));
@@ -289,11 +344,19 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       hitFlash: 0,
       lastHp: f.hp,
       tag: null,
+      shield,
+      sash,
     };
     if (f.team === "bandit") {
       const tag = document.createElement("div");
-      tag.className = f.boss ? "enemy-tag boss" : "enemy-tag";
-      tag.innerHTML = `<span>${f.name}</span><i><b></b></i><em><b></b></em>`;
+      tag.className = f.boss
+        ? "enemy-tag boss"
+        : f.kind === "shield-bandit"
+          ? "enemy-tag shield"
+          : f.kind === "swift-bandit"
+            ? "enemy-tag swift"
+            : "enemy-tag";
+      tag.innerHTML = `<span>${f.name}</span><u></u><i><b></b></i><em><b></b></em>`;
       tagLayer.appendChild(tag);
       actor.tag = tag;
     }
@@ -348,6 +411,26 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     }
     actor.lastHp = f.hp;
     if (actor.hitFlash > 0) actor.hitFlash = Math.max(0, actor.hitFlash - dt);
+    if (actor.shield) {
+      // 举盾护胸；破盾时盾垂下偏向身侧，重新举起时平滑回位。
+      const broken = f.shieldBroken > 0;
+      const targetY = broken ? 0.58 : 1.05;
+      const targetX = broken ? -0.6 : -0.34;
+      const targetZ = broken ? 0.24 : 0.34;
+      const targetPitch = broken ? 0.35 : f.phase !== "idle" ? -0.1 : 0.08;
+      const targetRoll = broken ? 0.45 : 0.12;
+      const k = Math.min(1, dt * 12);
+      actor.shield.position.x += (targetX - actor.shield.position.x) * k;
+      actor.shield.position.y += (targetY - actor.shield.position.y) * k;
+      actor.shield.position.z += (targetZ - actor.shield.position.z) * k;
+      actor.shield.rotation.x += (targetPitch - actor.shield.rotation.x) * k;
+      actor.shield.rotation.z += (targetRoll - actor.shield.rotation.z) * k;
+    }
+    if (actor.sash) {
+      // 飘带随跑动摆尾：纯视觉，不影响判定。
+      actor.sash.rotation.x = moving ? Math.sin(time * 9 + f.body.x) * 0.08 : Math.sin(time * 2.2) * 0.025;
+      actor.sash.rotation.z = moving ? Math.sin(time * 7.5 + f.body.z) * 0.06 : 0;
+    }
   }
 
   // —— 箭 ——
@@ -711,6 +794,24 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
         const posture = actor.tag.querySelector("em b") as HTMLElement;
         if (posture) posture.style.width = `${Math.min(100, (f.posture / f.postureMax) * 100)}%`;
         actor.tag.classList.toggle("executable", f.executable > 0);
+        // WP6 状态字：文字信号（不只靠颜色）——盾举/破、快刀连斩。
+        if (f.kind === "shield-bandit" || f.kind === "swift-bandit") {
+          const state = actor.tag.querySelector("u");
+          if (state) {
+            if (f.kind === "shield-bandit") {
+              const up = f.shieldBroken <= 0;
+              state.textContent = up ? "举盾" : "破盾";
+              actor.tag.classList.toggle("shield-up", up);
+              actor.tag.classList.toggle("shield-down", !up);
+            } else {
+              // 红刀收尾（第三刀不可格挡）是纯文字提示，不只靠音效/颜色。
+              const finisher = f.phase === "windup" && f.attackKind === "red";
+              state.textContent = finisher ? "红刀" : f.comboLeft > 0 ? "连斩" : "";
+              actor.tag.classList.toggle("combo", f.comboLeft > 0 || finisher);
+              actor.tag.classList.toggle("finisher", finisher);
+            }
+          }
+        }
       }
     }
     for (const [id, actor] of actors) {
@@ -793,7 +894,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   }
 
   function feedback(event: Readonly<{
-    kind: "swing" | "hit" | "block" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
+    kind: "swing" | "hit" | "block" | "shieldBlock" | "shieldBreak" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
     x?: number; y?: number; z?: number;
     damage?: number;
     fromX?: number; fromZ?: number;
@@ -826,6 +927,20 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       case "block":
         fx.hitstop = Math.max(fx.hitstop, 0.045);
         shake(0.16);
+        break;
+      case "shieldBlock":
+        // 被盾挡下：短促金属声 + 飘字「盾挡」，告诉玩家换重击/绕后/鞭扫。
+        fx.hitstop = Math.max(fx.hitstop, 0.03);
+        if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
+          floatText(event.x, event.y + 0.55, event.z, "盾挡", "block");
+        }
+        break;
+      case "shieldBreak":
+        fx.hitstop = Math.max(fx.hitstop, 0.07);
+        shake(0.24);
+        if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
+          floatText(event.x, event.y + 0.55, event.z, "破盾", "shield");
+        }
         break;
       case "parry":
         fx.hitstop = Math.max(fx.hitstop, 0.09);

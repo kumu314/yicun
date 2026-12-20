@@ -140,9 +140,9 @@
 
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
-| 纯逻辑 | `node test/mountain/logic.mjs` | 56 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式；WP5 隐藏点位置合法性/开关关闭不触发/发现入档/神龛回气存档与三选一升级/刷新保留与重置/箭袋 12→18 与缺箭限制/音频映射/最坏 draw call 上界 18 ≤ 20；WP5 存档 v3 往返） |
+| 纯逻辑 | `node test/mountain/logic.mjs` | 63 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式；WP5 隐藏点位置合法性/开关关闭不触发/发现入档/神龛回气存档与三选一升级/刷新保留与重置/箭袋 12→18 与缺箭限制/音频映射/最坏 draw call 上界 18 ≤ 20；WP6 高度场黄金哈希、种子 PRNG 与 `Math.random` 静态扫描、开关默认关/变体编组、盾匪正面挡轻击/箭矢与重击/鞭扫/绕后、快刀手三连斩/弹反断连/翻滚无敌帧、群战名额 2 与环位确定性、敌人×武器矩阵无通吃） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.37 MB（gzip-6 852.9 kB，WP5 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.38 MB（raw 3,383,055 B / gzip-6 855,746 B，WP6 后；SHA-256 `6f1aeb67eadcea8e4f254cb23f00092bd69a28050312cce6a5390f409a28871b`）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -160,6 +160,7 @@
 | 手机（触屏探针） | `MOUNTAIN_HEADED=1 node scripts/mountain-touch.mjs`（0.0 入仓；390 × 844，`hasTouch + isMobile`，DPR 2，真实 CDP `Input.dispatchTouchEvent`） | 2026-12-20 headed 通过：真实触摸点「上山」可开局；`#touch` 显示，8 个 HUD/控件全部可见、在视口内、两两不重叠（摇杆 116 px、斩 66 px、守/攀/跳/换/小地图/兵器栏 46–154 px）；摇杆上推 1.3 模拟秒推进 2.83 m；触屏「斩」进入 `windup`、`strike` 推进；按「守」`player.guard=true`、松开复位；「跳」`vy=1.48`、离地（y 5.282→6.293）；「换」剑→枪；于 (-107,72) 51.3° 陡坡按「攀+上推」`climbing=true`、体力 100→96；点小地图开山海图（时间冻结 Δ=0）→ 点关闭恢复；零报错。**真机 iOS Safari / Android Chrome 尚未上手（0.3）**；旧读数 13.84 m 标「待复测」 |
 | 存档 | 清据点 → 死亡 → 重开（**原脚本未入仓**） | **待复测**：旧结论「继续上次恢复位置/据点/血量」无脚本可复跑；0.2 回归时补探针并入 `logic.mjs` |
 | 隐藏点/神龛（WP5） | `MOUNTAIN_HEADED=1 node scripts/mountain-secrets.mjs http://127.0.0.1:5392`（2.4 入仓） | 2026-12-20 headed 通过（43 项检查、零报错、负载 35→61%）：`?wp5=1` 下 80 m 内线索启用（开局 shrine-foot 51.7 m / relic-stele-foothill 24.2 m 启用，relic-gourd-west 86.6 m 禁用），鸟群/直烟柱截图，走到遗物弹冷青卡并入档，三座神龛各回气/存档/一次性升级（血 125 / 体力 125 且按 `2` 不切兵器 / 箭袋 18），刷新后状态与加成保留且不重复触发；默认关零节点/零触发/箭袋行隐藏，运行时可开可关；低档线索仍可见；四场景 + 开图视点 draw call 增量 ≤ +7（最坏几何上界 18 ≤ 20）|
+| 敌人变体/群战导演（WP6） | `MOUNTAIN_HEADED=1 node scripts/mountain-enemies.mjs http://127.0.0.1:5392`（2.5 入仓） | 2026-12-20 headed 通过（30 项检查、零报错、负载 35→66%）：`?wp6=1` 下溪谷渡口出盾匪（正面轻击/箭被挡，重击/鞭扫破盾，绕后命中；举盾走位最大偏角 4e-18 rad）、断崖隘口出快刀手（三连斩起手间隔 0.6/0.8 s，第三刀红刀，状态字「连斩/红刀」）；3 人围攻同时出手 ≤2、环位 3 个互不重复；运行时关回 16 人原编组、再开变体回来；默认关 16 人 / 259 网格 / 无盾与头巾网格；敌人×武器矩阵无通吃（鞭破盾，枪/弓克快刀手）；构建 gzip 增量 +2,816 B（≤15 kB） |
 
 山寨扩建后全山探针一次连续跑完的实测轨迹（`MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 240`）：
 
@@ -320,7 +321,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 ### 2.4 隐藏点与神龛（WP5，2026-12-21）
 
-**开关**：新增 `src/mountain/features.ts`，`flags = { secrets: false }` 默认关；URL `?wp5=1`（或 `?flags=secrets|all`）或运行时 `window.__mountain.flags.set("secrets", on)` 打开。默认关闭时零节点、零触发、箭袋行隐藏、弓保持原无限箭（不改既有行为）。
+**开关**：新增 `src/mountain/features.ts`，`flags = { secrets: false, enemies: false }` 默认关；URL `?wp5=1`（或 `?flags=secrets|all`）或运行时 `window.__mountain.flags.set("secrets", on)` 打开。默认关闭时零节点、零触发、箭袋行隐藏、弓保持原无限箭（不改既有行为）。
 
 **落点**：
 - 新 `src/mountain/secrets.ts`：3 座神龛（山脚土地龛 `shrine-foot` (-40.4,163.7)、溪谷石龛 `shrine-creek` (-6.4,25.5)、断崖风龛 `shrine-cliff` (-38.7,-82.3)，半径 4.5）+ 6 件遗物（石碑 `relic-stele-foothill` 哨卡旧碑 / `relic-stele-creek`、酒葫芦 `relic-gourd-west` / `relic-gourd-cliff`、遗骨 `relic-bones-pine` / `relic-bones-lookout`，半径 4.0，每件 4 句）。位置在逻辑测试里用 `walkableAt`/`heightAt`/`waterDepthAt`/`blockedAt` 校验，不落水/墙内；与主路、据点保持距离；未改 `terrain.ts`。
@@ -355,11 +356,53 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **未做/边界**：线索只按 80 m 距离门控，不做视锥裁剪；神龛只做一次性升级，无商店/洗点；遗物只读文本，无收集奖励；没有新增存档键（沿用 v3 的 `hidden`/`shrine`）；真人「偏离主路→看到线索→到达」的试玩门尚未做。
 
+### 2.5 盾匪/快刀手与群战导演（WP6，2026-12-21）
+
+**开关**：`features.ts` 扩为 `{ secrets:false, enemies:false }`；URL `?wp6=1`（或 `?flags=enemies|all`）或运行时 `flags.set("enemies", on)`。默认关：16 人原编组、无盾/头巾网格、导演不 tick、无状态字；探针/试玩显式打开。
+
+**落点**：
+- `world.ts`：`WP6_VARIANTS` 只换种类不改人数——溪谷渡口 `creek-ford` 索引 1 → 盾匪（110 血），断崖隘口 `cliff-pass` 索引 2 → 快刀手（85 血、`damageScale 1.1`）；`campEnemies`/`fillEnemies` 由 `createWorld`、`respawn`、`setEnemiesEnabled` 共用；运行时开关重置导演/箭矢/交战状态。
+- `combat.ts`：盾匪正面盾弧 `SHIELD_ARC=1.05`（约 60°）、`SHIELD_BREAK_TIME=2.6 s`；正面轻击/普通箭被挡（`shieldBlock`，攻击者反震 0.16、零伤害）；重击（`heavy`/`attackKind=break`）或鞭扫破盾（`shieldBreak`，伤害照常、目标硬直 0.5/0.32、盾落 2.6 s）；绕侧/背后直接命中；**弹反/打崩只让盾匪硬直，盾仍护正面**——想破盾必须换招/绕后/鞭，不能靠弹反后连砍；处决绕开盾。`SHIELD_TURN=2.6 rad/s` 低于玩家冲刺绕圈角速度；`walkFighter(..., keepFacing)` 让盾匪侧移/后退时仍面向玩家，破盾后恢复 4.5 rad/s。
+- 快刀手：`SWIFT_COMBO=3`、续斩间隙 0.06 s、长冷却 1.15 s；第三刀 `attackKind=red`（不可格挡/弹反、吃 1.35× 重击倍率）；弹反清空 `comboLeft` 并硬直 0.9 s；连斩中轻击/箭不打断（`swiftPoise`）；每刀把玩家打出 0.3 s 硬直（压制慢兵器/无脑连打）；翻滚无敌帧逐刀可躲。
+- `director.ts`：纯逻辑群战导演，2 个出手名额、新起手间隔 0.7 s、8 个环位（`RING_RANGE=34`）；起手成功占名额，回到 idle 且 `comboLeft<=0` 释放；快刀手续斩沿用名额、不刷新间隔；环位按角度最近空槽确定性分配；弓手也占出手名额。
+- `rng.ts`：FNV-1a + fmix32 种子、mulberry32 单步；每个 Fighter 以 `hashSeed(id,"ai")` 持有 `rngState`，横移换向走 `nextRandom`；判定路径静态扫描无 `Math.random`（仅 `audio.ts` 噪声与 `render.ts` 镜头抖动保留）。v3 的 `seed(campId,slice,saveFlags,step)` 入口保留给 WP7 天气/后续巡逻；WP6 用每敌人 id 播种以保留个体差异。
+- `render.ts`：盾匪圆盾（铁边/漆面/铜脐）护胸，破盾时移到身侧垂下（x −0.6 / y 0.58 / pitch 0.35），重新举起平滑回位；快刀手朱红头巾 + 两条飘带；状态字 `<u>`「举盾/破盾/连斩/红刀」，`shield-up/down`、`combo/finisher` CSS；`feedback` 新增盾挡/破盾飘字与音效。
+- `audio.ts`：`shieldBlock`（闷木+铁边钝响）、`shieldBreak`（木裂下坠），与格挡脆铁声、弹反高音区分。
+- `main.ts`：训练提示追加「盾匪：重击/绕后/鞭扫破盾 · 快刀手：弹反/翻滚断连」；`__mountain.enemies = { enabled, roster, director }` 提供只读快照。
+
+**验证**：
+- `node test/mountain/logic.mjs` **63/63**（新增 WP6：高度场黄金哈希、种子 PRNG/静态扫描、开关编组、盾匪正面/破盾/绕后/硬直仍挡、快刀手连招/弹反/翻滚、导演名额/环位/三人确定性、敌人×武器矩阵）。矩阵抽到 `test/mountain/duel.mjs`，逻辑测试与浏览器探针共用同一份读数。
+- `npm run build` 通过（含 `tsc --noEmit` 0 错）；`dist/mountain.html` raw **3,383,055 B**、gzip-6 **855,746 B**、SHA-256 `6f1aeb67eadcea8e4f254cb23f00092bd69a28050312cce6a5390f409a28871b`（记 `6f1aeb67eadc`）；相对 WP5 raw +8,656 B、gzip-6 **+2,816 B**（WP6 预算 15 kB；距 1,048,576 B 封顶余量 192,830 B）；新增/改动逻辑文件 `director.ts` 6,343 B + `rng.ts` 2,027 B + `features.ts` 1,321 B = **9,691 B**（15 kB 预算）。
+- `MOUNTAIN_HEADED=1 node scripts/mountain-enemies.mjs http://127.0.0.1:5392`（2026-12-20 UTC 17:38–17:39；1280×720、DPR 1；headed Chrome 159.0.8154.112；自动档 `low`；ANGLE `Intel(R) UHD Graphics`；负载 35→66%；种子：地形冻结、战斗横移走 id 种子 PRNG、矩阵确定性）**30 项检查全过、零 pageerror**；报告 `D:/opencode_temp/shots/mountain-enemies-report.json`（脚本路径、构建 SHA/raw/gzip6、环境、视口/DPR、档位、帧数/采样时长、负载、可见性、原始帧路径、阈值、截图 sha256）：
+  - 盾匪：正面轻击 hp 110→110、飘字「盾挡」；长按重击 hp 75、`shieldBroken=2.4`、状态字「破盾」；2.6 s 后「举盾」；绕后 hp 84、无盾挡；鞭扫 hp 84 + 破盾；正面箭 hp 110 + 盾挡；举盾走位最大偏角 **4e-18 rad**（截图 `wp6-shield-guard.png` / `wp6-shield-break.png`）。
+  - 快刀手：起手 12.7 / 13.3 / 14.1 / 16.0 s（combo 2→1→0→2；续斩 0.6 / 0.8 s；收招后 1.9 s），第三刀 `red`、状态字「红刀」；玩家最低 hp 61（探针每 100 ms 回满，仍记录到被打）；截图 `wp6-swift-combo.png` / `wp6-swift-finisher.png`。
+  - 导演：3 人围攻 211 帧采样，同时出手最大 **2**、出现过 2；环位 `[4,5,0]` 互不重复；截图 `wp6-director-ring.png`。
+  - 开关：运行时关 → 16 人原编组、导演空；再开 → 盾/快刀各 1；默认关 16 人、**259 网格**、盾/头巾网格 0、导演空。
+  - 预算：溪谷 156→159（+3）、断崖 226→229（+3）draw call p50；网格 527→533 / 632→638（盾 3、头巾 3）。**采样时宿主负载 56–100%，按 v3 停止规则记为受污染读数，不作性能门结论**；结构增量与默认关 259 网格是硬证据，性能门待低负载复测。
+- 矩阵（朴素打法：只轻击+普通格挡，40 s 上限；读数与逻辑测试一致）：
+
+| 兵器 | 刀匪 | 枪手 | 弓手 | 盾匪 | 快刀手 | 通吃 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 剑 | 胜 3.3 s | 胜 3.7 s | 胜 4.7 s | **败**（敌 110） | **败**（敌 7） | 否 |
+| 枪 | 胜 2.1 s | 胜 2.1 s | 胜 2.7 s | **败**（敌 110） | 胜 2.4 s | 否 |
+| 鞭 | 胜 4.7 s | 胜 5.3 s | 胜 4.0 s | 胜 6.4 s（破盾 3 次） | **败**（敌 7） | 否 |
+| 弓 | 胜 7.2 s | 胜 7.2 s | 胜 4.2 s | **败**（敌 38） | 胜 5.6 s | 否 |
+
+  - 盾匪教「换解法」（重击/绕后/鞭扫），快刀手教「弹反/翻滚/长兵器抢攻」；没有武器通吃，每种敌人至少有一把朴素解法；矩阵两次重跑逐项一致。
+- 回归（默认关，2026-12-21 headed，构建 `6f1aeb67eadc`，日志 `D:/opencode_temp/shots/wp6-reg-*.log`，退出码均 0、零报错）：`mountain-check.mjs` 16 敌人 / 6 据点 / 1,827 道具 / **259 网格** / 移动 9.82 m / 2.8 模拟秒 / 方差 15.48 / 单帧 draw call 194；`mountain-save.mjs`（v3 写入/刷新保留、v2 迁移）、`mountain-story.mjs`（六片→结局→`ending=give`）、`mountain-clear.mjs`（换旗/灭火/全图注脚）、`mountain-gong.mjs`（响锣→破锣→过门清寨且 3 名敌人存活）、`mountain-audio.mjs`（真实点击后 `AudioContext.state="running"`）、`mountain-training.mjs`（木人/提示/轻松模式）、`mountain-feedback.mjs`（停顿/刀光/方向提示/震动开关）、`mountain-moves.mjs`（四兵器 16 招 + 行走 8.15 m）全部通过；全山 `mountain-campaign.mjs 4 600` 六据点依次清完（松林 1 次死亡，其余 0 死亡，终点 `(-3.1,-157.6)`，零报错）——全程未打开 WP6 开关，基线行为未回退。
+
+**决策/边界**：
+- 弹反不破盾：早期朴素剑靠弹反硬直连砍能赢盾匪，等于绕开教学点；改为盾仍护正面（注释在 `combat.ts`）。
+- 快刀手 `damageScale 1.1` + 第三刀红刀：朴素站桩剑/鞭会输，枪/弓能赢；实际手感与「3 名新玩家 ≥2 人能说出盾匪用哪把/快刀手怎么打」的试玩门仍待做。
+- 导演环位只用于走位，不画可视化圆环；状态字与截图是当前可读性证据。
+- WP6 不改 `terrain.ts`、不改存档字段（仍 v3）；开关默认关，旧探针/零隐藏通关不受影响。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
 - 一次攀爬在 46° 以上陡坡只能上约 4.6 m（体力 100、消耗 16/s），掉下崖必须沿山路绕回。
-- 没有音乐/环境声，没有任务与对话；据点清除有横幅、锣声与 HUD 文本。隐藏点（神龛/遗物）默认关，需 `?wp5=1` 或运行时 `flags.set("secrets", true)` 打开。
+- 没有音乐/环境声，没有任务与对话；据点清除有横幅、锣声与 HUD 文本。隐藏点（神龛/遗物）默认关，需 `?wp5=1` 或运行时 `flags.set("secrets", true)` 打开。盾匪/快刀手默认关，需 `?wp6=1` 或 `flags.set("enemies", true)` 打开；默认关仍是 16 人原编组、259 网格。
+- WP6 的「盾匪教换解法、快刀手教弹反/翻滚」目前由逻辑矩阵与浏览器探针验证，**3 名新玩家 ≥2 人能复述的试玩门仍未做**；导演环位只用于走位，画面不画可视圆环；WP6 预算轮采样负载 56–100%，按停止规则只记受污染读数，性能门待低负载复测。
 - 性能按四场景各 30 s 采样过（0.1 记录），但共享开发机负载波动 12–100%；97% 负载时 `camp-melee` 会回落到 p95 33.2 ms。Android Chrome 真机已测（0.3），iOS Safari 真机未测。
 - 树、岩石、灌木、草丛不投射阴影（只接收建筑/人物阴影），以免阴影通道被 thin instance 拖垮；湖面是单层平面 + 法线流动，没有真实反射与折射；远山是无雾的三层环形剪影，不是真几何。
 - 存档只写 `localStorage`（`yicun.mountain.save.v3`，旧 `v2` 键只读回退），不涉及后端与回放契约。

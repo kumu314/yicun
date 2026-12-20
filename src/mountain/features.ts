@@ -1,15 +1,15 @@
 // 每个 WP 一个功能开关：默认全关，探针/试玩显式打开。
 //
 // 打开方式（任一）：
-//   - URL：mountain.html?flags=secrets  或  ?flags=all  或  ?wp5=1
-//   - 运行时：window.__mountain.flags.set("secrets", true)
-// 逻辑测试里没有 location，默认保持关；测试直接传参或调 world.setSecretsEnabled(true)。
+//   - URL：mountain.html?flags=secrets,enemies  或  ?flags=all  或  ?wp5=1 / ?wp6=1
+//   - 运行时：window.__mountain.flags.set("secrets", true) / set("enemies", true)
+// 逻辑测试里没有 location，默认保持关；测试直接传参或调 world.setSecretsEnabled / setEnemiesEnabled。
 
-export type FeatureName = "secrets";
+export type FeatureName = "secrets" | "enemies";
 export type FeatureFlags = Record<FeatureName, boolean>;
 
 function fromUrl(): FeatureFlags {
-  const out: FeatureFlags = { secrets: false };
+  const out: FeatureFlags = { secrets: false, enemies: false };
   if (typeof location === "undefined") return out;
   try {
     const q = new URLSearchParams(location.search);
@@ -18,7 +18,9 @@ function fromUrl(): FeatureFlags {
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     if (list.includes("all") || list.includes("secrets")) out.secrets = true;
+    if (list.includes("all") || list.includes("enemies")) out.enemies = true;
     if (q.get("wp5") === "1") out.secrets = true;
+    if (q.get("wp6") === "1") out.enemies = true;
   } catch {
     // 非法查询串：保持默认关。
   }

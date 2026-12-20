@@ -4,6 +4,7 @@
 // 也不读 DOM。跑法：node test/mountain/logic.mjs
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   LAKE,
   START,
@@ -35,8 +36,14 @@ import {
   meleeReach,
   PARRY_WINDOW_DESKTOP,
   PARRY_WINDOW_TOUCH,
+  pickTarget,
   resolveMelee,
   ROLL_STAMINA,
+  SHIELD_ARC,
+  SHIELD_BREAK_TIME,
+  SWIFT_CHAIN_GAP,
+  SWIFT_COMBO,
+  SWIFT_COOLDOWN,
   startAttack,
   startRoll,
   stepArrows,
@@ -44,9 +51,26 @@ import {
   tryExecute,
   updateAI,
 } from "../../src/mountain/combat.ts";
+import {
+  DIRECTOR_ATTACK_GAP,
+  DIRECTOR_MAX_ATTACKERS,
+  RING_SLOTS,
+  beginAttack,
+  canStartAttack,
+  createDirector,
+  ringAngle,
+  ringPoint,
+  ringRadius,
+  snapshotDirector,
+  tickDirector,
+  updateRing,
+} from "../../src/mountain/director.ts";
+import { hashSeed, nextRandom, rngFrom, seed } from "../../src/mountain/rng.ts";
+import { weapons } from "../../src/engine/weapons.ts";
 import { WEAPON_MOVES, moveCount, moveSpec, sampleHand } from "../../src/mountain/moves.ts";
-import { CAMPS, SAVE_KEY, SAVE_KEY_V2, createWorld, migrateSave } from "../../src/mountain/world.ts";
+import { CAMPS, SAVE_KEY, SAVE_KEY_V2, campEnemies, createWorld, migrateSave } from "../../src/mountain/world.ts";
 import { soundForWorldEvent } from "../../src/mountain/audio.ts";
+import { flatDuelWorld, runDuelMatrix } from "./duel.mjs";
 import { scatterProps } from "../../src/mountain/scatter.ts";
 import { SUMMIT_OUTPOST, outpostBlocksSegment } from "../../src/mountain/outpost.ts";
 import { ATLAS_SIZE, MINIMAP_SPAN, mapPoint } from "../../src/mountain/map.ts";
@@ -1340,6 +1364,500 @@ test("WP5 音频：神龛钵音、遗物三音磬、升级两音与路引/铜锣
   assert.equal(fragment, null);
   assert.equal(gong, "gong");
   assert.equal(new Set([shrine, relic, gong]).size, 3);
+});
+
+// ——— WP6：盾匪 / 快刀手 / 群战导演 / 种子 PRNG ———
+
+test("WP6 高度场冻结：terrain.ts 黄金哈希不变", () => {
+  assert.equal(heights.length, 66049);
+  let h = 0x811c9dc5 >>> 0;
+  for (let i = 0; i < heights.length; i++) {
+    const q = Math.round(heights[i] * 1000) | 0;
+    h ^= q & 0xff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+    h ^= (q >>> 8) & 0xff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+    h ^= (q >>> 16) & 0xff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+    h ^= (q >>> 24) & 0xff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  assert.equal((h >>> 0).toString(16).padStart(8, "0"), "4c7322f4", "terrain.ts 高度场被改动：WP1–WP6 不许碰地形");
+  assert.equal(Math.round(heightAt(START.x, START.z) * 1000), 5282);
+  assert.equal(Math.round(heightAt(-200, -150) * 1000), 5994);
+});
+
+test("WP6 种子 PRNG：同种子同序列，判定路径无 Math.random", () => {
+  assert.equal(seed("creek-ford", "ai", 0, 0), 341301573);
+  assert.equal(seed("creek-ford", "ai", 0, 0), seed("creek-ford", "ai", 0, 0));
+  assert.notEqual(seed("creek-ford", "ai", 1, 0), seed("creek-ford", "ai", 0, 0));
+  assert.notEqual(seed("cliff-pass", "ai", 0, 0), seed("creek-ford", "ai", 0, 0));
+  assert.equal(hashSeed("a", 1, "b"), hashSeed("a", 1, "b"));
+  const seq1 = Array.from({ length: 5 }, rngFrom(seed("creek-ford", "ai", 0, 0)));
+  const seq2 = Array.from({ length: 5 }, rngFrom(seed("creek-ford", "ai", 0, 0)));
+  assert.deepEqual(seq1, seq2, "同种子必须同序列");
+  assert.ok(Math.abs(seq1[0] - 0.92363) < 1e-5, `首值变了：${seq1[0]}`);
+  const seq3 = Array.from({ length: 5 }, rngFrom(seed("creek-ford", "ai", 1, 0)));
+  assert.notDeepEqual(seq1, seq3);
+  // nextRandom 纯函数：不改入参，值落在 [0,1)
+  const s0 = 12345;
+  const r1 = nextRandom(s0);
+  assert.equal(s0, 12345);
+  assert.equal(r1.state, nextRandom(s0).state);
+  assert.equal(r1.value, nextRandom(s0).value);
+  assert.ok(r1.value >= 0 && r1.value < 1);
+  let sum = 0;
+  let state = hashSeed("dist");
+  for (let i = 0; i < 1000; i++) {
+    const step = nextRandom(state);
+    state = step.state;
+    sum += step.value;
+  }
+  assert.ok(sum / 1000 > 0.45 && sum / 1000 < 0.55, `分布均值应接近 0.5，实际 ${(sum / 1000).toFixed(3)}`);
+  // 静态扫描：判定路径（含 rng/director/world/combat/secrets/physics）去注释后不得出现 Math.random。
+  const strip = (p) =>
+    readFileSync(new URL(p, import.meta.url), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+  for (const file of [
+    "../../src/mountain/combat.ts",
+    "../../src/mountain/world.ts",
+    "../../src/mountain/director.ts",
+    "../../src/mountain/rng.ts",
+    "../../src/mountain/secrets.ts",
+    "../../src/mountain/physics.ts",
+  ]) {
+    assert.equal(/Math\s*\.\s*random/.test(strip(file)), false, `${file} 判定路径不应出现 Math.random`);
+  }
+});
+
+test("WP6 功能开关：默认关仍是 16 人原编组；打开后溪谷渡口出盾匪、断崖隘口出快刀手", () => {
+  const base = createWorld(null, false, false);
+  assert.equal(base.enemiesEnabled, false);
+  assert.equal(base.enemies.length, 16);
+  assert.deepEqual(base.enemies.map((e) => e.kind), CAMPS.flatMap((c) => c.enemies.map((e) => e.kind)));
+  assert.equal(base.enemies.some((e) => e.kind === "shield-bandit" || e.kind === "swift-bandit"), false);
+  assert.equal(base.enemies.some((e) => e.name === "盾匪" || e.name === "快刀手"), false);
+
+  assert.equal(campEnemies(CAMPS[2], false)[1].kind, "saber-bandit");
+  assert.equal(campEnemies(CAMPS[2], true)[1].kind, "shield-bandit");
+  assert.equal(campEnemies(CAMPS[3], false)[2].kind, "saber-bandit");
+  assert.equal(campEnemies(CAMPS[3], true)[2].kind, "swift-bandit");
+
+  const on = createWorld(null, false, true);
+  assert.equal(on.enemiesEnabled, true);
+  assert.equal(on.enemies.length, 16, "只换种类不改人数");
+  assert.deepEqual(on.enemies.map((e) => e.id), base.enemies.map((e) => e.id));
+  const shield = on.enemies.find((e) => e.kind === "shield-bandit");
+  const swift = on.enemies.find((e) => e.kind === "swift-bandit");
+  assert.ok(shield && swift);
+  assert.ok(shield.id.startsWith("creek-ford-"));
+  assert.ok(swift.id.startsWith("cliff-pass-"));
+  assert.equal(shield.name, "盾匪");
+  assert.equal(swift.name, "快刀手");
+  assert.equal(shield.weapon, "sword");
+  assert.equal(swift.weapon, "sword");
+  assert.equal(shield.hp, 110);
+  assert.equal(swift.hp, 85);
+  assert.equal(shield.shield, true);
+  assert.equal(shield.shieldBroken, 0);
+  for (const e of [shield, swift]) {
+    assert.ok(walkableAt(e.body.x, e.body.z), `${e.name} 出生点必须可走`);
+    assert.ok(e.body.y >= LAKE.level || waterDepthAt(e.body.x, e.body.z) < 0.8, "不能生在深水里");
+  }
+
+  // 运行时开关：关 → 开 → 关，编组与基线一致。
+  base.setEnemiesEnabled(true);
+  assert.equal(base.enemiesEnabled, true);
+  assert.equal(base.enemies.filter((e) => e.kind === "shield-bandit").length, 1);
+  assert.equal(base.enemies.filter((e) => e.kind === "swift-bandit").length, 1);
+  assert.equal(base.enemies.length, 16);
+  base.setEnemiesEnabled(false);
+  assert.equal(base.enemiesEnabled, false);
+  assert.deepEqual(base.enemies.map((e) => e.kind), CAMPS.flatMap((c) => c.enemies.map((e) => e.kind)));
+  assert.equal(base.enemies.length, 16);
+});
+
+test("WP6 盾匪：正面轻击/箭矢被盾挡，重击、绕后、鞭扫破防，硬直时盾护不住", () => {
+  const world = flatDuelWorld();
+  const strike = ({ x = 0, z = 1.5, weapon = "sword", heavy = false, kind = "normal", targetStagger = 0 } = {}) => {
+    const attacker = makeFighter({ id: "p", kind: "player", team: "player", x, z, y: 0, weapon });
+    const target = makeFighter({ id: "shield-0", kind: "shield-bandit", name: "盾匪", team: "bandit", x: 0, z: 0, y: 0, weapon: "sword", hp: 100 });
+    attacker.yaw = Math.atan2(-x, -z);
+    target.yaw = 0; // 面向 +z：攻击者位于 +z 一侧时算正面
+    attacker.attackKind = kind;
+    attacker.heavy = heavy;
+    target.stagger = targetStagger;
+    const events = [];
+    resolveMelee(attacker, [attacker, target], world, events);
+    return { attacker, target, events };
+  };
+
+  // 正面轻击：被盾挡，零伤害，攻击者反震。
+  const light = strike();
+  assert.ok(light.events.some((e) => e.kind === "shieldBlock"), "正面轻击应被盾挡");
+  assert.equal(light.events.some((e) => e.kind === "hit"), false);
+  assert.equal(light.target.hp, 100);
+  assert.equal(light.target.shieldBroken, 0);
+  assert.ok(light.attacker.stagger > 0, "被盾挡会反震");
+  assert.equal(soundForWorldEvent(light.events.find((e) => e.kind === "shieldBlock")), "shieldBlock");
+
+  // 举盾走位时盾仍正对玩家（侧移/绕环不会把背露给正面站着的玩家）。
+  const faceBandit = makeFighter({ id: "face-0", kind: "shield-bandit", team: "bandit", x: 0, z: 1.4, y: 0, weapon: "sword", hp: 110, aggro: 999, leash: 999 });
+  faceBandit.yaw = Math.PI; // 面向南边的玩家（-z）：atan2(0, -1.4) = π
+  const facePlayer = makeFighter({ id: "face-p", kind: "player", team: "player", x: 0, z: 0, y: 0, weapon: "sword" });
+  facePlayer.yaw = 0;
+  let faceErr = 0;
+  for (let i = 0; i < 90; i++) {
+    const tick = [];
+    stepFighter(faceBandit, [facePlayer, faceBandit], world, 1 / 60, tick);
+    updateAI(faceBandit, facePlayer, [facePlayer, faceBandit], world, 1 / 60, tick);
+    const toPlayer = Math.atan2(facePlayer.body.x - faceBandit.body.x, facePlayer.body.z - faceBandit.body.z);
+    let gap = Math.abs(toPlayer - faceBandit.yaw);
+    while (gap > Math.PI) gap = Math.abs(gap - Math.PI * 2);
+    faceErr = Math.max(faceErr, gap);
+  }
+  assert.ok(faceErr < 0.15, `盾匪走位时应保持正面朝玩家，最大偏角 ${faceErr.toFixed(3)} rad`);
+  assert.ok(Math.abs(faceBandit.body.x) > 0.2, "盾匪进入射程后应会侧移（不是站桩）");
+
+  // 正面重击（长按斩）：破盾 + 伤害。
+  const heavy = strike({ heavy: true, kind: "break" });
+  assert.ok(heavy.events.some((e) => e.kind === "shieldBreak"), "重击应破盾");
+  assert.ok(heavy.events.some((e) => e.kind === "hit"));
+  assert.equal(heavy.target.hp, 100 - Math.round(26 * 1.35));
+  assert.ok(heavy.target.shieldBroken > 0 && heavy.target.shieldBroken <= SHIELD_BREAK_TIME);
+  assert.ok(heavy.target.stagger > 0);
+  assert.equal(soundForWorldEvent(heavy.events.find((e) => e.kind === "shieldBreak")), "shieldBreak");
+
+  // 盾破后（SHIELD_BREAK_TIME 内）正面轻击能打中；超时后盾重新举起。
+  const afterBreak = strike();
+  afterBreak.target.shieldBroken = 1.5;
+  afterBreak.events.length = 0;
+  afterBreak.target.hp = 100;
+  resolveMelee(afterBreak.attacker, [afterBreak.attacker, afterBreak.target], world, afterBreak.events);
+  assert.ok(afterBreak.events.some((e) => e.kind === "hit"), "破盾窗口内正面轻击应命中");
+  assert.equal(afterBreak.target.hp, 100 - 26);
+  const duringBreak = heavy.target;
+  for (let i = 0; i < 200; i++) stepFighter(duringBreak, [duringBreak], world, 1 / 60, []);
+  assert.equal(duringBreak.shieldBroken, 0, "SHIELD_BREAK_TIME 后盾应重新举起");
+
+  // 侧面与背后：盾只护正面 ±60°，侧/后直接命中。
+  const flank = strike({ x: 1.5, z: 0 });
+  assert.equal(flank.events.some((e) => e.kind === "shieldBlock"), false, "侧面不该被盾挡");
+  assert.ok(flank.events.some((e) => e.kind === "hit"));
+  assert.equal(flank.target.hp, 100 - 26);
+  const rear = strike({ x: 0, z: -1.5 });
+  assert.equal(rear.events.some((e) => e.kind === "shieldBlock"), false, "背后不该被盾挡");
+  assert.ok(rear.events.some((e) => e.kind === "hit"));
+  assert.equal(rear.target.hp, 100 - 26);
+
+  // 鞭扫（正面轻挥）：无视盾挡，直接破盾并命中。
+  const whip = strike({ weapon: "whip" });
+  assert.ok(whip.events.some((e) => e.kind === "shieldBreak"), "鞭扫应破盾");
+  assert.ok(whip.events.some((e) => e.kind === "hit"));
+  assert.equal(whip.target.hp, 100 - 26);
+  assert.ok(whip.target.shieldBroken > 0);
+
+  // 被弹反/打崩硬直时，盾仍然护着正面（弹反不能变成绕盾捷径；破盾靠重击/鞭扫/绕侧）。
+  const staggered = strike({ targetStagger: 0.6 });
+  assert.ok(staggered.events.some((e) => e.kind === "shieldBlock"), "硬直中盾仍护正面");
+  assert.equal(staggered.target.hp, 100);
+  // 处决（破绽满且硬直）绕开盾：tryExecute 直接带走。
+  const execTarget = makeFighter({ id: "shield-exec", kind: "shield-bandit", team: "bandit", x: 0, z: 0, y: 0, weapon: "sword", hp: 100 });
+  execTarget.stagger = 1;
+  execTarget.executable = 1;
+  execTarget.posture = execTarget.postureMax;
+  const execPlayer = makeFighter({ id: "exec-p", kind: "player", team: "player", x: 0, z: 1.2, y: 0, weapon: "sword" });
+  execPlayer.yaw = Math.PI;
+  const execEvents = [];
+  assert.equal(tryExecute(execPlayer, [execPlayer, execTarget], world, execEvents), true, "对盾匪的处决应绕开盾");
+  assert.equal(execTarget.dead, true);
+
+  // 箭矢：正面被盾挡、侧面命中。
+  const shoot = (shooterX, shooterZ) => {
+    const shooter = makeFighter({ id: "archer-p", kind: "player", team: "player", x: shooterX, z: shooterZ, y: 0, weapon: "bow" });
+    const target = makeFighter({ id: "shield-arrow", kind: "shield-bandit", team: "bandit", x: 0, z: 0, y: 0, weapon: "sword", hp: 100 });
+    target.yaw = 0;
+    const arrows = [launchArrow("arrow-test", shooter, { x: target.body.x, y: target.body.y + 1.05, z: target.body.z }, 20)];
+    const events = [];
+    for (let i = 0; i < 240 && arrows.length; i++) stepArrows(arrows, [shooter, target], world, 1 / 60, events);
+    return { target, events };
+  };
+  const frontArrow = shoot(0, 4);
+  assert.ok(frontArrow.events.some((e) => e.kind === "shieldBlock"), "正面箭矢应被盾挡");
+  assert.equal(frontArrow.events.some((e) => e.kind === "arrowHit"), false);
+  assert.equal(frontArrow.target.hp, 100);
+  const sideArrow = shoot(4, 0);
+  assert.ok(sideArrow.events.some((e) => e.kind === "arrowHit"), "侧面箭矢应命中");
+  assert.ok(sideArrow.target.hp < 100);
+  assert.equal(sideArrow.events.some((e) => e.kind === "shieldBlock"), false);
+});
+
+test("WP6 快刀手：一套三连斩（续斩不刷新名额），弹反断连并长冷却，翻滚无敌帧可躲", () => {
+  const world = flatDuelWorld();
+  const dt = 1 / 60;
+  const makeDuel = () => {
+    const enemy = makeFighter({
+      id: "swift-0", kind: "swift-bandit", name: "快刀手", team: "bandit",
+      x: 0, z: 0, y: 0, weapon: "sword", hp: 85, damageScale: 1.1, aggro: 999, leash: 999,
+    });
+    const player = makeFighter({ id: "player", kind: "player", team: "player", x: 0, z: 1.4, y: 0, weapon: "sword", hp: 100000 });
+    player.yaw = Math.PI;
+    enemy.yaw = 0;
+    return { enemy, player, fighters: [player, enemy] };
+  };
+  const run = (mode, seconds) => {
+    const { enemy, player, fighters } = makeDuel();
+    const events = [];
+    const starts = [];
+    let prevPhase = "idle";
+    let t = 0;
+    let parryAt = -1;
+    let parryCombo = null;
+    while (t < seconds && !player.dead) {
+      if (mode === "guard") {
+        player.guard = true;
+        player.guardAge = 1;
+      }
+      if (mode === "parry" && enemy.phase === "windup" && enemy.timer <= 0.1 && !player.guard) {
+        player.guard = true;
+        player.guardAge = 0;
+      }
+      if (mode === "roll" && enemy.phase === "windup" && enemy.timer <= 0.08 && player.rollTimer <= 0) {
+        player.body.stamina = 100;
+        startRoll(player, Math.PI);
+      }
+      const tick = [];
+      stepFighter(enemy, fighters, world, dt, tick);
+      updateAI(enemy, player, fighters, world, dt, tick);
+      stepFighter(player, fighters, world, dt, tick);
+      for (const ev of tick) {
+        events.push({ ...ev, t });
+        if (ev.kind === "parry" && parryAt < 0) {
+          parryAt = t;
+          parryCombo = enemy.comboLeft;
+        }
+      }
+      if (enemy.phase === "windup" && prevPhase !== "windup") starts.push(t);
+      prevPhase = enemy.phase;
+      t += dt;
+    }
+    return { enemy, player, events, starts, parryAt, parryCombo };
+  };
+
+  // 普通对砍：首斩 + 续斩共三刀，间隔很短；三刀后进入长冷却。
+  const plain = run("none", 6);
+  assert.ok(plain.starts.length >= 4, `6 秒内应至少打出 4 次起手（含连招），实际 ${plain.starts.length}`);
+  assert.equal(SWIFT_COMBO, 3);
+  // 一刀总时长 0.7 s + 续斩间隙 0.06 s + 1~2 帧量化 ≈ 0.82 s；远小于长冷却 1.15 s。
+  assert.ok(plain.starts[1] - plain.starts[0] < 0.95, `续斩应紧接上一刀，实际隔 ${(plain.starts[1] - plain.starts[0]).toFixed(2)}s`);
+  assert.ok(plain.starts[2] - plain.starts[1] < 0.95, `第三刀应紧接第二刀，实际隔 ${(plain.starts[2] - plain.starts[1]).toFixed(2)}s`);
+  assert.ok(plain.starts[3] - plain.starts[2] > SWIFT_COOLDOWN + 0.5, `第三刀收招后应等长冷却 ≥ ${SWIFT_COOLDOWN}s，实际 ${(plain.starts[3] - plain.starts[2]).toFixed(2)}s`);
+  const plainHits = plain.events.filter((e) => e.kind === "hit" && e.target === "player");
+  const earlyHits = plainHits.length;
+  assert.ok(earlyHits >= 3, `第一套连招应命中 3 刀，实际 ${earlyHits}`);
+  assert.equal(plain.player.hp, 100000 - plainHits.reduce((n, e) => n + e.damage, 0));
+
+  // 弹反：第一刀被弹反 → 攻击者硬直、连招清零、不刷新续斩；下一刀要等硬直与冷却之后。
+  const parried = run("parry", 6);
+  assert.ok(parried.parryAt >= 0, "应触发弹反");
+  assert.equal(parried.parryCombo, 0, "弹反应打断快刀手连招");
+  const afterParry = parried.starts.filter((s) => s > parried.parryAt + 1e-6);
+  assert.ok(afterParry.length >= 1, "弹反后快刀手应能重新起手");
+  assert.ok(afterParry[0] - parried.parryAt >= 0.85, `弹反硬直期间不该起手：隔 ${(afterParry[0] - parried.parryAt).toFixed(2)}s`);
+  const hitsBeforeRecover = parried.events.filter((e) => e.kind === "hit" && e.target === "player" && afterParry.length === 0);
+  assert.equal(hitsBeforeRecover.length, 0);
+  // 第一套连招被弹反打断：弹反后到长冷却结束前不会出现连珠三刀。
+  // 被弹反后的 0.9 s 硬直窗口里快刀手一刀都砍不出来（不弹反时同窗口会挨第二刀）。
+  const swingsIn = (r, from, to) => r.events.filter((e) => e.kind === "swing" && e.fighter === "swift-0" && e.t > from && e.t <= to).length;
+  const parriedWindow = swingsIn(parried, parried.parryAt, parried.parryAt + 0.9);
+  const plainWindow = swingsIn(plain, parried.parryAt, parried.parryAt + 0.9);
+  assert.equal(parriedWindow, 0, "弹反硬直窗口内不该再出刀");
+  assert.ok(plainWindow >= 1, "对照：不弹反时同一窗口应有续斩");
+
+  // 只站桩格挡：前两刀白招被挡（各吃 20% 伤害），第三刀红刀收尾不可格挡、吃满重击伤害。
+  const guarded = run("guard", 4);
+  const firstCombo = guarded.events
+    .filter((e) => (e.kind === "hit" || e.kind === "block") && e.target === "player")
+    .slice(0, 3);
+  assert.deepEqual(firstCombo.map((e) => e.kind), ["block", "block", "hit"], "站桩格挡：两白挡下、红刀收尾挡不住");
+  assert.equal(firstCombo[2].unblockable, true, "第三刀应标记为不可格挡（红刀）");
+  assert.equal(firstCombo[2].damage, Math.round(26 * 1.1 * 1.35), "红刀收尾应吃重击倍率");
+  const finisherSwings = guarded.events.filter((e) => e.kind === "swing" && e.attackKind === "red");
+  assert.ok(finisherSwings.length >= 1, "快刀手第三刀应为红刀");
+
+  // 翻滚：每一刀都在无敌帧里穿过，4 秒内 0 次命中。
+  const rolled = run("roll", 4);
+  const rollSwings = rolled.events.filter((e) => e.kind === "swing" && e.fighter === "swift-0").length;
+  assert.ok(rollSwings >= 3, `翻滚测试里快刀手仍应出刀，实际 ${rollSwings}`);
+  assert.equal(rolled.events.filter((e) => e.kind === "hit" && e.target === "player").length, 0, "翻滚无敌帧应躲开连斩每刀");
+  assert.equal(rolled.player.hp, 100000);
+  assert.ok(rolled.events.filter((e) => e.kind === "roll").length >= 1 || rolled.player.invulnerable >= 0);
+  assert.ok(SWIFT_CHAIN_GAP < 0.1);
+});
+
+test("WP6 群战导演：名额 2、起手间隔 ≥ 0.7 s、环位互不重复且确定性", () => {
+  // 1) 纯导演状态机
+  const d = createDirector();
+  assert.equal(d.maxAttackers, DIRECTOR_MAX_ATTACKERS);
+  assert.equal(d.gap, DIRECTOR_ATTACK_GAP);
+  const mk = (id, x, z) => makeFighter({ id, team: "bandit", x, z, y: 0, weapon: "sword" });
+  // 导演只在 startAttack 成功（phase=windup）后登记名额；单测直接构造 windup 状态。
+  const a = mk("e-a", 0, 2);
+  const b = mk("e-b", 0.5, 2);
+  const c = mk("e-c", -0.5, 2);
+  a.phase = "windup";
+  b.phase = "windup";
+  c.phase = "windup";
+  assert.equal(canStartAttack(d, a), true);
+  beginAttack(d, a);
+  assert.deepEqual(snapshotDirector(d).attackers, ["e-a"]);
+  assert.equal(canStartAttack(d, b), false, "0.7 s 间隔内第二人不能起手");
+  tickDirector(d, 0.69);
+  assert.equal(canStartAttack(d, b), false);
+  tickDirector(d, 0.02);
+  assert.equal(canStartAttack(d, b), true);
+  beginAttack(d, b);
+  assert.deepEqual(snapshotDirector(d).attackers, ["e-a", "e-b"]);
+  tickDirector(d, 0.8);
+  assert.equal(canStartAttack(d, c), false, "名额满 2 人时第三人不能起手");
+  // 快刀手连招：占着名额、recover 中 comboLeft>0 → 不释放名额，续斩直接放行。
+  a.phase = "recover";
+  a.comboLeft = 2;
+  assert.equal(canStartAttack(d, c), false, "连招中的快刀手仍占名额");
+  assert.equal(canStartAttack(d, a), true, "已占名额的快刀手续斩不再受间隔限制");
+  // 收招回到 idle 且没有续斩 → 释放名额。
+  a.phase = "idle";
+  a.comboLeft = 0;
+  b.phase = "idle";
+  assert.equal(canStartAttack(d, c), true, "idle 后释放名额，间隔已过第三人可起手");
+  beginAttack(d, c);
+  assert.deepEqual(snapshotDirector(d).attackers, ["e-c"]);
+  // 死亡也释放名额。
+  c.dead = true;
+  tickDirector(d, 0.71);
+  const e = mk("e-d", 1, 2);
+  e.phase = "windup";
+  assert.equal(canStartAttack(d, e), true);
+  assert.deepEqual(snapshotDirector(d).attackers, []);
+
+  // 2) 环位：同侧三人分到不同槽位，且同一布置重复计算一致。
+  const player = makeFighter({ id: "player", kind: "player", team: "player", x: 0, z: 0, y: 0, weapon: "sword" });
+  const near = [mk("r-1", 0, 3), mk("r-2", 0.5, 2.9), mk("r-3", -0.5, 2.9)];
+  const archer = makeFighter({ id: "r-bow", kind: "archer", team: "bandit", x: 0, z: 2.5, y: 0, weapon: "bow" });
+  const far = mk("r-far", 0, 60);
+  const returning = mk("r-back", 0, 2.6);
+  returning.ai = "return";
+  const ringDir = createDirector();
+  updateRing(ringDir, [...near, archer, far, returning], player);
+  const ringA = snapshotDirector(ringDir).ring;
+  const slots = near.map((f) => ringA[f.id]);
+  assert.equal(slots.every((s) => Number.isInteger(s) && s >= 0 && s < RING_SLOTS), true);
+  assert.equal(new Set(slots).size, 3, "同侧三个人应分到三个不同环位");
+  assert.equal(ringA["r-bow"], undefined, "弓手不占环位");
+  assert.equal(ringA["r-far"], undefined, "太远不占环位");
+  assert.equal(ringA["r-back"], undefined, "回营敌人不占环位");
+  const ringDir2 = createDirector();
+  updateRing(ringDir2, [...near, archer, far, returning], player);
+  assert.deepEqual(snapshotDirector(ringDir2).ring, ringA, "同一布置环位必须确定性一致");
+  // 环位落脚点：在自己槽位角度上、距离 = ringRadius。
+  const p1 = ringPoint(ringDir, near[0], player);
+  const r1 = ringRadius(near[0]);
+  assert.ok(p1 && Math.abs(Math.hypot(p1.x, p1.z) - r1) < 1e-9);
+  assert.ok(Math.abs(Math.atan2(p1.x, p1.z) - ringAngle(ringA[near[0].id])) < 1e-9);
+  // 离开后释放环位。
+  const p2 = ringPoint(ringDir, far, player);
+  assert.equal(p2, null);
+  near[0].body.x = 80;
+  near[0].body.z = 80;
+  updateRing(ringDir, [...near, archer, far, returning], player);
+  assert.equal(snapshotDirector(ringDir).ring["r-1"], undefined, "离开范围后环位应释放");
+
+  // 3) 实战模拟：三名刀匪围殴，任意时刻出手者 ≤ 2，任意两次新起手间隔 ≥ 0.7 s。
+  const sim = (seconds) => {
+    const w = flatDuelWorld();
+    const pl = makeFighter({ id: "player", kind: "player", team: "player", x: 0, z: 0, y: 0, weapon: "sword", hp: 1000000 });
+    const foes = [
+      makeFighter({ id: "g-1", kind: "saber-bandit", team: "bandit", x: 0, z: 1.5, y: 0, weapon: "sword", hp: 100000, damageScale: 0.34, aggro: 999, leash: 999 }),
+      makeFighter({ id: "g-2", kind: "saber-bandit", team: "bandit", x: 0.4, z: 1.4, y: 0, weapon: "sword", hp: 100000, damageScale: 0.34, aggro: 999, leash: 999 }),
+      makeFighter({ id: "g-3", kind: "saber-bandit", team: "bandit", x: -0.4, z: 1.4, y: 0, weapon: "sword", hp: 100000, damageScale: 0.34, aggro: 999, leash: 999 }),
+    ];
+    for (const f of foes) { f.home = { x: 0, z: 0 }; f.yaw = Math.PI; f.ai = "chase"; }
+    const dir = createDirector();
+    const fighters = [pl, ...foes];
+    const dt = 1 / 60;
+    const starts = [];
+    let maxBusy = 0;
+    let prev = new Map(foes.map((f) => [f.id, "idle"]));
+    let t = 0;
+    const log = [];
+    const tick = [];
+    while (t < seconds) {
+      tickDirector(dir, dt);
+      updateRing(dir, foes, pl);
+      tick.length = 0;
+      for (const f of foes) {
+        stepFighter(f, fighters, w, dt, tick);
+        updateAI(f, pl, fighters, w, dt, tick, dir);
+      }
+      stepFighter(pl, fighters, w, dt, tick);
+      for (const ev of tick) log.push(ev.kind + ":" + (ev.fighter ?? ev.target ?? ""));
+      const busy = foes.filter((f) => f.phase !== "idle").length;
+      if (busy > maxBusy) maxBusy = busy;
+      for (const f of foes) {
+        const was = prev.get(f.id);
+        if (f.phase === "windup" && was !== "windup") starts.push(t);
+        prev.set(f.id, f.phase);
+      }
+      t += dt;
+    }
+    return { starts, maxBusy, log, foes, player: pl, dir: snapshotDirector(dir) };
+  };
+  const r = sim(16);
+  assert.ok(r.starts.length >= 4, `16 秒内应有多次起手，实际 ${r.starts.length}`);
+  assert.ok(r.maxBusy <= DIRECTOR_MAX_ATTACKERS, `同时出手者不得超过 ${DIRECTOR_MAX_ATTACKERS} 人，实际最大 ${r.maxBusy}`);
+  for (let i = 1; i < r.starts.length; i++) {
+    const gap = r.starts[i] - r.starts[i - 1];
+    assert.ok(gap >= DIRECTOR_ATTACK_GAP - 1e-5, `第 ${i} 次起手距上一次只有 ${gap.toFixed(3)} s`);
+  }
+  assert.equal(r.foes.every((f) => f.hp > 0), true);
+  assert.ok(r.player.hp < 1000000, "站着不动的玩家应被打到");
+  // 同种子/同初态重跑一次：起手时刻与事件序列完全一致。
+  const r2 = sim(16);
+  assert.deepEqual(r2.starts, r.starts, "同初态重跑起手时刻必须一致");
+  assert.deepEqual(r2.log, r.log, "同初态重跑事件序列必须一致");
+});
+
+test("WP6 敌人×武器矩阵（朴素打法：只轻击+普通格挡）：盾匪挡下三把武器（鞭可破盾），快刀手压制慢鞭/站桩剑；没有武器通吃", () => {
+  const { matrix, weapons: weaponsList, enemies } = runDuelMatrix();
+  const rows = weaponsList.map((w) => {
+    const cells = enemies.map((kind) => {
+      const r = matrix[w][kind];
+      return r.win ? `胜${r.time.toFixed(1)}s` : `败(敌${r.enemyHp})`;
+    });
+    return `${w}: ${cells.join(" | ")}`;
+  });
+  console.log("       " + rows.join("\n       "));
+  // 盾匪：只轻击不破盾的剑/枪/弓被挡下；鞭扫破盾能赢。
+  assert.equal(matrix.sword["shield-bandit"].win, false, "剑只轻击不该打赢盾匪");
+  assert.equal(matrix.spear["shield-bandit"].win, false, "枪轻击正面不该打赢盾匪");
+  assert.equal(matrix.bow["shield-bandit"].win, false, "弓正面射不该打赢盾匪");
+  assert.equal(matrix.whip["shield-bandit"].win, true, "鞭扫应能破盾打赢盾匪");
+  // 快刀手：慢收招的鞭/只站桩轻击的剑被三连斩（第三刀红刀）压制；长枪抢攻与远程弓能赢。
+  assert.equal(matrix.whip["swift-bandit"].win, false, "慢鞭硬拼不该打赢快刀手");
+  assert.equal(matrix.sword["swift-bandit"].win, false, "只轻击+普通格挡的剑不该打赢快刀手");
+  assert.equal(matrix.spear["swift-bandit"].win, true, "长枪应能抢死快刀手");
+  assert.equal(matrix.bow["swift-bandit"].win, true, "远程弓应能在快刀手贴身前射杀");
+  // 没有一把武器能通吃全部五种敌人。
+  const universal = weaponsList.filter((w) => enemies.every((k) => matrix[w][k].win));
+  assert.equal(universal.length, 0, `不应有武器通吃全部敌人：${universal.join(",")}`);
+  // 至少两把武器各有赢不了的敌人（不通吃）。
+  const nonUniversal = weaponsList.filter((w) => enemies.some((k) => !matrix[w][k].win));
+  assert.ok(nonUniversal.length >= 2, `至少两把武器不该通吃：${nonUniversal.join(",")}`);
+  // 每一种敌人都至少有一把朴素打法能赢（没有无解敌人）。
+  for (const kind of enemies) {
+    assert.ok(weaponsList.some((w) => matrix[w][kind].win), `敌人 ${kind} 在朴素打法下无解`);
+  }
 });
 
 console.log("");

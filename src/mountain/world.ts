@@ -21,6 +21,15 @@ import {
   type CombatWorld,
   type Fighter,
 } from "./combat.ts";
+import {
+  createDirector,
+  resetDirector,
+  snapshotDirector,
+  tickDirector,
+  updateRing,
+  type Director,
+  type DirectorView,
+} from "./director.ts";
 import { makeBody, stepBody, MAX_STAMINA } from "./physics.ts";
 import { FRAGMENTS } from "./story.ts";
 import { WEAPON_MOVES } from "./moves.ts";
@@ -58,8 +67,10 @@ const SAVE_VERSION = 3;
 export const ENDINGS = ["give", "burn", "read"] as const;
 export type Ending = (typeof ENDINGS)[number];
 
+export type EnemyKind = "spear-guard" | "saber-bandit" | "archer" | "shield-bandit" | "swift-bandit";
+
 export type EnemySpec = Readonly<{
-  kind: "spear-guard" | "saber-bandit" | "archer";
+  kind: EnemyKind;
   dx: number;
   dz: number;
   hp?: number;
@@ -145,6 +156,24 @@ export const CAMPS: readonly Omit<Camp, "cleared">[] = [
   },
 ];
 
+/**
+ * WP6 敌人变体（默认关，?flags=enemies / ?wp6=1 开启）：
+ *   溪谷渡口把一名刀匪换成盾匪（正面挡轻击，重击/绕后/鞭扫破防）；
+ *   断崖隘口把一名刀匪换成快刀手（连斩，弹反/翻滚应对）。
+ * 只换种类、不改人数；关闭时 CAMPS 原样生效（16 人、六据点、既有探针基线不变）。
+ */
+const WP6_VARIANTS: Readonly<Record<string, Readonly<Record<number, EnemySpec>>>> = {
+  "creek-ford": { 1: { kind: "shield-bandit", dx: -2.2, dz: 2.2, hp: 110 } },
+  "cliff-pass": { 2: { kind: "swift-bandit", dx: 4.6, dz: 3.2, hp: 85 } },
+};
+
+export function campEnemies(camp: Pick<Camp, "id" | "enemies">, enemiesEnabled: boolean): readonly EnemySpec[] {
+  if (!enemiesEnabled) return camp.enemies;
+  const swap = WP6_VARIANTS[camp.id];
+  if (!swap) return camp.enemies;
+  return camp.enemies.map((spec, index) => swap[index] ?? spec);
+}
+
 export type Control = Readonly<{
   forward: number;
   right: number;
@@ -219,6 +248,11 @@ export type World = Readonly<{
   gongs: readonly Gong[];
   /** WP5：隐藏点/神龛玩法（feature flag）；关时 update 不触发发现也不改检查点。 */
   secretsEnabled: boolean;
+  /** WP6：盾匪/快刀手与群战导演（feature flag）；关时编组/行为与旧版一致。 */
+  enemiesEnabled: boolean;
+  /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
+  director: DirectorView;
+  setEnemiesEnabled(on: boolean): void;
   /** 玩家箭袋：当前可发箭数与上限（神龛「箭袋」升级抬高上限）。 */
   quiver: Readonly<{ count: number; cap: number }>;
   update(dt: number, control: Control): WorldEvent[];
@@ -289,7 +323,42 @@ function weaponOf(kind: EnemySpec["kind"]): WeaponId {
 /** 名牌上的名字：匪首单独拎出来，别再和杂兵一样叫「枪手」。 */
 function enemyName(spec: EnemySpec) {
   if (spec.boss) return "匪首";
-  return spec.kind === "archer" ? "弓手" : spec.kind === "spear-guard" ? "枪手" : "刀匪";
+  if (spec.kind === "archer") return "弓手";
+  if (spec.kind === "spear-guard") return "枪手";
+  if (spec.kind === "shield-bandit") return "盾匪";
+  if (spec.kind === "swift-bandit") return "快刀手";
+  return "刀匪";
+}
+
+/** 按据点编组（受 WP6 开关影响）填满敌人列表；createWorld / respawn / 运行时开关共用。 */
+function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, enemiesEnabled: boolean): void {
+  out.length = 0;
+  let seq = 0;
+  for (const camp of camps) {
+    if (camp.cleared) continue;
+    for (const spec of campEnemies(camp, enemiesEnabled)) {
+      const point = spawnPoint(camp, spec, outpost);
+      const enemy = makeFighter({
+        id: `${camp.id}-${seq++}`,
+        kind: spec.kind,
+        name: enemyName(spec),
+        team: "bandit",
+        x: point.x, z: point.z, y: point.y,
+        weapon: weaponOf(spec.kind),
+        hp: spec.hp ?? 100,
+        boss: spec.boss,
+        // 驿站原版的敌人一下 18-20 伤：匪首比杂兵重一点，但不能两下打死满血玩家。
+        // 快刀手是「攻高血薄」的连斩型：一套三刀（前两刀可弹反/格挡，第三刀红刀收尾）约 96 伤，
+        // 站着对砍或拿慢兵器硬拼会死；弹反/翻滚零伤，长兵器（枪）或远程（弓）能抢死它。
+        damageScale: spec.boss ? 0.4 : spec.kind === "swift-bandit" ? 1.1 : 0.34,
+        aggro: camp.radius + 10,
+        // 追出据点 2 m 就回头：玩家退到圈外能脱战回血，而不是被一路追杀到山脚。
+        leash: camp.radius + 2,
+      });
+      enemy.home = { x: camp.x, z: camp.z };
+      out.push(enemy);
+    }
+  }
 }
 
 function stringArray(value: unknown): string[] {
@@ -347,7 +416,11 @@ export function loadSave(): SaveData | null {
   return readSave();
 }
 
-export function createWorld(save: SaveData | null = readSave(), secretsEnabled: boolean = flags.secrets): World {
+export function createWorld(
+  save: SaveData | null = readSave(),
+  secretsEnabled: boolean = flags.secrets,
+  enemiesEnabled: boolean = flags.enemies,
+): World {
   const camps: Camp[] = CAMPS.map((camp) => ({
     ...camp,
     cleared: save ? save.cleared.includes(camp.id) : false,
@@ -404,35 +477,15 @@ export function createWorld(save: SaveData | null = readSave(), secretsEnabled: 
   player.body.stamina = bonuses.maxStamina;
 
   const enemies: Fighter[] = [];
-  let seq = 0;
-  for (const camp of camps) {
-    if (camp.cleared) continue;
-    for (const spec of camp.enemies) {
-      const point = spawnPoint(camp, spec, outpost);
-      const enemy = makeFighter({
-        id: `${camp.id}-${seq++}`,
-        name: enemyName(spec),
-        team: "bandit",
-        x: point.x, z: point.z, y: point.y,
-        weapon: weaponOf(spec.kind),
-        hp: spec.hp ?? 100,
-        boss: spec.boss,
-        // 驿站原版的敌人一下 18-20 伤：匪首比杂兵重一点，但不能两下打死满血玩家。
-        damageScale: spec.boss ? 0.4 : 0.34,
-        aggro: camp.radius + 10,
-        // 追出据点 2 m 就回头：玩家退到圈外能脱战回血，而不是被一路追杀到山脚。
-        leash: camp.radius + 2,
-      });
-      enemy.home = { x: camp.x, z: camp.z };
-      enemies.push(enemy);
-    }
-  }
+  fillEnemies(enemies, camps, outpost, enemiesEnabled);
+  const director: Director = createDirector();
 
   // 山脚寨门外的练习木人：只给玩家试招，不进据点清剿/存档，也打不死。
   const trainX = 4;
   const trainZ = 184;
   const training = makeFighter({
     id: "training-dummy",
+    kind: "training",
     name: "木人",
     team: "bandit",
     x: trainX, z: trainZ, y: heightAt(trainX, trainZ),
@@ -468,6 +521,7 @@ export function createWorld(save: SaveData | null = readSave(), secretsEnabled: 
     ending: (save?.ending ?? null) as Ending | null,
     gongs,
     secretsEnabled,
+    enemiesEnabled,
     quiver: quiverCap,
     shrineInside: new Set<string>(),
   };
@@ -533,6 +587,12 @@ export function createWorld(save: SaveData | null = readSave(), secretsEnabled: 
     },
     get secretsEnabled() {
       return state.secretsEnabled;
+    },
+    get enemiesEnabled() {
+      return state.enemiesEnabled;
+    },
+    get director() {
+      return snapshotDirector(director);
     },
     get quiver() {
       return { count: Math.floor(state.quiver + 1e-6), cap: quiverCap };
@@ -638,11 +698,15 @@ export function createWorld(save: SaveData | null = readSave(), secretsEnabled: 
       player.body.hp = player.hp;
 
       // —— 战斗者与箭矢 ——
+      if (state.enemiesEnabled) {
+        tickDirector(director, dt);
+        updateRing(director, enemies, player);
+      }
       for (const enemy of enemies) {
         if (enemy.dead) continue;
         if (Math.hypot(enemy.body.x - player.body.x, enemy.body.z - player.body.z) > 70) continue;
         stepFighter(enemy, fighters, terrain, dt, combat);
-        updateAI(enemy, player, fighters, terrain, dt, combat);
+        updateAI(enemy, player, fighters, terrain, dt, combat, state.enemiesEnabled ? director : undefined);
       }
       stepFighter(player, fighters, terrain, dt, combat);
       stepArrows(state.arrows, fighters, terrain, dt, combat);
@@ -812,6 +876,14 @@ export function createWorld(save: SaveData | null = readSave(), secretsEnabled: 
       state.shrineInside.clear();
       if (on) state.quiver = quiverCap;
     },
+    setEnemiesEnabled(on) {
+      if (state.enemiesEnabled === on) return;
+      state.enemiesEnabled = on;
+      resetDirector(director);
+      fillEnemies(enemies, camps, outpost, on);
+      state.arrows.length = 0;
+      state.engaged = null;
+    },
     upgradeShrine(id, stat) {
       const secret = secretById(id);
       if (!secret || secret.kind !== "shrine") return false;
@@ -912,28 +984,8 @@ export function createWorld(save: SaveData | null = readSave(), secretsEnabled: 
       player.body = makeBody(x, heightAt(x, z), z, player.maxHp);
       player.body.radius = 0.3;
       // 未清掉的据点全部复原：死亡要有代价，但不能把已清的战果清零。
-      enemies.length = 0;
-      let seq = 0;
-      for (const camp of camps) {
-        if (camp.cleared) continue;
-        for (const spec of camp.enemies) {
-          const point = spawnPoint(camp, spec, outpost);
-          const enemy = makeFighter({
-            id: `${camp.id}-${seq++}`,
-            name: enemyName(spec),
-            team: "bandit",
-            x: point.x, z: point.z, y: point.y,
-            weapon: weaponOf(spec.kind),
-            hp: spec.hp ?? 100,
-            boss: spec.boss,
-            damageScale: spec.boss ? 0.4 : 0.34,
-            aggro: camp.radius + 10,
-            leash: camp.radius + 2,
-          });
-          enemy.home = { x: camp.x, z: camp.z };
-          enemies.push(enemy);
-        }
-      }
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled);
+      resetDirector(director);
       state.arrows.length = 0;
       state.engaged = null;
       state.shrineInside.clear();

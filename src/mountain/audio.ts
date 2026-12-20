@@ -7,7 +7,7 @@ import type { WorldEvent } from "./world.ts";
 
 export type SoundName =
   | "whoosh" | "heavyWhoosh" | "telegraph"
-  | "hit" | "hurt" | "block" | "parry" | "guardBreak" | "execute"
+  | "hit" | "hurt" | "block" | "shieldBlock" | "shieldBreak" | "parry" | "guardBreak" | "execute"
   | "roll" | "kill" | "bow" | "arrow" | "arrowMiss"
   | "campEngaged" | "campCleared" | "death" | "respawn" | "weapon"
   | "gong" | "drum" | "step"
@@ -23,6 +23,10 @@ export function soundForWorldEvent(event: WorldEvent): SoundName | null {
       return event.target === "player" ? "hurt" : "hit";
     case "block":
       return "block";
+    case "shieldBlock":
+      return "shieldBlock";
+    case "shieldBreak":
+      return "shieldBreak";
     case "parry":
       return "parry";
     case "guardBreak":
@@ -155,6 +159,17 @@ export function createAudio(): Audio {
       case "hit": tone(150, 0.1, "triangle", 0.22, -90); noise(0.07, 0.2, 2400, 0.7); break;
       case "hurt": tone(95, 0.16, "sawtooth", 0.2, -40); noise(0.1, 0.16, 900, 0.6); break;
       case "block": tone(240, 0.06, "square", 0.12); noise(0.05, 0.14, 3200, 2); break;
+      // WP6：被盾挡下 = 闷木+铁边的钝响（与格挡的脆铁声、弹反的高音分开）；破盾 = 木裂下坠。
+      case "shieldBlock":
+        tone(110, 0.12, "triangle", 0.22, -30);
+        noise(0.08, 0.16, 620, 1.4, "lowpass");
+        tone(520, 0.04, "square", 0.04);
+        break;
+      case "shieldBreak":
+        noise(0.2, 0.24, 1400, 0.9, "bandpass");
+        tone(180, 0.24, "sawtooth", 0.16, -120);
+        noise(0.1, 0.12, 360, 0.7, "lowpass", 0.05);
+        break;
       case "parry": tone(1760, 0.18, "sine", 0.16); tone(2640, 0.22, "sine", 0.1, 0, 0.01); noise(0.06, 0.12, 5000, 1.6); break;
       case "guardBreak": tone(140, 0.2, "sawtooth", 0.2, -80); noise(0.18, 0.2, 500, 0.6, "lowpass"); break;
       case "execute": tone(60, 0.5, "sine", 0.4, -18); tone(180, 0.3, "triangle", 0.2, -90); noise(0.2, 0.18, 400, 0.5, "lowpass"); break;
