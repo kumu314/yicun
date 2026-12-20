@@ -38,6 +38,11 @@
         <span>力</span>
         <meter id="stamina-bar" max="100" value="100"></meter>
       </div>
+      <div class="bar quiver" id="quiver-row" hidden>
+        <span>箭</span>
+        <meter id="quiver-bar" max="12" value="12"></meter>
+        <b id="quiver-text">12</b>
+      </div>
     </section>
 
     <nav id="weapons" aria-label="随身兵器"></nav>
@@ -76,6 +81,24 @@
     </div>
 
     <p id="toast" role="status"></p>
+
+    <article id="relic-card" aria-live="polite" aria-hidden="true">
+      <p class="overline" id="relic-overline">遗物 · 石碑</p>
+      <h3 id="relic-title">哨卡旧碑</h3>
+      <div id="relic-lines"></div>
+      <p class="relic-hint">按 <kbd>Esc</kbd> 或点击合上</p>
+    </article>
+
+    <section id="shrine-panel" aria-live="polite" aria-hidden="true">
+      <p class="overline">神龛 · 已存档，气血已复原</p>
+      <h3 id="shrine-name">山脚土地龛</h3>
+      <p class="shrine-copy">择一项带上山（每座神龛只可择一次）：</p>
+      <div class="shrine-actions">
+        <button type="button" data-stat="hp"><kbd>1</kbd> 气血 <small>+25 上限</small></button>
+        <button type="button" data-stat="stamina"><kbd>2</kbd> 体力 <small>+25 上限</small></button>
+        <button type="button" data-stat="quiver"><kbd>3</kbd> 箭袋 <small>+6 上限</small></button>
+      </div>
+    </section>
 
     <section id="start" aria-label="开始">
       <div class="card">

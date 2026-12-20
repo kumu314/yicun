@@ -158,6 +158,155 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 .stamina meter::-webkit-meter-optimum-value { background: #7f9ab0; }
 .stamina meter::-webkit-meter-bar { height: 4px; }
 
+/* WP5 箭袋（仅隐藏点开关打开时显示）：与体力同排但更细，带数字。 */
+.bar.quiver { grid-template-columns: 16px 1fr 30px; }
+.bar.quiver[hidden] { display: none; }
+.bar.quiver meter { height: 4px; }
+.bar.quiver meter::-webkit-meter-bar { height: 4px; }
+.bar.quiver meter::-webkit-meter-optimum-value { background: #b7a26a; }
+
+/* —— WP5 遗物卡：冷青色学术/碑刻感，与暖色圆角「路引」提示明确区分 —— */
+#relic-card {
+  position: fixed;
+  left: 50%;
+  bottom: 140px;
+  transform: translateX(-50%) translateY(8px);
+  width: min(520px, 88vw);
+  margin: 0;
+  padding: 14px 20px 12px 22px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(12, 28, 30, 0.92), rgba(9, 20, 22, 0.9));
+  border: 1px solid rgba(111, 185, 179, 0.55);
+  border-left: 3px solid #6fb9b3;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.45);
+  color: #d7ece8;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 260ms ease, transform 260ms ease, visibility 260ms;
+  pointer-events: none;
+  z-index: 12;
+  cursor: pointer;
+}
+
+#relic-card.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+
+#relic-card .overline {
+  margin: 0 0 4px;
+  color: #7fc9c2;
+  font-size: 10px;
+  letter-spacing: 0.36em;
+}
+
+#relic-card h3 {
+  margin: 0 0 8px;
+  font-size: 19px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: #eaf6f3;
+}
+
+#relic-lines p {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.72;
+  color: #c3dcd7;
+}
+
+#relic-lines p + p { margin-top: 0; }
+
+#relic-card .relic-hint {
+  margin: 8px 0 0;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: rgba(160, 200, 195, 0.6);
+}
+
+/* —— WP5 神龛升级面板 —— */
+#shrine-panel {
+  position: fixed;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-6px);
+  width: min(440px, 90vw);
+  margin: 0;
+  padding: 13px 18px 14px;
+  border-radius: 4px;
+  background: rgba(14, 26, 23, 0.9);
+  border: 1px solid rgba(200, 162, 60, 0.5);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 240ms ease, transform 240ms ease, visibility 240ms;
+  pointer-events: none;
+  z-index: 12;
+}
+
+#shrine-panel.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+
+#shrine-panel .overline {
+  margin: 0 0 3px;
+  color: var(--gold);
+  font-size: 10px;
+  letter-spacing: 0.3em;
+}
+
+#shrine-panel h3 {
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+}
+
+#shrine-panel .shrine-copy {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.shrine-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.shrine-actions button {
+  min-height: 44px;
+  padding: 7px 14px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: rgba(200, 162, 60, 0.08);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.shrine-actions button:hover,
+.shrine-actions button:focus-visible {
+  border-color: rgba(200, 162, 60, 0.65);
+  background: rgba(200, 162, 60, 0.18);
+  outline: none;
+}
+
+.shrine-actions button small {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
 /* —— 兵器 —— */
 #weapons {
   position: fixed;

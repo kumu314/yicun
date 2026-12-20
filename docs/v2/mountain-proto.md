@@ -140,9 +140,9 @@
 
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
-| 纯逻辑 | `node test/mountain/logic.mjs` | 50 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式） |
+| 纯逻辑 | `node test/mountain/logic.mjs` | 56 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式；WP5 隐藏点位置合法性/开关关闭不触发/发现入档/神龛回气存档与三选一升级/刷新保留与重置/箭袋 12→18 与缺箭限制/音频映射/最坏 draw call 上界 18 ≤ 20；WP5 存档 v3 往返） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.36 MB（gzip-6 846.8 kB，WP4 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.37 MB（gzip-6 852.9 kB，WP5 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -159,6 +159,7 @@
 | 全山通关 | `MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 240` | headed 从山脚存档重置起跑，六个据点依次全清：山脚、松林、溪谷、断崖隘口（1 次死亡）、寨门、山顶寨（0 死亡），零报错，终点 `(-3.4,-157.6)` 在聚义厅前台阶下。山顶段是沿修好的山路直接走进外门洞（到达 `(-2.6,-125.6)`，海拔 128.3）→ 外院 → 内门 → 内寨，清掉匪首 + 弓手。此前两轮止步山顶寨是因为旧山路尾段穿过新扩的西墙（探针沿路点被墙挡住）；路由改到南门后不再需要探针特判，只沿路点走 |
 | 手机（触屏探针） | `MOUNTAIN_HEADED=1 node scripts/mountain-touch.mjs`（0.0 入仓；390 × 844，`hasTouch + isMobile`，DPR 2，真实 CDP `Input.dispatchTouchEvent`） | 2026-12-20 headed 通过：真实触摸点「上山」可开局；`#touch` 显示，8 个 HUD/控件全部可见、在视口内、两两不重叠（摇杆 116 px、斩 66 px、守/攀/跳/换/小地图/兵器栏 46–154 px）；摇杆上推 1.3 模拟秒推进 2.83 m；触屏「斩」进入 `windup`、`strike` 推进；按「守」`player.guard=true`、松开复位；「跳」`vy=1.48`、离地（y 5.282→6.293）；「换」剑→枪；于 (-107,72) 51.3° 陡坡按「攀+上推」`climbing=true`、体力 100→96；点小地图开山海图（时间冻结 Δ=0）→ 点关闭恢复；零报错。**真机 iOS Safari / Android Chrome 尚未上手（0.3）**；旧读数 13.84 m 标「待复测」 |
 | 存档 | 清据点 → 死亡 → 重开（**原脚本未入仓**） | **待复测**：旧结论「继续上次恢复位置/据点/血量」无脚本可复跑；0.2 回归时补探针并入 `logic.mjs` |
+| 隐藏点/神龛（WP5） | `MOUNTAIN_HEADED=1 node scripts/mountain-secrets.mjs http://127.0.0.1:5392`（2.4 入仓） | 2026-12-20 headed 通过（43 项检查、零报错、负载 35→61%）：`?wp5=1` 下 80 m 内线索启用（开局 shrine-foot 51.7 m / relic-stele-foothill 24.2 m 启用，relic-gourd-west 86.6 m 禁用），鸟群/直烟柱截图，走到遗物弹冷青卡并入档，三座神龛各回气/存档/一次性升级（血 125 / 体力 125 且按 `2` 不切兵器 / 箭袋 18），刷新后状态与加成保留且不重复触发；默认关零节点/零触发/箭袋行隐藏，运行时可开可关；低档线索仍可见；四场景 + 开图视点 draw call 增量 ≤ +7（最坏几何上界 18 ≤ 20）|
 
 山寨扩建后全山探针一次连续跑完的实测轨迹（`MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 240`）：
 
@@ -317,14 +318,51 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **未做**：寨门开/逃散敌减少、望楼灯单独熄灭还没做；WP4 的三处可见变化已落地（旗、火/灯、地图注脚）。
 
+### 2.4 隐藏点与神龛（WP5，2026-12-21）
+
+**开关**：新增 `src/mountain/features.ts`，`flags = { secrets: false }` 默认关；URL `?wp5=1`（或 `?flags=secrets|all`）或运行时 `window.__mountain.flags.set("secrets", on)` 打开。默认关闭时零节点、零触发、箭袋行隐藏、弓保持原无限箭（不改既有行为）。
+
+**落点**：
+- 新 `src/mountain/secrets.ts`：3 座神龛（山脚土地龛 `shrine-foot` (-40.4,163.7)、溪谷石龛 `shrine-creek` (-6.4,25.5)、断崖风龛 `shrine-cliff` (-38.7,-82.3)，半径 4.5）+ 6 件遗物（石碑 `relic-stele-foothill` 哨卡旧碑 / `relic-stele-creek`、酒葫芦 `relic-gourd-west` / `relic-gourd-cliff`、遗骨 `relic-bones-pine` / `relic-bones-lookout`，半径 4.0，每件 4 句）。位置在逻辑测试里用 `walkableAt`/`heightAt`/`waterDepthAt`/`blockedAt` 校验，不落水/墙内；与主路、据点保持距离；未改 `terrain.ts`。
+- `world.ts`：进神龛圈 → 回满气血/体力、检查点前移、写档（`shrine[id]=0` 待选）→ 三选一一次性升级：气血 +25 / 体力 +25 / 箭袋 +6（代码 1/2/3）；**无第五招**。`Body.maxStamina` 与体力回复上限随升级生效；箭袋只在开关打开时启用（`BASE_QUIVER=12`，每秒回 0.25 支，射一箭耗一支；开关关仍为无限箭）。`reset()` 清空隐藏点/神龛并重算加成；v3 存档沿用 `hidden`/`shrine` 字段，`migrateSave` 与 `sanitizeShrine`/`sanitizeHidden` 校验。
+- `render.ts`：每处隐藏点按需建节点（道具走 `createProp`：神龛 4 网格、石碑 2、葫芦 2、遗骨 1）；线索是单个薄实例面（神龛 22 团淡冷烟团叠成 34 m 直烟柱；遗物 6 只墨色飞鸟在 8–12 m 上空盘旋/扇翅/侧倾，Y 轴朝向镜头）；80 m 内启用（`SECRET_RANGE=80`），以外 `setEnabled(false)`；遗物发现后鸟群散去（线索禁用），神龛烟柱保留。线索是实体网格/薄实例，不依赖低档被关掉的烟片/后处理。
+- 线索分工：神龛=直烟柱、遗物=盘旋鸟群、营火烟保持低矮柔和（`M.columnSmoke` 冷白与 `M.bird` 墨色均为程序化 canvas 贴图）。
+- 音频：`shrineBell`（钵音）/`relicFind`（三音磬）/`shrineUpgrade`（两音），与路引/铜锣/清寨锣互不混淆；路引仍无音。
+- UI：`#relic-card` 冷青色碑刻卡（自动 12 s 隐藏，Esc 或点击合上）；`#shrine-panel` 居中三选一面板（可点击或按 1/2/3，只在 `running && shrinePendingId` 时接管数字键，**不切兵器**）；`#quiver-row` 箭袋条只在开关打开时显示；血/体力/箭袋条上限随升级同步。
+
+**验证**：
+- `node test/mountain/logic.mjs` **56/56**（新增 4 组 WP5 用例 + 最坏 draw call 上界断言：位置合法且可达；开关关闭不触发、开启后遗物入档、神龛回气/存档、刷新保留、重置清空；体力上限 125 回复生效、箭袋 12→18 且缺箭只限玩家箭；音频映射互异；任意站位 80 m 内最坏聚集 5 处 = 18 draw call ≤ 20）。
+- `npm run build` 通过（含 `tsc --noEmit` 0 错）；`dist/mountain.html` raw **3,374,399 B**、gzip-6 **852,930 B**、SHA-256 `70d443d8ec262ca73e606a321c6a3ee1f6e198ac8f7f8317967f37176df686d0`（记 `70d443d8ec26`），距 1,048,576 B 封顶余量 195,646 B；`secrets.ts` 7,503 B + `features.ts` 1,111 B = **8,614 B**（WP5 逻辑预算 12,288 B）。
+- `MOUNTAIN_HEADED=1 node scripts/mountain-secrets.mjs http://127.0.0.1:5392`（2026-12-20 UTC 16:15–16:18；1280×720、DPR 1；headed Chrome 159.0.8154.112；自动档 `low` / 设备档 `low`；ANGLE `Intel(R) UHD Graphics`；负载 35→61%；种子：非随机，地形无 RNG、道具散布固定整数 PRNG、判定路径无 `Math.random`）**43 项检查全过、零 pageerror**；报告 `D:/opencode_temp/shots/mountain-secrets-report.json`（含脚本路径、构建 SHA/raw/gzip6、环境、视口/DPR、档位、帧数/采样时长、负载、可见性、原始帧路径、阈值、截图 sha256）：
+  - 线索与发现（context A，`?wp5=1`）：开局 9 节点；80 m 内 `shrine-foot`（51.7 m）、`relic-stele-foothill`（24.2 m）启用，`relic-gourd-west`（86.6 m）禁用；截图 `wp5-clue-birds.png`（sha256 `b945cce2…`）、`wp5-clue-shrine.png`（`63c62f0a…`），80 m 外站在圈外不触发；走到遗物 → 入 `hidden`/`notes`、弹冷青卡「遗物 · 石碑 / 哨卡旧碑」4 句、鸟群散去（`clueEnabled=false`）、存档 v3 写入 `hidden:["relic-stele-foothill"]`、路引 0 片 / `ending=null`；Esc 合上（`aria-hidden=true`）。
+  - 神龛（context A）：hp=30 进山脚龛 → 回满 100、检查点移到龛位、存档 `shrine-foot:0`、面板「山脚土地龛」3 项（气血 +25 上限 / 体力 +25 上限 / 箭袋 +6 上限，无第五招），截图 `wp5-shrine-panel.png`（sha256 `f74eac97…`）；点气血 → `shrine-foot:1`、`maxHp=125`、`hp-bar.max=125`；溪谷龛按键盘 `2` → `shrine-creek:2`、`maxStamina=125`、兵器仍为 `sword`；断崖龛点箭袋 → `shrine-cliff:3`、`quiver.cap=18`、`quiver-bar.max=18`、`quiver-text=18`；三龛各一次、编码互斥、全部写档。
+  - 刷新保留（context A）：重载 `?wp5=1` 并点「继续」后 `hidden`/`shrine` 保留，加成重放（血/体力 125、箭袋 18，HUD 上限 125/125/18，箭袋行可见），已选神龛不再弹面板；重进遗物不弹卡不重复入档；重进山脚龛 hp=40 → 回满 125、检查点前移、无面板、编码仍为 1。
+  - 默认关（context B）：`flags.all.secrets=false`、`secretsEnabled=false`、`#quiver-row` hidden 且 `display:none`、场景无 `secret-*` 网格、9 节点未建；传送到遗物/神龛（hp=40）不发现、不回气、不弹面板、检查点不变；运行时 `flags.set("secrets", true)` → 9 节点、箭袋行显示、可达遗物并弹卡；再 `set(false)` → 节点全部禁用、箭袋行隐藏。
+  - 低档（context L）：`localStorage["yicun.mountain.quality"]="low"` → `post=off`、`shadows=false`、9 节点、80 m 内线索启用；`wp5-clue-birds-low.png`（sha256 `95bef35b…`）鸟群清晰可见。
+  - 预算（5 组配对，每次采样 2,200 ms，逐帧 `_drawCalls.current` 差值；原始帧 JSON `D:/opencode_temp/shots/wp5-budget-*.json`）：
+
+| 场景 | 关 p50 / max | 开 p50 / max | 增量 p50（均值） | 启用隐藏点 | 判定 |
+| --- | ---: | ---: | ---: | --- | --- |
+| `foothill-start` | 54 / 54 | 56 / 56 | +2（+2） | shrine-foot, relic-stele-foothill | ≤20 |
+| `camp-melee` | 204 / 207 | 211 / 214 | +7（+7.01） | shrine-cliff, relic-gourd-cliff, relic-bones-lookout | ≤20 |
+| `summit-boss` | 140 / 141 | 142 / 143 | +2（+2.1） | shrine-cliff, relic-bones-lookout | ≤20 |
+| `full-map-open` | 冻结 | 冻结 | 0（有效） | 同上 | 开图时 3D 不重画，计数器冻结（on 3834 / off 4505），有效增量 0 |
+| `full-map-viewpoint`（补测：同视点闭图） | 139 / 140 | 141 / 142 | +2（+1.99） | 同上 | ≤20 |
+
+  - 几何最坏上界：任意站位 80 m 内最多同时启用 5 处（(-26,-22) 附近 2 神龛 + 3 遗物），4+4+2+1+2 个道具网格 + 5 条线索 = **18 draw call ≤ 20**。
+  - 测量有效性：`mountain-secrets.mjs` 每次采样前 `bringToFront()+focus()`，至少 4 帧才有效，否则最多重采 3 次并记 `attempts`；本轮 10 次采样均 1 次成功（98–133 帧）。「开图冻结」仅当 `mapOpen=true` 且开关两侧计数器逐帧恒定才按有效 0 处置，非开图场景冻结不以 0 放行。
+- **零隐藏通关与回归**（默认关，2026-12-21 headed，构建 `70d443d8ec26`，日志 `D:/opencode_temp/shots/wp5-reg-*.log`，退出码均 0、零报错）：`mountain-check.mjs` 通过（16 敌人 / 6 据点 / 1,827 道具 / **259 网格**（与 WP4 的 flag-off 基线持平，开关关不增网格）/ 移动 8.25 m / 2.75 模拟秒 / 画面方差 15.5 / 单帧 draw call 194）；`mountain-story.mjs` 通过（五片→山顶清剿发第六片→结局层→点「把信给他」→`ending=give` 写档，隐藏点不参与）；`mountain-save.mjs`（v3 写入/刷新保留、v2 键迁移读入）、`mountain-clear.mjs`（换旗/灭火/全图注脚）、`mountain-gong.mjs`（响锣→破锣→过门清寨且 3 名敌人存活）、`mountain-audio.mjs`（真实点击后 `AudioContext.state="running"`）均 `ok:true`；全山 `mountain-campaign.mjs 4 600` 六据点依次清完（`foothill / pine-ambush / creek-ford / cliff-pass / stockade / summit`，松林段 2 次死亡，其余 0 死亡，终点 `(-3,-157.5)`，零报错）——全程未触发任何隐藏点。
+
+**未做/边界**：线索只按 80 m 距离门控，不做视锥裁剪；神龛只做一次性升级，无商店/洗点；遗物只读文本，无收集奖励；没有新增存档键（沿用 v3 的 `hidden`/`shrine`）；真人「偏离主路→看到线索→到达」的试玩门尚未做。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
 - 一次攀爬在 46° 以上陡坡只能上约 4.6 m（体力 100、消耗 16/s），掉下崖必须沿山路绕回。
-- 没有音效、任务、对话；据点清除只有一行 HUD 文本。
+- 没有音乐/环境声，没有任务与对话；据点清除有横幅、锣声与 HUD 文本。隐藏点（神龛/遗物）默认关，需 `?wp5=1` 或运行时 `flags.set("secrets", true)` 打开。
 - 性能按四场景各 30 s 采样过（0.1 记录），但共享开发机负载波动 12–100%；97% 负载时 `camp-melee` 会回落到 p95 33.2 ms。Android Chrome 真机已测（0.3），iOS Safari 真机未测。
 - 树、岩石、灌木、草丛不投射阴影（只接收建筑/人物阴影），以免阴影通道被 thin instance 拖垮；湖面是单层平面 + 法线流动，没有真实反射与折射；远山是无雾的三层环形剪影，不是真几何。
-- 存档只写 `localStorage`（`yicun.mountain.save.v2`），不涉及后端与回放契约。
+- 存档只写 `localStorage`（`yicun.mountain.save.v3`，旧 `v2` 键只读回退），不涉及后端与回放契约。
 - 望楼不能爬上去，只是地标；匪首和普通敌人在同一套走路/战斗 AI 里，只是更大更能打。
 - 寨墙/木栅现在挡移动、近战与箭矢（门洞、内门与聚义厅北口放行）；局部绕行仍有上限，长崖绕不过去时敌人会放弃追击。
 - 派生招式只装在山地渲染器里；驿站模式仍用原素材的 8 段动画，四兵器多招不跨模式共享。弓在战斗层没有 `active` 帧（`windup` 结束直接进入 `recover` 并放箭），验收截图取的是放箭瞬间。

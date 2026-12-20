@@ -50,6 +50,21 @@ import { soundForWorldEvent } from "../../src/mountain/audio.ts";
 import { scatterProps } from "../../src/mountain/scatter.ts";
 import { SUMMIT_OUTPOST, outpostBlocksSegment } from "../../src/mountain/outpost.ts";
 import { ATLAS_SIZE, MINIMAP_SPAN, mapPoint } from "../../src/mountain/map.ts";
+import {
+  BASE_QUIVER,
+  SECRETS,
+  SECRET_RELICS,
+  SECRET_SHRINES,
+  SHRINE_STATS,
+  SHRINE_STAT_CODE,
+  SHRINE_UPGRADE,
+  isShrineStat,
+  sanitizeHidden,
+  sanitizeShrine,
+  secretById,
+  secretY,
+  shrineBonuses,
+} from "../../src/mountain/secrets.ts";
 
 let passed = 0;
 const failures = [];
@@ -1042,6 +1057,289 @@ test("四兵器各四招轮换，换兵器从看家招重新起手", () => {
     assert.equal(moveSpec(weapon, -1).name, names[3]);
     assert.equal(moveSpec(weapon, 7).name, names[3]);
   }
+});
+
+console.log("WP5 隐藏点与神龛");
+
+test("WP5 隐藏点：3 座神龛 + 6 件遗物，位置合法且与主路/据点保持距离", () => {
+  assert.equal(SECRET_SHRINES.length, 3);
+  assert.equal(SECRET_RELICS.length, 6);
+  assert.equal(SECRETS.length, 9);
+  assert.equal(new Set(SECRETS.map((s) => s.id)).size, 9);
+  assert.equal(new Set(SECRETS.map((s) => s.name)).size, 9);
+  const clearings = [
+    ...CAMPS.map((camp) => ({
+      x: camp.x,
+      z: camp.z,
+      radius: camp.id === SUMMIT_OUTPOST.id ? SUMMIT_OUTPOST.radius + 6 : camp.radius * 0.42,
+    })),
+    { x: START.x, z: START.z, radius: 13 },
+  ];
+  const scatter = scatterProps(clearings);
+  const kinds = new Set();
+  for (const s of SECRETS) {
+    assert.equal(secretById(s.id), s);
+    assert.ok(walkableAt(s.x, s.z), `${s.id} 不可走`);
+    assert.equal(inWater(s.x, s.z), false, `${s.id} 落水`);
+    assert.equal(scatter.blockedAt(s.x, s.z, 1.3), false, `${s.id} 被树石挡住`);
+    assert.equal(SUMMIT_OUTPOST.blockedAt(s.x, s.z, 1.3), false, `${s.id} 在山顶寨墙里`);
+    assert.ok(pathDistanceAt(s.x, s.z) >= 12, `${s.id} 离主路太近 ${pathDistanceAt(s.x, s.z).toFixed(1)}`);
+    assert.ok(Math.abs(secretY(s) - heightAt(s.x, s.z)) < 1e-9, `${s.id} 高度应现取 heightAt`);
+    for (const camp of CAMPS) {
+      const d = Math.hypot(s.x - camp.x, s.z - camp.z);
+      assert.ok(d > camp.radius + 4.5, `${s.id} 离据点 ${camp.id} 太近 ${d.toFixed(1)}`);
+    }
+    if (s.kind === "shrine") {
+      assert.equal(s.clue, "smoke-column", `${s.id} 神龛线索应为直烟柱`);
+      assert.ok(s.radius >= 4 && s.radius <= 6);
+      assert.ok(s.lines.length >= 1 && s.lines.length <= 2);
+    } else {
+      assert.equal(s.clue, "birds", `${s.id} 遗物线索应为盘旋鸟群`);
+      assert.ok(s.radius >= 3 && s.radius <= 5);
+      kinds.add(s.kind);
+      assert.ok(s.lines.length >= 3 && s.lines.length <= 5, `${s.id} 文本 ${s.lines.length} 句`);
+      assert.ok(s.lines.every((line) => typeof line === "string" && line.length >= 6));
+    }
+  }
+  assert.deepEqual([...kinds].sort(), ["bones", "gourd", "stele"]);
+  // 80 m 启用上限的几何上界：任意站位同时启用的隐藏点里，道具合并网格（神龛 4 / 石碑 2 / 葫芦 2 / 遗骨 1）+ 每条线索 1 个薄实例面，最坏 ≤ 20 draw call。
+  const PROP_MESHES = { shrine: 4, stele: 2, gourd: 2, bones: 1 };
+  let worst = 0;
+  let worstIds = [];
+  for (let x = -110; x <= 110; x += 3) {
+    for (let z = -190; z <= 210; z += 3) {
+      let calls = 0;
+      let ids = [];
+      for (const s of SECRETS) {
+        if (Math.hypot(s.x - x, s.z - z) <= 80) {
+          calls += PROP_MESHES[s.kind] + 1;
+          ids.push(s.id);
+        }
+      }
+      if (calls > worst) { worst = calls; worstIds = ids; }
+    }
+  }
+  assert.ok(worst <= 20, `最坏 draw call 上界 ${worst} 应 ≤ 20（${worstIds.join(", ")}）`);
+  // 线索颜色/声音分工：神龛直烟柱、遗物鸟群，互不重复。
+  assert.equal(SECRET_SHRINES.every((s) => s.clue === "smoke-column"), true);
+  assert.equal(SECRET_RELICS.every((s) => s.clue === "birds"), true);
+  // 升级只有血/体力/箭袋三项，没有第五招。
+  assert.deepEqual([...SHRINE_STATS].sort(), ["hp", "quiver", "stamina"]);
+  assert.deepEqual(shrineBonuses({}), { maxHp: 100, maxStamina: 100, quiverCap: BASE_QUIVER });
+  assert.equal(isShrineStat("hp") && isShrineStat("stamina") && isShrineStat("quiver"), true);
+  assert.equal(isShrineStat("move5"), false);
+  // 读档清洗：未知/越界的神龛与隐藏点被丢掉。
+  assert.deepEqual(sanitizeShrine({ "shrine-foot": 2, "shrine-creek": 9, bogus: 1 }), { "shrine-foot": 2 });
+  assert.deepEqual(sanitizeHidden(["relic-stele-foothill", "ghost", "relic-stele-foothill"]), ["relic-stele-foothill"]);
+});
+
+test("WP5：开关关闭时不触发；开启后遗物入档、神龛存档回气、刷新后保留、重置清空", () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const idle = { forward: 0, right: 0, sprint: false, jump: false, climb: false, attack: false, guard: false, aimYaw: 0, weapon: null };
+  const place = (world, x, z) => {
+    const b = world.player.body;
+    b.x = x; b.z = z; b.y = heightAt(x, z); b.vx = 0; b.vy = 0; b.vz = 0;
+  };
+  const relic = SECRET_RELICS[0];
+  const shrine = SECRET_SHRINES[0];
+
+  // 1) 默认关闭：站到遗物/神龛上也不触发，主线状态（路引/检查点）不变。
+  const off = createWorld(null);
+  assert.equal(off.secretsEnabled, false);
+  place(off, relic.x, relic.z);
+  assert.equal(off.update(1 / 60, idle).some((e) => e.kind === "relic"), false);
+  place(off, shrine.x, shrine.z);
+  assert.equal(off.update(1 / 60, idle).some((e) => e.kind === "shrine"), false);
+  assert.equal(off.hidden.length, 0);
+  assert.deepEqual(off.shrine, {});
+  assert.equal(off.fragments.length, 0);
+  assert.deepEqual(off.checkpoint, { x: START.x, z: START.z });
+
+  // 2) 打开开关：走到遗物 → 一次发现事件入档；再站一帧不重复触发。
+  const world = createWorld(null, true);
+  assert.equal(world.secretsEnabled, true);
+  assert.equal(world.fragments.length, 0, "主线不依赖隐藏点");
+  place(world, relic.x, relic.z);
+  const relicEvents = world.update(1 / 60, idle).filter((e) => e.kind === "relic");
+  assert.equal(relicEvents.length, 1);
+  assert.equal(relicEvents[0].id, relic.id);
+  assert.equal(relicEvents[0].relicKind, relic.kind);
+  assert.deepEqual([...relicEvents[0].lines], [...relic.lines]);
+  assert.deepEqual(world.hidden, [relic.id]);
+  assert.ok(world.notes.includes(relic.id));
+  assert.equal(world.update(1 / 60, idle).some((e) => e.kind === "relic"), false);
+
+  // 3) 受伤后走进神龛：回满气血、检查点移到神龛、首次待选升级。
+  world.player.hp = 30;
+  world.player.body.hp = 30;
+  place(world, shrine.x, shrine.z);
+  const shrineEvents = world.update(1 / 60, idle).filter((e) => e.kind === "shrine");
+  assert.equal(shrineEvents.length, 1);
+  assert.equal(shrineEvents[0].id, shrine.id);
+  assert.equal(shrineEvents[0].first, true);
+  assert.equal(shrineEvents[0].pending, true);
+  assert.equal(world.shrine[shrine.id], 0);
+  assert.equal(world.player.hp, world.player.maxHp);
+  assert.deepEqual(world.checkpoint, { x: shrine.x, z: shrine.z });
+  // 离开再进：再次回气，但不再是首次；升级仍待选。
+  place(world, shrine.x, shrine.z + 24);
+  world.update(1 / 60, idle);
+  world.player.hp = 40;
+  world.player.body.hp = 40;
+  place(world, shrine.x, shrine.z);
+  const again = world.update(1 / 60, idle).filter((e) => e.kind === "shrine");
+  assert.equal(again.length, 1);
+  assert.equal(again[0].first, false);
+  assert.equal(again[0].pending, true);
+  assert.equal(world.player.hp, world.player.maxHp);
+
+  // 4) 一次性升级：选气血 → 上限 +25 并当刻补满；再选/非法项/别的龛一律拒绝。
+  assert.equal(world.upgradeShrine(shrine.id, "hp"), true);
+  assert.equal(world.shrine[shrine.id], SHRINE_STAT_CODE.hp);
+  assert.equal(world.player.maxHp, 100 + SHRINE_UPGRADE.hp);
+  assert.equal(world.player.hp, world.player.maxHp);
+  assert.equal(world.player.body.maxHp, world.player.maxHp);
+  assert.equal(world.upgradeShrine(shrine.id, "stamina"), false);
+  assert.equal(world.upgradeShrine("shrine-cliff", "hp"), false);
+  assert.equal(world.upgradeShrine(relic.id, "hp"), false);
+  assert.equal(world.upgradeShrine(shrine.id, "fifth-move"), false);
+  assert.equal(world.upgradeShrine(shrine.id, "hp"), false);
+
+  // 5) 存档 → 刷新（createWorld(undefined, true) 读 localStorage）：隐藏点/神龛/加成保留。
+  assert.equal(world.save(), true);
+  const raw = JSON.parse(store.get(SAVE_KEY));
+  assert.deepEqual(raw.hidden, [relic.id]);
+  assert.equal(raw.shrine[shrine.id], SHRINE_STAT_CODE.hp);
+  const loaded = createWorld(undefined, true);
+  assert.deepEqual(loaded.hidden, [relic.id]);
+  assert.equal(loaded.shrine[shrine.id], SHRINE_STAT_CODE.hp);
+  assert.equal(loaded.player.maxHp, 125);
+  assert.equal(loaded.player.hp, 125);
+  assert.deepEqual(loaded.checkpoint, { x: shrine.x, z: shrine.z });
+  // 刷新后不重复发现遗物；再过神龛只回气、不再弹待选。
+  place(loaded, relic.x, relic.z);
+  assert.equal(loaded.update(1 / 60, idle).some((e) => e.kind === "relic"), false);
+  place(loaded, shrine.x, shrine.z);
+  const loadedShrine = loaded.update(1 / 60, idle).filter((e) => e.kind === "shrine");
+  assert.equal(loadedShrine.length, 1);
+  assert.equal(loadedShrine[0].first, false);
+  assert.equal(loadedShrine[0].pending, false);
+
+  // 6) 重新开始：路引/笔记/隐藏点/神龛/结局/加成全部清空。
+  loaded.awardFragment("foot");
+  loaded.setEnding("give");
+  loaded.reset();
+  assert.deepEqual(loaded.hidden, []);
+  assert.deepEqual(loaded.notes, []);
+  assert.deepEqual(loaded.fragments, []);
+  assert.equal(loaded.ending, null);
+  assert.deepEqual(loaded.shrine, {});
+  assert.equal(loaded.player.maxHp, 100);
+  assert.equal(loaded.player.hp, 100);
+  assert.equal(loaded.player.body.maxStamina, 100);
+  assert.equal(loaded.quiver.cap, BASE_QUIVER);
+  assert.equal(loaded.quiver.count, BASE_QUIVER);
+  delete globalThis.localStorage;
+});
+
+test("WP5 神龛升级：体力上限真能回满、箭袋上限生效且缺箭时只限玩家自己的弓", () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const idle = { forward: 0, right: 0, sprint: false, jump: false, climb: false, attack: false, guard: false, aimYaw: 0, weapon: null };
+  const place = (world, x, z) => {
+    const b = world.player.body;
+    b.x = x; b.z = z; b.y = heightAt(x, z); b.vx = 0; b.vy = 0; b.vz = 0;
+  };
+  const world = createWorld(null, true);
+
+  // 第二座神龛选体力：上限 100 → 125，且 stepBody 的回复真的能回到新上限。
+  place(world, SECRET_SHRINES[1].x, SECRET_SHRINES[1].z);
+  world.update(1 / 60, idle);
+  assert.equal(world.upgradeShrine(SECRET_SHRINES[1].id, "stamina"), true);
+  assert.equal(world.player.body.maxStamina, 125);
+  assert.equal(world.player.body.stamina, 125);
+  const body = world.player.body;
+  body.stamina = 0;
+  const terrain = realWorld();
+  for (let i = 0; i < 720; i++) stepBody(body, input(), terrain, 1 / 60);
+  assert.ok(body.stamina > 118 && body.stamina <= 125.001, `体力应回到新上限，实际 ${body.stamina.toFixed(1)}`);
+
+  // 刷新后体力上限保留。
+  world.save();
+  const loaded = createWorld(undefined, true);
+  assert.equal(loaded.player.body.maxStamina, 125);
+  assert.equal(loaded.player.body.stamina, 125);
+
+  // 第三座神龛选箭袋：上限 12 → 18，当前箭数同步 +6。
+  place(loaded, SECRET_SHRINES[2].x, SECRET_SHRINES[2].z);
+  loaded.update(1 / 60, idle);
+  assert.equal(loaded.quiver.cap, BASE_QUIVER);
+  assert.equal(loaded.quiver.count, BASE_QUIVER);
+  assert.equal(loaded.upgradeShrine(SECRET_SHRINES[2].id, "quiver"), true);
+  assert.equal(loaded.quiver.cap, BASE_QUIVER + SHRINE_UPGRADE.quiver);
+  assert.equal(loaded.quiver.count, BASE_QUIVER + SHRINE_UPGRADE.quiver);
+
+  // 玩家持弓连射 60 秒：开关打开时耗箭、回箭封顶新上限，射出的箭比关闭时少；升级后更多。
+  const volley = (secrets, quiverUpgrade) => {
+    const w = createWorld(null, secrets);
+    if (quiverUpgrade) {
+      w.setSecretsEnabled(true);
+      place(w, SECRET_SHRINES[2].x, SECRET_SHRINES[2].z);
+      w.update(1 / 60, idle);
+      assert.equal(w.upgradeShrine(SECRET_SHRINES[2].id, "quiver"), true);
+    }
+    w.setWeapon("bow");
+    const ctrl = { ...idle, attack: true, aimYaw: Math.PI };
+    let shots = 0;
+    let minCount = 999;
+    let maxCap = 0;
+    const seenArrows = new Set();
+    for (let i = 0; i < 3600; i++) {
+      w.update(1 / 60, ctrl);
+      // 只数真正发射出去的箭（箭袋空时那一箭被拦下，不会生成箭矢）。
+      for (const a of w.arrows) {
+        if (!seenArrows.has(a.id)) {
+          seenArrows.add(a.id);
+          shots++;
+        }
+      }
+      minCount = Math.min(minCount, w.quiver.count);
+      maxCap = Math.max(maxCap, w.quiver.cap);
+    }
+    return { shots, minCount, maxCap };
+  };
+  const infinite = volley(false, false);
+  const base = volley(true, false);
+  const upgraded = volley(true, true);
+  assert.equal(infinite.maxCap, BASE_QUIVER);
+  assert.ok(infinite.shots >= 30, `关闭开关时弓不耗箭，60 秒应射出不少箭，实际 ${infinite.shots}`);
+  assert.equal(base.maxCap, BASE_QUIVER);
+  assert.ok(base.minCount >= 0 && base.minCount <= 2, `连射应把箭袋打到见底，最低 ${base.minCount}`);
+  assert.ok(base.shots < infinite.shots, `耗箭后连射总数应更少：${base.shots} vs ${infinite.shots}`);
+  assert.equal(upgraded.maxCap, BASE_QUIVER + SHRINE_UPGRADE.quiver);
+  assert.ok(upgraded.shots > base.shots, `箭袋升级后同时间应多射：${upgraded.shots} vs ${base.shots}`);
+  delete globalThis.localStorage;
+});
+
+test("WP5 音频：神龛钵音、遗物三音磬、升级两音与路引/铜锣互不混淆", () => {
+  const shrine = soundForWorldEvent({ kind: "shrine", id: "shrine-foot", name: "n", first: true, pending: true });
+  const relic = soundForWorldEvent({ kind: "relic", id: "relic-stele-foothill", name: "n", relicKind: "stele", lines: [] });
+  const fragment = soundForWorldEvent({ kind: "fragment", id: "foot", title: "t", text: "x" });
+  const gong = soundForWorldEvent({ kind: "gong", campId: "stockade", state: "alerted" });
+  assert.equal(shrine, "shrineBell");
+  assert.equal(relic, "relicFind");
+  assert.equal(fragment, null);
+  assert.equal(gong, "gong");
+  assert.equal(new Set([shrine, relic, gong]).size, 3);
 });
 
 console.log("");

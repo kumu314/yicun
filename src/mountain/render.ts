@@ -32,6 +32,9 @@ import { createMaterials } from "./materials.ts";
 import { createEnvironment } from "./environment.ts";
 import { createArchitecture, type Architecture } from "./outpostModel.ts";
 import { createProp, type PropKind } from "./props.ts";
+import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
+import "@babylonjs/core/Meshes/thinInstanceMesh";
+import { SECRETS, secretY } from "./secrets.ts";
 import { mark } from "./perf.ts";
 import { configFor, pickDeviceTier, renderPixelRatio, resolveTier, shortRendererName, type QualityChoice, type QualityConfig, type Tier } from "./quality.ts";
 
@@ -65,6 +68,8 @@ export type Renderer = Readonly<{
   setShakeEnabled(enabled: boolean): void;
   /** WP1 资产预览：在玩家周围摆一组新道具，只用于截图/预算核对。 */
   previewProps(world: World): void;
+  /** WP5 隐藏点线索/物件启用状态（探针验收用，只读）。 */
+  secrets(): readonly Readonly<{ id: string; kind: string; dist: number; propEnabled: boolean; clueEnabled: boolean; discovered: boolean }>[];
   /** 画质档位：自动档的初判与运行中降档（只降不升）。 */
   quality: Readonly<{
     choice: QualityChoice;
@@ -81,6 +86,24 @@ function clamp(v: number, lo: number, hi: number) {
 }
 
 const DEG = Math.PI / 180;
+
+// WP5：隐藏点线索只在这些距离内启用（硬上限 80 m）；烟柱与鸟群合批实例数一次定好。
+const SECRET_RANGE = 80;
+const SHRINE_PUFFS = 22;
+const COLUMN_HEIGHT = 34;
+const BIRDS_PER_RELIC = 6;
+
+type SecretNode = {
+  id: string;
+  kind: "shrine" | "stele" | "gourd" | "bones";
+  x: number;
+  y: number;
+  z: number;
+  prop: Mesh[];
+  clue: Mesh;
+  data: Float32Array;
+  discovered: boolean;
+};
 
 type Actor = {
   fighter: Fighter;
@@ -378,6 +401,124 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     signBoard.parent = dummyRoot;
   }
 
+  // —— WP5 隐藏点：神龛（直烟柱）+ 遗物（石碑/葫芦/遗骨 + 盘旋鸟群） ——
+  // 节点只在开关打开后第一次渲染时懒建；80 m 外整体 setEnabled(false)。
+  const secretNodes: SecretNode[] = [];
+  let secretsBuilt = false;
+  let secretPlayerX = 0;
+  let secretPlayerZ = 0;
+  const secretScale = new Vector3();
+  const secretQuat = new Quaternion();
+  const secretPos = new Vector3();
+  const secretMat = new Matrix();
+  const SECRET_UP = new Vector3(0, 1, 0);
+
+  function buildSecrets() {
+    if (secretsBuilt) return;
+    secretsBuilt = true;
+    const smokeMat = M.columnSmoke;
+    const birdMat = M.bird;
+    for (const def of SECRETS) {
+      const y = secretY(def);
+      const prop = createProp(scene, M, def.kind as PropKind, def.x, y, def.z);
+      prop.forEach((mesh, i) => {
+        mesh.name = `secret-prop-${def.id}-${i}`;
+        mesh.isPickable = false;
+        mesh.setEnabled(false);
+      });
+      const shrine = def.kind === "shrine";
+      const count = shrine ? SHRINE_PUFFS : BIRDS_PER_RELIC;
+      const clue = CreatePlane(`secret-clue-${def.id}`, { width: 1, height: 1, sideOrientation: Mesh.DOUBLESIDE }, scene);
+      clue.material = shrine ? smokeMat : birdMat;
+      clue.isPickable = false;
+      clue.alwaysSelectAsActiveMesh = true;
+      clue.doNotSyncBoundingInfo = true;
+      const data = new Float32Array(count * 16);
+      clue.thinInstanceSetBuffer("matrix", data, 16, false);
+      clue.setEnabled(false);
+      secretNodes.push({ id: def.id, kind: def.kind, x: def.x, y, z: def.z, prop, clue, data, discovered: false });
+    }
+  }
+
+  function updateSecretClue(node: SecretNode, time: number, camX: number, camZ: number) {
+    const data = node.data;
+    const n = data.length / 16;
+    if (node.kind === "shrine") {
+      // 直烟柱：从龛顶铁炉口笔直上行约 32 m，越往上越宽、越淡。
+      const baseY = node.y + 1.5;
+      const seed = ((node.x * 0.37 + node.z * 0.21) % 1 + 1) % 1;
+      for (let i = 0; i < n; i++) {
+        const cyc = (time * 0.075 + seed + i / n) % 1;
+        const py = baseY + cyc * COLUMN_HEIGHT;
+        const wobble = Math.sin(time * 0.8 + i * 1.7 + seed * 9) * (0.05 + 0.16 * cyc);
+        const px = node.x + wobble;
+        const pz = node.z + Math.cos(time * 0.6 + i * 1.3) * (0.04 + 0.09 * cyc);
+        const fade = cyc < 0.08 ? cyc / 0.08 : cyc > 0.82 ? (1 - cyc) / 0.18 : 1;
+        const s = (0.95 + cyc * 2.35) * fade;
+        Quaternion.RotationAxisToRef(SECRET_UP, Math.atan2(camX - px, camZ - pz), secretQuat);
+        secretScale.set(s * 1.05, s * 1.95, s);
+        secretPos.set(px, py, pz);
+        Matrix.ComposeToRef(secretScale, secretQuat, secretPos, secretMat);
+        secretMat.copyToArray(data, i * 16);
+      }
+    } else {
+      // 盘旋鸟群：6 只绕着遗物上方 8–12 m 错落盘旋，翅膀扇动、入弯略倾。
+      const seed = ((node.x * 0.13 + node.z * 0.29) % 1 + 1) % 1;
+      for (let i = 0; i < n; i++) {
+        const a = time * (0.42 + (i % 2) * 0.08) + (i / n) * Math.PI * 2 + seed * 6.28;
+        const radius = 4.4 + (i % 3) * 1.2;
+        const px = node.x + Math.cos(a) * radius;
+        const pz = node.z + Math.sin(a) * radius;
+        const py = node.y + 8.5 + (i % 3) * 1.5 + Math.sin(time * 0.8 + i * 1.9) * 0.55;
+        const span = 1.35 + (i % 2) * 0.3;
+        const flap = 0.72 + 0.28 * Math.abs(Math.sin(time * 7.2 + i * 1.7 + seed * 5));
+        const yaw = Math.atan2(camX - px, camZ - pz);
+        const bank = 0.28 * Math.sin(time * 0.6 + i * 2.1);
+        Quaternion.RotationYawPitchRollToRef(yaw, 0, bank, secretQuat);
+        secretScale.set(span * flap, span * 0.82, span);
+        secretPos.set(px, py, pz);
+        Matrix.ComposeToRef(secretScale, secretQuat, secretPos, secretMat);
+        secretMat.copyToArray(data, i * 16);
+      }
+    }
+    node.clue.thinInstanceBufferUpdated("matrix");
+  }
+
+  function updateSecrets(world: World) {
+    if (!world.secretsEnabled) {
+      for (const node of secretNodes) {
+        for (const mesh of node.prop) mesh.setEnabled(false);
+        node.clue.setEnabled(false);
+      }
+      return;
+    }
+    buildSecrets();
+    const p = world.player.body;
+    secretPlayerX = p.x;
+    secretPlayerZ = p.z;
+    const cam = scene.activeCamera;
+    const camX = cam ? cam.position.x : p.x;
+    const camZ = cam ? cam.position.z : p.z;
+    for (const node of secretNodes) {
+      const dist = Math.hypot(node.x - p.x, node.z - p.z);
+      const near = dist <= SECRET_RANGE;
+      const discovered = world.hidden.includes(node.id);
+      node.discovered = discovered;
+      for (const mesh of node.prop) mesh.setEnabled(near);
+      if (!near) {
+        node.clue.setEnabled(false);
+        continue;
+      }
+      // 神龛烟柱一直在；遗物被找到后鸟群散去（线索完成使命）。
+      if (node.kind !== "shrine" && discovered) {
+        node.clue.setEnabled(false);
+        continue;
+      }
+      node.clue.setEnabled(true);
+      updateSecretClue(node, world.time, camX, camZ);
+    }
+  }
+
   // —— 飘字 ——
   const floaters: { el: HTMLDivElement; x: number; y: number; z: number; life: number; vy: number }[] = [];
   function floatText(x: number, y: number, z: number, text: string, kind: string) {
@@ -646,6 +787,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       camera.position.copyFrom(debug.position);
       camera.setTarget(debug.target);
     }
+    updateSecrets(world);
     env.update(world.time, dt);
     scene.render();
   }
@@ -744,6 +886,16 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     setShakeEnabled(enabled: boolean) {
       fx.shakeEnabled = enabled;
       if (!enabled) fx.shake = 0;
+    },
+    secrets() {
+      return secretNodes.map((node) => ({
+        id: node.id,
+        kind: node.kind,
+        dist: Math.hypot(node.x - secretPlayerX, node.z - secretPlayerZ),
+        propEnabled: node.prop.some((m) => m.isEnabled()),
+        clueEnabled: node.clue.isEnabled(),
+        discovered: node.discovered,
+      }));
     },
     previewProps(world: World) {
       for (const mesh of propPreview) mesh.dispose();

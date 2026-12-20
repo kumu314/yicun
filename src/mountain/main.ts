@@ -13,6 +13,8 @@ import { ENDINGS, OPENING } from "./story.ts";
 import { HEAVY_HOLD, PARRY_WINDOW_DESKTOP, PARRY_WINDOW_TOUCH } from "./combat.ts";
 import { mark } from "./perf.ts";
 import { CHOICE_LABEL, TIER_LABEL, readQualityChoice, writeQualityChoice, type QualityChoice } from "./quality.ts";
+import { flags, setFlag, type FeatureName } from "./features.ts";
+import { RELIC_KIND_LABEL, SECRETS, SHRINE_STAT_LABEL, SHRINE_UPGRADE, secretY, type RelicKind, type ShrineStat } from "./secrets.ts";
 
 const STEP = 1 / 60;
 const WEAPONS: readonly WeaponId[] = ["sword", "spear", "whip", "bow"];
@@ -56,6 +58,16 @@ const qualityNote = el("quality-note");
 const soundToggle = el<HTMLButtonElement>("sound-toggle");
 const shakeToggle = el<HTMLButtonElement>("shake-toggle");
 const easyToggle = el<HTMLButtonElement>("easy-toggle");
+const quiverRow = el("quiver-row");
+const quiverBar = el<HTMLMeterElement>("quiver-bar");
+const quiverText = el("quiver-text");
+const relicCard = el("relic-card");
+const relicOverline = el("relic-overline");
+const relicTitle = el("relic-title");
+const relicLines = el("relic-lines");
+const shrinePanel = el("shrine-panel");
+const shrineName = el("shrine-name");
+const shrineButtons = Array.from(shrinePanel.querySelectorAll<HTMLButtonElement>("button[data-stat]"));
 const audio = createAudio();
 const SHAKE_KEY = "yicun.mountain.shake";
 const EASY_KEY = "yicun.mountain.easy";
@@ -265,6 +277,8 @@ let lastTapAt = -1;
 let pendingWeapon: WeaponId | null = null;
 let toastTimer = 0;
 let bannerTimer = 0;
+let relicTimer = 0;
+let shrinePendingId: string | null = null;
 let saveFlash = 0;
 let trainingHintShown = (() => { try { return localStorage.getItem("yicun.mountain.trainingHint") === "1"; } catch { return false; } })();
 let mapAtlas: HTMLCanvasElement | null = null;
@@ -350,6 +364,16 @@ addEventListener("keydown", (event) => {
   if (mapOpen) {
     if ((key === "m" || key === "escape") && !event.repeat) toggleMap(false);
     return;
+  }
+  if (key === "escape" && relicTimer > 0) hideRelic();
+  // 神龛待选时 1/2/3 用来选升级项，不切兵器（升级选完就恢复换兵器）。
+  if (running && shrinePendingId && !event.repeat) {
+    const stat: ShrineStat | null = key === "1" ? "hp" : key === "2" ? "stamina" : key === "3" ? "quiver" : null;
+    if (stat) {
+      event.preventDefault();
+      chooseShrine(stat);
+      return;
+    }
   }
   if (key === "m") {
     if (!event.repeat) toggleMap(true);
@@ -629,6 +653,67 @@ function showBanner(camp: Camp, kind: "engaged" | "cleared") {
   bannerTimer = kind === "engaged" ? 3.6 : 2.8;
 }
 
+// —— WP5：遗物卡（冷青色，与暖色「路引」提示区分）+ 神龛一次性升级面板 ——
+function hideRelic() {
+  relicCard.classList.remove("show");
+  relicCard.setAttribute("aria-hidden", "true");
+  relicTimer = 0;
+}
+relicCard.addEventListener("click", hideRelic);
+
+function showRelic(event: Extract<WorldEvent, { kind: "relic" }>) {
+  const kind: RelicKind = event.relicKind;
+  relicOverline.textContent = `遗物 · ${RELIC_KIND_LABEL[kind]}`;
+  relicTitle.textContent = event.name;
+  relicLines.replaceChildren(
+    ...event.lines.map((line) => {
+      const p = document.createElement("p");
+      p.textContent = line;
+      return p;
+    }),
+  );
+  relicCard.classList.add("show");
+  relicCard.setAttribute("aria-hidden", "false");
+  relicTimer = 12;
+}
+
+function refreshShrinePanel(preferId?: string) {
+  const pending = SECRETS.filter((s) => s.kind === "shrine" && world.shrine[s.id] === 0);
+  const cur = pending.find((s) => s.id === preferId) ?? pending.find((s) => s.id === shrinePendingId) ?? pending[0];
+  if (!cur) {
+    shrinePendingId = null;
+    shrinePanel.classList.remove("show");
+    shrinePanel.setAttribute("aria-hidden", "true");
+    return;
+  }
+  shrinePendingId = cur.id;
+  shrineName.textContent = cur.name;
+  for (const btn of shrineButtons) {
+    const stat = btn.dataset.stat as ShrineStat;
+    const small = btn.querySelector("small");
+    if (small) small.textContent = `+${SHRINE_UPGRADE[stat]} 上限`;
+  }
+  shrinePanel.classList.add("show");
+  shrinePanel.setAttribute("aria-hidden", "false");
+}
+
+function chooseShrine(stat: ShrineStat) {
+  if (!shrinePendingId) return;
+  const id = shrinePendingId;
+  if (!world.upgradeShrine(id, stat)) return;
+  showToast(`神龛已择「${SHRINE_STAT_LABEL[stat]}」：上限 +${SHRINE_UPGRADE[stat]}`, 3.6);
+  refreshShrinePanel();
+  updateHud(0);
+}
+
+shrineButtons.forEach((btn) => {
+  btn.addEventListener("click", () => chooseShrine(btn.dataset.stat as ShrineStat));
+});
+
+function syncSecretsUi() {
+  quiverRow.hidden = !(world && world.secretsEnabled);
+}
+
 function regionName(x: number, z: number) {
   if (z > 130) return "山脚";
   if (z > 60) return "松林";
@@ -672,6 +757,11 @@ function handle(events: readonly WorldEvent[]) {
     }
     if (event.kind === "camp") showBanner(event.camp, event.state);
     if (event.kind === "fragment") showToast(`路引 ${event.title}：${event.text}`, 7);
+    if (event.kind === "relic") showRelic(event);
+    if (event.kind === "shrine") {
+      showToast(event.first ? `神龛 · ${event.name}：已存档，气血已复原` : `神龛 · ${event.name}：气血已复原`, 3.2);
+      if (event.pending) refreshShrinePanel(event.id);
+    }
     if (event.kind === "gong") {
       showToast(event.state === "broken" ? "铜锣已破：援兵停了，敌人散开" : "铜锣响了：射锣/杀锣手，或走侧路", 5);
     }
@@ -702,9 +792,28 @@ function updateHud(dt: number) {
       showToast("木人：白招格挡/弹反 · 红招翻滚躲 · 破防别硬挡 · 长按斩重击 · 双击方向/摇杆翻滚 · 1-4 换兵器", 9);
     }
   }
+  const hpMax = player.maxHp;
+  if (hpBar.max !== hpMax) {
+    hpBar.max = hpMax;
+    hpBar.low = hpMax * 0.35;
+    hpBar.high = hpMax * 0.7;
+    hpBar.optimum = hpMax;
+  }
+  const staminaMax = player.body.maxStamina ?? 100;
+  if (staminaBar.max !== staminaMax) staminaBar.max = staminaMax;
   hpBar.value = Math.max(0, player.hp);
   hpText.textContent = `${Math.max(0, Math.round(player.hp))}`;
   staminaBar.value = player.body.stamina;
+  if (world.secretsEnabled) {
+    const q = world.quiver;
+    if (quiverBar.max !== q.cap) quiverBar.max = q.cap;
+    quiverBar.value = q.count;
+    quiverText.textContent = `${q.count}`;
+  }
+  if (relicTimer > 0) {
+    relicTimer -= dt;
+    if (relicTimer <= 0) hideRelic();
+  }
   altitudeEl.textContent = `${Math.round(player.body.y)} m`;
   regionEl.textContent = regionName(player.body.x, player.body.z);
   clearedEl.textContent = `${world.camps.filter((c) => c.cleared).length} / ${world.camps.length}`;
@@ -798,6 +907,8 @@ function frame(now: number) {
 async function boot() {
   mark("boot-start");
   world = createWorld(saved);
+  world.setSecretsEnabled(flags.secrets);
+  syncSecretsUi();
   applyEasy();
   mark("world-done");
   weaponSlots();
@@ -842,6 +953,9 @@ function begin(fresh: boolean) {
   if (fresh) {
     world.reset();
     syncWeaponSlots();
+    hideRelic();
+    refreshShrinePanel();
+    syncSecretsUi();
   }
   startScreen.classList.add("hidden");
   if (isTouch) touch.classList.add("show");
@@ -901,6 +1015,34 @@ Object.assign(window, {
       get fragments() { return world.fragments.slice(); },
       get ending() { return world.ending; },
       get endingOpen() { return endingOpen; },
+    },
+    /** WP5 验收用：功能开关与隐藏点状态（默认全关，探针/试玩显式打开）。 */
+    flags: {
+      get all() { return { ...flags }; },
+      set(name: FeatureName, on: boolean) {
+        setFlag(name, on);
+        if (world) world.setSecretsEnabled(flags.secrets);
+        syncSecretsUi();
+      },
+    },
+    secrets: {
+      get enabled() { return !!world && world.secretsEnabled; },
+      get list() {
+        if (!world) return [];
+        return SECRETS.map((s) => ({
+          id: s.id,
+          kind: s.kind,
+          name: s.name,
+          x: s.x,
+          y: secretY(s),
+          z: s.z,
+          radius: s.radius,
+          clue: s.clue,
+          discovered: world.hidden.includes(s.id),
+          shrine: world.shrine[s.id] ?? null,
+        }));
+      },
+      get pendingShrine() { return shrinePendingId; },
     },
     /** WP1 验收用：在玩家周围摆一组新道具，仅用于截图/预算核对。 */
     previewProps() {

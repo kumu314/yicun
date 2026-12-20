@@ -835,6 +835,64 @@ function smokeCanvas() {
   return c;
 }
 
+// WP5 神龛直烟柱：一列偏冷白、边缘柔和收窄的烟团（与营火低而散的暖灰烟区分）。
+function columnSmokeCanvas() {
+  const size = 96;
+  const c = makeCanvas(size);
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size * 0.46);
+  g.addColorStop(0, "rgba(246,248,246,0.92)");
+  g.addColorStop(0.42, "rgba(226,234,234,0.55)");
+  g.addColorStop(1, "rgba(214,226,228,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  // 中间几缕向上的细纹：让烟柱看起来是笔直上行的，而不是散团。
+  const r = rng(1705);
+  for (let i = 0; i < 7; i++) {
+    const x = size * (0.36 + r() * 0.28);
+    const w = size * (0.035 + r() * 0.035);
+    const g2 = ctx.createLinearGradient(0, size * 0.1, 0, size * 0.9);
+    g2.addColorStop(0, "rgba(255,255,250,0)");
+    g2.addColorStop(0.5, `rgba(255,255,250,${0.16 + r() * 0.12})`);
+    g2.addColorStop(1, "rgba(255,255,250,0)");
+    ctx.fillStyle = g2;
+    ctx.fillRect(x - w / 2, size * 0.1, w, size * 0.8);
+  }
+  return c;
+}
+
+// WP5 盘旋鸟剪影：展翅山鸦的深墨色剪影（透明底，供 alpha 贴图用）。
+function birdCanvas() {
+  const w = 96;
+  const h = 64;
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#12161a";
+  ctx.strokeStyle = "#12161a";
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  // 左翼 → 身 → 右翼，一道缓弧。
+  ctx.lineWidth = 9;
+  ctx.beginPath();
+  ctx.moveTo(6, 18);
+  ctx.quadraticCurveTo(24, 12, 40, 30);
+  ctx.quadraticCurveTo(48, 38, 48, 46);
+  ctx.quadraticCurveTo(48, 38, 56, 30);
+  ctx.quadraticCurveTo(72, 12, 90, 18);
+  ctx.stroke();
+  // 翼尖分叉。
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(8, 18); ctx.lineTo(3, 28);
+  ctx.moveTo(88, 18); ctx.lineTo(93, 28);
+  ctx.stroke();
+  // 身体。
+  ctx.beginPath();
+  ctx.ellipse(48, 40, 4.2, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+  return c;
+}
+
 function softDotCanvas() {
   const size = 64;
   const c = makeCanvas(size);
@@ -1233,6 +1291,23 @@ export function createMaterials(scene: Scene) {
         const mat = std("spark", { map: softDotCanvas(), emissive: "#ffffff", emissiveScale: 2.6, backFace: true, alpha: true });
         mat.disableLighting = true;
         mat.alphaMode = 1;
+        mat.disableDepthWrite = true;
+        return mat;
+      });
+    },
+    // WP5：神龛直烟柱（冷白、高而直）与盘旋鸟剪影（深墨、双面）。
+    get columnSmoke() {
+      return lazyMat("column-smoke", () => {
+        const mat = std("column-smoke", { map: columnSmokeCanvas(), color: "#eef4f2", emissive: "#b9c6c6", emissiveScale: 0.75, backFace: true, alpha: true });
+        mat.disableDepthWrite = true;
+        mat.alpha = 0.82;
+        return mat;
+      });
+    },
+    get bird() {
+      return lazyMat("bird", () => {
+        const mat = std("bird", { map: birdCanvas(), color: "#141a1e", emissive: "#0c1014", emissiveScale: 0.4, backFace: true, alpha: true });
+        mat.disableLighting = true;
         mat.disableDepthWrite = true;
         return mat;
       });

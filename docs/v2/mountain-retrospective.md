@@ -227,6 +227,18 @@ adb shell am start -a android.intent.action.VIEW `
 - 铜锣这类可交互物件必须独立 mesh；被合批后无法旋转/射落。
 - 新增性能探针要支持“等低负载窗口”，否则共享机读数只能当回归参考。
 
+### 5.8 隐藏点/神龛（WP5）类
+
+- 线索不靠粒子：低档会关掉烟片与后处理，神龛烟柱和遗物鸟群都做成“单个薄实例面 + 程序化 canvas 贴图”，再单开一个 `low` 档 context 验证线索可见，而不是只看自动档。
+- draw call 预算先算几何上界：每处隐藏点贡献“道具网格数 + 1 条线索面”，任意站位 80 m 内最坏 5 处 = 18 ≤ 20；Node 测试直接断言上界，浏览器四场景实测只作交叉验证。
+- “开图时 3D 不重画”会让 `_drawCalls.current` 逐帧恒定：既不能当 0 混过去，也不能当失败——判 `mapOpen` + 双侧逐帧冻结 → 有效增量 0，再用同视点闭图补测真实增量。
+- 有头探针的 rAF 会被窗口遮挡降到 1 Hz：采样前 `bringToFront()+focus()`，按“≥N 帧”判有效并最多重采 3 次；无效样本标 `sampleValid=false` 不计入通过，不在 1–2 帧样本上算 p50。
+- 功能开关要测三态：默认关（无网格/无 HUD/无触发）→ 运行时开 → 运行时关；再在 `?wp5=1` 下测完整“线索→发现→刷新”。
+- 复用数字键（神龛 1/2/3 与兵器 1–4）要同时满足“仅在待选面板存在时接管”和“不切兵器”，并在浏览器探针里用真实 `keyboard.press` 验证兵器没变。
+- pointer lock 下 Playwright 鼠标点击 DOM 按钮可能失效，`page.evaluate(() => el.click())` 仍走真实事件处理器；键盘场景用真实键盘。
+- 刷新恢复（点“继续”）与开局是两条路径：HUD 上限、箭袋行、待选面板要在 `boot` 层同步，而不是只写在开局回调，否则刷新后加成不显示。
+- `reset()` 要清 WP5 状态并重算加成；`setSecretsEnabled(true)` 重填箭袋，避免“关了再开箭袋是空的”。
+
 ## 六、可复用命令
 
 ### 桌面 G0
@@ -252,6 +264,16 @@ node scripts/mountain-perf.mjs http://127.0.0.1:5392
 ```powershell
 node scripts/mountain-quality-ui.mjs http://127.0.0.1:5392
 ```
+
+### 隐藏点/神龛（WP5）
+
+```powershell
+$env:MOUNTAIN_HEADED="1"
+node scripts/mountain-secrets.mjs http://127.0.0.1:5392
+# 报告：D:/opencode_temp/shots/mountain-secrets-report.json；截图 wp5-*.png；原始帧 wp5-budget-*.json
+```
+
+> 采样至少 4 帧才算有效，遮挡/失焦时脚本会 `bringToFront()` 重采（`attempts`）；`full-map-open` 因开图不重画 3D，计数器冻结按有效增量 0 记，真实增量看同视点的 `full-map-viewpoint`。
 
 ### Android 真机
 

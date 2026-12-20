@@ -10,7 +10,9 @@ export type SoundName =
   | "hit" | "hurt" | "block" | "parry" | "guardBreak" | "execute"
   | "roll" | "kill" | "bow" | "arrow" | "arrowMiss"
   | "campEngaged" | "campCleared" | "death" | "respawn" | "weapon"
-  | "gong" | "drum" | "step";
+  | "gong" | "drum" | "step"
+  // WP5：神龛（低而长的钵音）、遗物（短促三音磬）、神龛升级（暖色两音上挑）
+  | "shrineBell" | "relicFind" | "shrineUpgrade";
 
 /** 纯函数：世界事件 → 音效名；没有对应音效返回 null（逻辑测试直接断言它）。 */
 export function soundForWorldEvent(event: WorldEvent): SoundName | null {
@@ -47,6 +49,10 @@ export function soundForWorldEvent(event: WorldEvent): SoundName | null {
       return "respawn";
     case "weapon":
       return "weapon";
+    case "relic":
+      return "relicFind";
+    case "shrine":
+      return "shrineBell";
     default:
       return null;
   }
@@ -164,6 +170,24 @@ export function createAudio(): Audio {
         tone(440, 0.9, "sine", 0.1, 0, 0.05);
         break;
       case "gong": tone(196, 0.9, "sine", 0.2, 0); tone(294, 0.7, "sine", 0.1, 0, 0.01); break;
+      case "shrineBell":
+        // 低而长的颂钵：比锣更低、拖得更久，音头不炸。
+        tone(110, 2.3, "sine", 0.2, 0);
+        tone(220, 1.8, "sine", 0.09, 0, 0.02);
+        tone(330, 1.3, "sine", 0.045, 0, 0.06);
+        break;
+      case "relicFind":
+        // 三音上行的短磬（宫—角—徵）：与路引的无声提示、铜锣的长鸣都拉开。
+        tone(523.25, 0.22, "triangle", 0.09, 0, 0);
+        tone(659.25, 0.22, "triangle", 0.09, 0, 0.11);
+        tone(783.99, 0.36, "triangle", 0.11, 0, 0.22);
+        tone(1567.98, 0.3, "sine", 0.035, 0, 0.22);
+        break;
+      case "shrineUpgrade":
+        tone(392, 0.32, "sine", 0.13, 0, 0);
+        tone(587.33, 0.5, "sine", 0.11, 0, 0.16);
+        tone(1174.66, 0.36, "sine", 0.045, 0, 0.2);
+        break;
       case "drum": tone(65, 0.25, "sine", 0.4, -20); noise(0.04, 0.1, 300, 0.6, "lowpass"); break;
       case "death": tone(220, 0.7, "sine", 0.2, -160); break;
       case "respawn": tone(330, 0.35, "sine", 0.15, 180); break;

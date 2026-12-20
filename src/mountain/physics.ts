@@ -52,6 +52,8 @@ export type Body = {
   swimming: boolean;
   climbing: boolean;
   stamina: number;
+  /** 体力上限：默认 MAX_STAMINA；神龛「体力」升级会把它抬高（只抬上限，不改消耗/回复速率）。 */
+  maxStamina?: number;
   hp: number;
   maxHp: number;
   radius: number;
@@ -86,6 +88,7 @@ export function makeBody(x: number, y: number, z: number, hp = 100): Body {
     swimming: false,
     climbing: false,
     stamina: MAX_STAMINA,
+    maxStamina: MAX_STAMINA,
     hp,
     maxHp: hp,
     radius: BODY_RADIUS,
@@ -250,7 +253,7 @@ export function stepBody(body: Body, input: Input, world: TerrainWorld, dt: numb
     body.y += body.vy * dt;
     body.y = Math.min(body.y, world.waterLevel - 0.6);
     body.grounded = false;
-    body.stamina = Math.min(MAX_STAMINA, body.stamina + STAMINA_REGEN * dt);
+    body.stamina = Math.min(body.maxStamina ?? MAX_STAMINA, body.stamina + STAMINA_REGEN * dt);
     if (!wasSwimming) events.push({ kind: "entered-water" });
     return events;
   }
@@ -263,7 +266,7 @@ export function stepBody(body: Body, input: Input, world: TerrainWorld, dt: numb
     body.stamina = Math.max(0, body.stamina - CLIMB_DRAIN * dt);
     if (body.stamina <= 0) events.push({ kind: "exhausted" });
   } else {
-    body.stamina = Math.min(MAX_STAMINA, body.stamina + STAMINA_REGEN * dt);
+    body.stamina = Math.min(body.maxStamina ?? MAX_STAMINA, body.stamina + STAMINA_REGEN * dt);
   }
 
   if (body.y <= ground) {

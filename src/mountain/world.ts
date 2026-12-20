@@ -21,9 +21,23 @@ import {
   type CombatWorld,
   type Fighter,
 } from "./combat.ts";
-import { makeBody, stepBody } from "./physics.ts";
+import { makeBody, stepBody, MAX_STAMINA } from "./physics.ts";
 import { FRAGMENTS } from "./story.ts";
 import { WEAPON_MOVES } from "./moves.ts";
+import { flags } from "./features.ts";
+import {
+  BASE_QUIVER,
+  QUIVER_REGEN_PER_SEC,
+  SECRETS,
+  SHRINE_STAT_CODE,
+  isShrineStat,
+  sanitizeHidden,
+  sanitizeShrine,
+  secretById,
+  shrineBonuses,
+  type RelicKind,
+  type ShrineStat,
+} from "./secrets.ts";
 import { SUMMIT_OUTPOST, outpostBlocksSegment, type Outpost } from "./outpost.ts";
 import { scatterProps, type Scatter } from "./scatter.ts";
 import {
@@ -158,7 +172,9 @@ export type WorldEvent =
   | Readonly<{ kind: "message"; text: string }>
   | Readonly<{ kind: "fragment"; id: string; title: string; text: string }>
   | Readonly<{ kind: "gong"; campId: string; state: GongState }>
-  | Readonly<{ kind: "weapon"; weapon: WeaponId }>;
+  | Readonly<{ kind: "weapon"; weapon: WeaponId }>
+  | Readonly<{ kind: "relic"; id: string; name: string; relicKind: RelicKind; lines: readonly string[] }>
+  | Readonly<{ kind: "shrine"; id: string; name: string; first: boolean; pending: boolean }>;
 
 export type GongState = "silent" | "alerted" | "broken";
 export type Gong = { campId: string; x: number; y: number; z: number; r: number; state: GongState };
@@ -201,7 +217,14 @@ export type World = Readonly<{
   shrine: Readonly<Record<string, number>>;
   ending: Ending | null;
   gongs: readonly Gong[];
+  /** WP5：隐藏点/神龛玩法（feature flag）；关时 update 不触发发现也不改检查点。 */
+  secretsEnabled: boolean;
+  /** 玩家箭袋：当前可发箭数与上限（神龛「箭袋」升级抬高上限）。 */
+  quiver: Readonly<{ count: number; cap: number }>;
   update(dt: number, control: Control): WorldEvent[];
+  setSecretsEnabled(on: boolean): void;
+  /** 神龛一次性升级：仅已到过且未选过的神龛；stat 只能是 hp/stamina/quiver。 */
+  upgradeShrine(id: string, stat: ShrineStat): boolean;
   setWeapon(weapon: WeaponId): void;
   /** 轻松模式：受伤降低、检查点更密（不改弹反窗口，窗口由 main 按设备设置）。 */
   setEasy(on: boolean): void;
@@ -324,7 +347,7 @@ export function loadSave(): SaveData | null {
   return readSave();
 }
 
-export function createWorld(save: SaveData | null = readSave()): World {
+export function createWorld(save: SaveData | null = readSave(), secretsEnabled: boolean = flags.secrets): World {
   const camps: Camp[] = CAMPS.map((camp) => ({
     ...camp,
     cleared: save ? save.cleared.includes(camp.id) : false,
@@ -369,8 +392,16 @@ export function createWorld(save: SaveData | null = readSave()): World {
     yaw: Math.PI,
   });
   player.body = makeBody(startX, startY, startZ, 100);
-  player.hp = save ? Math.max(20, save.hp) : 100;
+  // 神龛升级从存档里的 shrine 记录重新推导：换机器/刷新后加成不丢。
+  const loadedShrine = sanitizeShrine(save?.shrine ?? {});
+  let bonuses = shrineBonuses(loadedShrine);
+  let quiverCap = bonuses.quiverCap;
+  player.maxHp = bonuses.maxHp;
+  player.hp = save ? Math.min(player.maxHp, Math.max(20, save.hp)) : player.maxHp;
   player.body.hp = player.hp;
+  player.body.maxHp = player.maxHp;
+  player.body.maxStamina = bonuses.maxStamina;
+  player.body.stamina = bonuses.maxStamina;
 
   const enemies: Fighter[] = [];
   let seq = 0;
@@ -432,10 +463,13 @@ export function createWorld(save: SaveData | null = readSave()): World {
     easy: false,
     fragments: [...(save?.fragments ?? [])] as string[],
     notes: [...(save?.notes ?? [])] as string[],
-    hidden: [...(save?.hidden ?? [])] as string[],
-    shrine: { ...(save?.shrine ?? {}) } as Record<string, number>,
+    hidden: sanitizeHidden(save?.hidden ?? []),
+    shrine: loadedShrine,
     ending: (save?.ending ?? null) as Ending | null,
     gongs,
+    secretsEnabled,
+    quiver: quiverCap,
+    shrineInside: new Set<string>(),
   };
   (terrain as CombatWorld & { gongs?: readonly Gong[] }).gongs = gongs;
 
@@ -497,6 +531,12 @@ export function createWorld(save: SaveData | null = readSave()): World {
     get gongs() {
       return state.gongs;
     },
+    get secretsEnabled() {
+      return state.secretsEnabled;
+    },
+    get quiver() {
+      return { count: Math.floor(state.quiver + 1e-6), cap: quiverCap };
+    },
     update(dt, control) {
       const events: WorldEvent[] = [];
       const combat: CombatEvent[] = [];
@@ -513,6 +553,10 @@ export function createWorld(save: SaveData | null = readSave()): World {
       };
       state.time += dt;
       state.saveTimer += dt;
+      // 箭袋回箭（只在 WP5 开关打开时生效：关着时弓仍是原来的无限箭，行为不变）。
+      if (state.secretsEnabled && state.quiver < quiverCap) {
+        state.quiver = Math.min(quiverCap, state.quiver + QUIVER_REGEN_PER_SEC * dt);
+      }
 
       if (control.weapon && control.weapon !== state.weapon) {
         state.weapon = control.weapon;
@@ -618,6 +662,14 @@ export function createWorld(save: SaveData | null = readSave()): World {
         if (event.kind !== "shot") continue;
         const owner = event.owner === player.id ? player : enemies.find((e) => e.id === event.owner);
         if (!owner) continue;
+        if (owner === player && state.secretsEnabled) {
+          // 玩家自己的弓要耗箭：箭袋空了这一箭不发（稍候自动回箭，不会卡死）。
+          if (state.quiver < 1) {
+            feedback("箭袋空了：稍候回箭", 1.6);
+            continue;
+          }
+          state.quiver -= 1;
+        }
         const target = pickTarget(owner, [player, ...enemies], terrain);
         let aim: { x: number; y: number; z: number };
         if (target) {
@@ -681,6 +733,36 @@ export function createWorld(save: SaveData | null = readSave()): World {
       }
       if (!nearCamp) state.engaged = null;
 
+      // —— WP5 隐藏点/神龛（开关打开时；main 不依赖这里，主线不要求发现任何隐藏点） ——
+      if (state.secretsEnabled && !player.dead) {
+        for (const secret of SECRETS) {
+          const dx = player.body.x - secret.x;
+          const dz = player.body.z - secret.z;
+          if (dx * dx + dz * dz > secret.radius * secret.radius) {
+            if (secret.kind === "shrine") state.shrineInside.delete(secret.id);
+            continue;
+          }
+          if (secret.kind === "shrine") {
+            // 进圈只触发一次；离开再进才会再次回气/存档。
+            if (state.shrineInside.has(secret.id)) continue;
+            state.shrineInside.add(secret.id);
+            const first = state.shrine[secret.id] === undefined;
+            if (first) state.shrine[secret.id] = 0; // 已到过、升级待选
+            state.checkpoint = { x: secret.x, z: secret.z };
+            player.hp = player.maxHp;
+            player.body.hp = player.maxHp;
+            player.body.stamina = player.body.maxStamina ?? MAX_STAMINA;
+            events.push({ kind: "shrine", id: secret.id, name: secret.name, first, pending: state.shrine[secret.id] === 0 });
+            api.save();
+          } else if (!state.hidden.includes(secret.id)) {
+            state.hidden.push(secret.id);
+            if (!state.notes.includes(secret.id)) state.notes.push(secret.id);
+            events.push({ kind: "relic", id: secret.id, name: secret.name, relicKind: secret.kind, lines: secret.lines });
+            api.save();
+          }
+        }
+      }
+
       // —— 死亡与重生 ——
       if (player.hp <= 0 && !state.died) {
         state.died = true;
@@ -724,6 +806,33 @@ export function createWorld(save: SaveData | null = readSave()): World {
     },
     get easy() {
       return state.easy;
+    },
+    setSecretsEnabled(on) {
+      state.secretsEnabled = on;
+      state.shrineInside.clear();
+      if (on) state.quiver = quiverCap;
+    },
+    upgradeShrine(id, stat) {
+      const secret = secretById(id);
+      if (!secret || secret.kind !== "shrine") return false;
+      // 只有「已到过（0）且还没选过」的神龛能升级一次。
+      if (state.shrine[id] !== 0) return false;
+      if (!isShrineStat(stat)) return false;
+      const before = bonuses;
+      state.shrine[id] = SHRINE_STAT_CODE[stat];
+      bonuses = shrineBonuses(state.shrine);
+      const gainedHp = bonuses.maxHp - before.maxHp;
+      player.maxHp = bonuses.maxHp;
+      if (gainedHp > 0) player.hp = Math.min(player.maxHp, player.hp + gainedHp);
+      player.body.maxHp = player.maxHp;
+      player.body.hp = player.hp;
+      player.body.maxStamina = bonuses.maxStamina;
+      if (stat === "stamina") player.body.stamina = bonuses.maxStamina;
+      const gainedQuiver = bonuses.quiverCap - before.quiverCap;
+      quiverCap = bonuses.quiverCap;
+      if (gainedQuiver > 0) state.quiver = Math.min(quiverCap, state.quiver + gainedQuiver);
+      api.save();
+      return true;
     },
     awardFragment(id) {
       if (!FRAGMENTS[id] || state.fragments.includes(id)) return false;
@@ -827,6 +936,11 @@ export function createWorld(save: SaveData | null = readSave()): World {
       }
       state.arrows.length = 0;
       state.engaged = null;
+      state.shrineInside.clear();
+      state.quiver = quiverCap;
+      const respawnBonuses = shrineBonuses(state.shrine);
+      player.body.maxStamina = respawnBonuses.maxStamina;
+      player.body.stamina = respawnBonuses.maxStamina;
     },
     reset() {
       try {
@@ -838,9 +952,22 @@ export function createWorld(save: SaveData | null = readSave()): World {
       const x = START.x;
       const z = START.z;
       state.checkpoint = { x, z };
+      // WP5：重新开始时，路引/笔记/隐藏点/神龛升级/结局与箭袋一并清空。
+      state.fragments.length = 0;
+      state.notes.length = 0;
+      state.hidden.length = 0;
+      for (const key of Object.keys(state.shrine)) delete state.shrine[key];
+      state.ending = null;
+      state.shrineInside.clear();
+      bonuses = shrineBonuses(state.shrine);
+      quiverCap = bonuses.quiverCap;
+      state.quiver = quiverCap;
+      player.maxHp = bonuses.maxHp;
       player.hp = player.maxHp;
       player.dead = false;
       player.body = makeBody(x, heightAt(x, z), z, player.maxHp);
+      player.body.maxStamina = bonuses.maxStamina;
+      player.body.stamina = bonuses.maxStamina;
       for (const camp of camps) camp.cleared = false;
       state.weapon = "sword";
       player.weapon = "sword";
