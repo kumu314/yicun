@@ -27,6 +27,8 @@ export type CampMark = Readonly<{ id: string; x: number; z: number }>;
 
 export type Architecture = Readonly<{
   update(time: number, dt: number): void;
+  /** WP4：清寨后把对应旗换成「义」；重复调用无副作用。 */
+  setCleared(campId: string, cleared: boolean): void;
   /** 投射阴影的静态网格（建筑合并体）。 */
   casters: Mesh[];
 }>;
@@ -140,6 +142,8 @@ export function createArchitecture(
   const sparkItems: EmberItem[] = [];
   const lights: { light: PointLight; base: number; phase: number; speed: number }[] = [];
   const casters: Mesh[] = [];
+  const flagRefs = new Map<string, { mesh: Mesh; mat: StandardMaterial }[]>();
+  const clearedState = new Map<string, boolean>();
 
   // —— 通用摆放 ——
   function place(mesh: Part, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) {
@@ -600,15 +604,17 @@ export function createArchitecture(
 
     // 寨门竖幅（两面，挂在门楼两侧、柱子外）。
     const bannerMat = M.banner("summit-gate", "#8c1f1a", "#e0b64e", "寨", "mountain", 256, 448);
+    const summitGateFlags: { mesh: Mesh; mat: StandardMaterial }[] = [];
     for (const side of [-1, 1]) {
       const bx = o.x + side * (gatePost + 1.15);
       boxAt(M.pale, 0.9, 0.07, 0.07, bx, gateTop + 0.86, o.gateZ + 0.3);
-      addCloth(bannerMat, 0.82, 2.15, "hang", bx, gateTop + 0.84, o.gateZ + 0.31, 0, side * 1.7 + 0.4, 0.09, 6, 5);
+      summitGateFlags.push({ mesh: addCloth(bannerMat, 0.82, 2.15, "hang", bx, gateTop + 0.84, o.gateZ + 0.31, 0, side * 1.7 + 0.4, 0.09, 6, 5), mat: bannerMat });
       // 底部流苏。
       for (let k = 0; k < 4; k++) {
         boxAt(M.gold, 0.035, 0.16, 0.035, bx - 0.3 + k * 0.2, gateTop - 1.42, o.gateZ + 0.32, 0, 0, (k - 1.5) * 0.08, 1.0);
       }
     }
+    flagRefs.set("summit-gate", summitGateFlags);
 
     // 门楼灯笼（中央一盏，自带暖光）。
     const lx = o.x + 1.4;
@@ -1486,7 +1492,8 @@ export function createArchitecture(
 
     const style = FLAG_STYLE[camp.id];
     const flagMat = M.banner(camp.id, style.base, style.trim, style.glyph, style.motif, 384, 256);
-    addCloth(flagMat, 1.9, 1.2, "fly", px + 0.06, gy + poleH - 0.16, pz + 0.02, -0.14, camp.x * 0.11 + 1.1, 0.2, 8, 4);
+    const flagMesh = addCloth(flagMat, 1.9, 1.2, "fly", px + 0.06, gy + poleH - 0.16, pz + 0.02, -0.14, camp.x * 0.11 + 1.1, 0.2, 8, 4);
+    flagRefs.set(camp.id, [{ mesh: flagMesh, mat: flagMat }]);
 
     // 火盆：石座 + 铁盆 + 炭火 + 火苗。
     const bx = camp.x + 2.4;
@@ -1650,5 +1657,17 @@ export function createArchitecture(
     }
   }
 
-  return { update, casters };
+  const clearedMat = M.banner("cleared-camp", "#2f5a3a", "#e0d6a0", "义", "seal", 384, 256);
+  const summitClearedMat = M.banner("summit-cleared-gate", "#2f5a3a", "#e0d6a0", "义", "mountain", 256, 448);
+  function setCleared(campId: string, cleared: boolean) {
+    if (clearedState.get(campId) === cleared) return;
+    clearedState.set(campId, cleared);
+    const refKey = campId === "summit" ? "summit-gate" : campId;
+    const refs = flagRefs.get(refKey);
+    if (!refs) return;
+    const next = cleared ? (campId === "summit" ? summitClearedMat : clearedMat) : null;
+    for (const ref of refs) ref.mesh.material = next ?? ref.mat;
+  }
+
+  return { update, setCleared, casters };
 }

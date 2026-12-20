@@ -47,4 +47,13 @@ export const ENDINGS: Readonly<Record<Ending, Readonly<{ title: string; text: st
   },
 };
 
+export const CAMP_NOTES: Readonly<Record<string, string>> = {
+  foothill: "哨卡已清：挑夫重新上路",
+  "pine-ambush": "松林已清：猎户收回绊索",
+  "creek-ford": "渡口已清：过桥不再收钱",
+  "cliff-pass": "隘口已清：团丁放下枪",
+  stockade: "寨门已开：山路通了",
+  summit: "山顶已清：信已到寨主面前",
+};
+
 export const FRAGMENT_ORDER = ["foothill", "pine-ambush", "creek-ford", "cliff-pass", "stockade", "summit"] as const;

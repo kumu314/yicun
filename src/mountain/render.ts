@@ -516,6 +516,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       buildArchitectureNear(world, world.player.body.x, world.player.body.z);
     }
     for (const part of architectures) part.update(world.time, dt);
+    for (const part of architectures) {
+      for (const camp of world.camps) part.setCleared(camp.id, camp.cleared);
+    }
 
     const player = world.player;
     ensureDummy(world);

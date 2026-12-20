@@ -6,6 +6,7 @@
 // 北（-z）在上，南（+z）在下。
 
 import { SUMMIT_OUTPOST } from "./outpost.ts";
+import { CAMP_NOTES } from "./story.ts";
 import {
   LAKE,
   WORLD_HALF,
@@ -350,6 +351,13 @@ export function drawFullMap(canvas: HTMLCanvasElement, atlas: HTMLCanvasElement,
       ctx.textAlign = flip ? "left" : "right";
       const mx = flip ? p.x + 10 * scale : p.x - 10 * scale;
       ctx.fillText("✓", mx, p.y + 11 * scale);
+      const note = CAMP_NOTES[camp.id];
+      if (note) {
+        ctx.font = `${Math.round(9.5 * scale)}px "Songti SC", "Noto Serif CJK SC", Georgia, serif`;
+        ctx.fillStyle = "rgba(185, 210, 175, 0.9)";
+        ctx.textAlign = flip ? "right" : "left";
+        ctx.fillText(note, tx, p.y + 24 * scale);
+      }
     }
   });
 
