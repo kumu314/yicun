@@ -234,6 +234,8 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **性能复测（0.2，30 s × 4 场景 + 冷启动 3 次，1280 × 720 DPR 1）**：分轮结果在 `D:/opencode_temp/accept-02{d,e,f,g,h,i}/`。`accept-02e` 四场景全过（山脚 p95 16.8/p99 17.0、寨门 16.8/33.4、山顶 16.9/33.3、全图 16.8/16.9），但冷启动受当时 100% 负载影响为 2199/3040/2742 ms；`accept-02h` 冷启动 1805/1678/1597 ms 且负载 ≤69% 的干净基线，但山顶 p95 32.2/p99 33.5；`accept-02d` 冷启动 1962/1434/1435 ms、山顶 p99 33.5；单独山顶 30 s（`summit-perf-02/`）在 57→47% 负载下 p95 16.8/p99 17.0、>33.4 ms 仅 0.12%。这些读数的差异与共享机负载（40–100%，含 `msedgewebview2`/`ChatGPT`/`ZCode` 等无关进程）同步变化，没有证据指向本轮代码回退；按证据纪律标为「0.2 性能门需低负载整轮复测」，不把高负载轮当通过，也不把孤立轮冒充整轮通过。
 
+**WP0 复测记录（2026-12-20）**：`mountain-perf.mjs` 增加 `PERF_WAIT_LOAD=1`（默认阈值 65–70%，最长 15–20 分钟），等待到低负载后再采样。实际三次尝试：等待到 17–29% 后，采样中仍被其他进程拉到 90–100%；出现 `p95 1015 ms` 级读数与冷启动 4.4 s，属窗口遮挡/宿主争抢污染，判**受污染轮**，不计有效整轮。0.2 仍待一次四场景 + 冷启动同时通过的有效轮。
+
 ### 0.3 真机与触屏基线（Android 通过，iOS 阻塞）
 
 **Android Chrome 真机通过**：OPPO PJV110（Reno12），Android 15 / SDK 35，Chrome 158.0.8127.107，USB adb 授权 + CDP 接管，视口 360 × 652、DPR 3，自动档识别为「均衡」、渲染 450 × 815；构建为 0.3 横屏修复后的 `dist/mountain.html`（raw 3,332,363 B、gzip-6 840,088 B、SHA-256 `9b67c5dcb073…`）。证据脚本 `scripts/mountain-device-touch.mjs` 与 `scripts/mountain-device-perf.mjs` 入仓，JSON 与截图在 `D:/opencode_temp/shots-device/`。
