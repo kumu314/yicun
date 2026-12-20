@@ -180,6 +180,7 @@ async function mountRenderer(loadingText: string): Promise<void> {
       return;
     }
     renderer = built;
+    built.setWeatherEnabled(flags.weather);
     syncShakeUi();
     mark(bootDone ? "renderer-rebuilt" : "renderer-done");
   } catch (error) {
@@ -1035,6 +1036,7 @@ Object.assign(window, {
           world.setSecretsEnabled(flags.secrets);
           world.setEnemiesEnabled(flags.enemies);
         }
+        renderer?.setWeatherEnabled(flags.weather);
         syncSecretsUi();
       },
     },
@@ -1062,6 +1064,11 @@ Object.assign(window, {
         }));
       },
       get director() { return world ? world.director : null; },
+    },
+    /** WP7 验收用：天气开关与只读快照（雾/雪只影响视觉）。 */
+    weather: {
+      get enabled() { return !!renderer && renderer.weather.enabled; },
+      get state() { return renderer ? renderer.weather : null; },
     },
     secrets: {
       get enabled() { return !!world && world.secretsEnabled; },

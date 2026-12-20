@@ -71,6 +71,7 @@ import { WEAPON_MOVES, moveCount, moveSpec, sampleHand } from "../../src/mountai
 import { CAMPS, SAVE_KEY, SAVE_KEY_V2, campEnemies, createWorld, migrateSave } from "../../src/mountain/world.ts";
 import { soundForWorldEvent } from "../../src/mountain/audio.ts";
 import { flatDuelWorld, runDuelMatrix } from "./duel.mjs";
+import { CLEAR_FOG, CLEAR_WEATHER, fogFactorAt, snowCapacity, stepWeather, weatherTargetAt, weatherZoneAt } from "../../src/mountain/weather.ts";
 import { scatterProps } from "../../src/mountain/scatter.ts";
 import { SUMMIT_OUTPOST, outpostBlocksSegment } from "../../src/mountain/outpost.ts";
 import { ATLAS_SIZE, MINIMAP_SPAN, mapPoint } from "../../src/mountain/map.ts";
@@ -1426,6 +1427,7 @@ test("WP6 种子 PRNG：同种子同序列，判定路径无 Math.random", () =>
     "../../src/mountain/rng.ts",
     "../../src/mountain/secrets.ts",
     "../../src/mountain/physics.ts",
+    "../../src/mountain/weather.ts",
   ]) {
     assert.equal(/Math\s*\.\s*random/.test(strip(file)), false, `${file} 判定路径不应出现 Math.random`);
   }
@@ -1858,6 +1860,52 @@ test("WP6 敌人×武器矩阵（朴素打法：只轻击+普通格挡）：盾�
   for (const kind of enemies) {
     assert.ok(weaponsList.some((w) => matrix[w][kind].win), `敌人 ${kind} 在朴素打法下无解`);
   }
+});
+
+test("WP7 天气：松林雾/山顶雪分区、近身起手不被雾遮、低档仍有雪、平滑且无随机", () => {
+  assert.equal(weatherZoneAt(0, 196, 5.28), "clear");
+  assert.equal(weatherZoneAt(24, 84, 20.3), "pine");
+  assert.equal(weatherZoneAt(0, -148, 128), "summit");
+  assert.equal(weatherZoneAt(0, -124, 100), "summit", "山顶最后一段山脊按 z 门槛起雪");
+  assert.equal(weatherZoneAt(-12, 2, 56), "clear");
+  const pine = weatherTargetAt(24, 84, 20.3);
+  const summit = weatherTargetAt(0, -148, 128);
+  const clear = weatherTargetAt(0, 196, 5.28);
+  assert.equal(pine.zone, "pine");
+  assert.equal(pine.snow, 0);
+  assert.ok(pine.fogEnd < 200 && pine.fogEnd > 90);
+  assert.equal(summit.zone, "summit");
+  assert.equal(summit.snow, 1);
+  assert.ok(summit.fogEnd < 260 && summit.fogEnd >= 90);
+  assert.equal(clear.fogStart, CLEAR_FOG.start);
+  assert.equal(clear.fogEnd, CLEAR_FOG.end);
+  // 所有天气在 8 m（近身起手距离）都几乎无雾；50 m 才明显。
+  for (const target of [pine, summit, clear]) {
+    assert.ok(target.fogStart >= 10, "雾起点必须给近身留出可读区");
+    assert.ok(target.fogEnd >= 90, "雾终点不能把中距离压成白墙");
+    assert.ok(fogFactorAt(8, target) < 0.05, `${target.zone} 在 8 m 的雾浓度过高`);
+  }
+  assert.ok(fogFactorAt(50, pine) > fogFactorAt(8, pine));
+  const low = snowCapacity("low");
+  const mid = snowCapacity("mid");
+  const high = snowCapacity("high");
+  assert.ok(low > 0 && low < mid && mid < high, "低档也要有雪，但数量少于中/高档");
+
+  // 从晴天切到松林/山顶：指数趋近、不越界，3 s 内基本到位；再回晴天也能回到基线。
+  let state = { ...CLEAR_WEATHER };
+  for (let i = 0; i < 180; i++) state = stepWeather(state, pine, 1 / 60);
+  assert.equal(state.zone, "pine");
+  assert.ok(Math.abs(state.fogEnd - pine.fogEnd) < 1, `3 s 后雾终点应接近目标，实际 ${state.fogEnd.toFixed(2)}`);
+  assert.ok(state.fogEnd >= pine.fogEnd - 1e-6, "趋近不得越过目标");
+  for (let i = 0; i < 180; i++) state = stepWeather(state, clear, 1 / 60);
+  assert.ok(Math.abs(state.fogEnd - CLEAR_FOG.end) < 1 && state.snow < 0.02, "回晴天应回到基线并停雪");
+
+  // 判定路径静态扫描：天气也不能用 Math.random。
+  const strip = (p) =>
+    readFileSync(new URL(p, import.meta.url), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+  assert.equal(/Math\s*\.\s*random/.test(strip("../../src/mountain/weather.ts")), false);
 });
 
 console.log("");

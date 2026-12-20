@@ -140,9 +140,9 @@
 
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
-| 纯逻辑 | `node test/mountain/logic.mjs` | 63 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式；WP5 隐藏点位置合法性/开关关闭不触发/发现入档/神龛回气存档与三选一升级/刷新保留与重置/箭袋 12→18 与缺箭限制/音频映射/最坏 draw call 上界 18 ≤ 20；WP6 高度场黄金哈希、种子 PRNG 与 `Math.random` 静态扫描、开关默认关/变体编组、盾匪正面挡轻击/箭矢与重击/鞭扫/绕后、快刀手三连斩/弹反断连/翻滚无敌帧、群战名额 2 与环位确定性、敌人×武器矩阵无通吃） |
+| 纯逻辑 | `node test/mountain/logic.mjs` | 64 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式；WP5 隐藏点位置合法性/开关关闭不触发/发现入档/神龛回气存档与三选一升级/刷新保留与重置/箭袋 12→18 与缺箭限制/音频映射/最坏 draw call 上界 18 ≤ 20；WP6 高度场黄金哈希、种子 PRNG 与 `Math.random` 静态扫描、开关默认关/变体编组、盾匪正面挡轻击/箭矢与重击/鞭扫/绕后、快刀手三连斩/弹反断连/翻滚无敌帧、群战名额 2 与环位确定性、敌人×武器矩阵无通吃；WP7 天气分区/近身 8 m 不被雾遮/低档雪量/平滑/无随机） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.38 MB（raw 3,383,055 B / gzip-6 855,746 B，WP6 后；SHA-256 `6f1aeb67eadcea8e4f254cb23f00092bd69a28050312cce6a5390f409a28871b`）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.39 MB（raw 3,386,284 B / gzip-6 857,023 B，WP7 后；SHA-256 `2fb516ef6efe…`）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -161,6 +161,7 @@
 | 存档 | 清据点 → 死亡 → 重开（**原脚本未入仓**） | **待复测**：旧结论「继续上次恢复位置/据点/血量」无脚本可复跑；0.2 回归时补探针并入 `logic.mjs` |
 | 隐藏点/神龛（WP5） | `MOUNTAIN_HEADED=1 node scripts/mountain-secrets.mjs http://127.0.0.1:5392`（2.4 入仓） | 2026-12-20 headed 通过（43 项检查、零报错、负载 35→61%）：`?wp5=1` 下 80 m 内线索启用（开局 shrine-foot 51.7 m / relic-stele-foothill 24.2 m 启用，relic-gourd-west 86.6 m 禁用），鸟群/直烟柱截图，走到遗物弹冷青卡并入档，三座神龛各回气/存档/一次性升级（血 125 / 体力 125 且按 `2` 不切兵器 / 箭袋 18），刷新后状态与加成保留且不重复触发；默认关零节点/零触发/箭袋行隐藏，运行时可开可关；低档线索仍可见；四场景 + 开图视点 draw call 增量 ≤ +7（最坏几何上界 18 ≤ 20）|
 | 敌人变体/群战导演（WP6） | `MOUNTAIN_HEADED=1 node scripts/mountain-enemies.mjs http://127.0.0.1:5392`（2.5 入仓） | 2026-12-20 headed 通过（30 项检查、零报错、负载 35→66%）：`?wp6=1` 下溪谷渡口出盾匪（正面轻击/箭被挡，重击/鞭扫破盾，绕后命中；举盾走位最大偏角 4e-18 rad）、断崖隘口出快刀手（三连斩起手间隔 0.6/0.8 s，第三刀红刀，状态字「连斩/红刀」）；3 人围攻同时出手 ≤2、环位 3 个互不重复；运行时关回 16 人原编组、再开变体回来；默认关 16 人 / 259 网格 / 无盾与头巾网格；敌人×武器矩阵无通吃（鞭破盾，枪/弓克快刀手）；构建 gzip 增量 +2,816 B（≤15 kB） |
+| 天气（WP7） | `MOUNTAIN_HEADED=1 node scripts/mountain-weather.mjs http://127.0.0.1:5392`（2.6 入仓） | 2026-12-20 headed 通过（19 项检查、零报错、负载 54→52%）：`?wp7=1` 下松林雾 10/110（8 m 雾浓度 0，起手截图可读）、山顶风雪 20/190（`snow=0.995`、薄实例雪 1 网格、低档 120 片仍可见）；默认关雾 95/490 无雪，运行时可开可关；低档 draw call 松林 +0 / 山顶 +1，fps 观测 60/60（松林开侧负载 84% 记受污染读数）；构建 gzip 增量 +1,277 B（≤10 kB） |
 
 山寨扩建后全山探针一次连续跑完的实测轨迹（`MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 240`）：
 
@@ -397,12 +398,48 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - 导演环位只用于走位，不画可视化圆环；状态字与截图是当前可读性证据。
 - WP6 不改 `terrain.ts`、不改存档字段（仍 v3）；开关默认关，旧探针/零隐藏通关不受影响。
 
+### 2.6 可关天气（WP7，2026-12-21）
+
+**开关**：`features.ts` 增加 `weather`，默认关；URL `?wp7=1`（或 `?flags=weather|all`）或运行时 `window.__mountain.flags.set("weather", on)`。默认关时雾仍是 95/490 基线、无雪网格、无 `weather-snow`；只改视觉，不改地形/巡逻/命中。
+
+**落点**：
+- 新 `src/mountain/weather.ts`（纯逻辑）：松林带 `z 55..140`、山顶 `z ≤ -120` 或海拔 `≥112`、其余晴天；松林雾 `10/110`、山顶风雪 `20/190` 并带雪量/风；`CLEAR_FOG` 与 `environment.ts` 共用一份基线；`fogFactorAt(distance)` 供测试断言；`stepWeather` 指数趋近（跨区不瞬移）；`snowCapacity(low/mid/high)=120/260/420`。
+- `render.ts`：每帧 `applyWeather(player, dt)` 写 `scene.fogStart/fogEnd/fogColor`；雪是一个 `weather-snow` 薄实例球网格（低档 120 / 中 260 / 高 420，一个 draw call），位置用 `seed("weather","snow",0,0)` 的确定性 PRNG，随玩家移动/风漂移，雪量低于 2% 时禁用；低档仍然有雪。
+- `environment.ts`：雾基线改读 `CLEAR_FOG`，避免天气与晴天两份数字漂移。
+- `main.ts`：渲染器创建/重建与 `flags.set` 都同步 `renderer.setWeatherEnabled(flags.weather)`；`__mountain.weather = { enabled, state }` 只读快照。
+- 近身可读：所有天气 `fogStart ≥ 10`、`fogEnd ≥ 90`，8 m 处雾浓度 0；敌人起手/刀光在近身不被糊住。
+
+**验证**：
+- `node test/mountain/logic.mjs` **64/64**（新增 WP7：分区边界、松林/山顶/晴天目标、8 m 雾浓度 <5%、低档雪量 >0 且少于中/高档、3 s 平滑到位不越界、回晴天停雪、`weather.ts` 静态扫描无 `Math.random`）。
+- `npm run build` 通过（含 `tsc --noEmit` 0 错）；`dist/mountain.html` raw **3,386,284 B**、gzip-6 **857,023 B**、SHA-256 `2fb516ef6efed06591123f0a2f02b54a2de4178635ae55f27b9f7f0af395617a`（记 `2fb516ef6efe`）；相对 WP6 raw +3,229 B、gzip-6 **+1,277 B**（WP7 预算 10 kB；封顶余量 191,553 B）；`weather.ts` 3,874 B + `features.ts` 1,517 B = **5,391 B**（10 kB 预算）。
+- `MOUNTAIN_HEADED=1 node scripts/mountain-weather.mjs http://127.0.0.1:5392`（2026-12-20 UTC 18:00–18:03；1280×720、DPR 1；headed Chrome 159；自动档 `low`；ANGLE `Intel(R) UHD Graphics`；负载 54→52%，预算轮 52–84%）**19 项检查全过、零 pageerror**；报告 `D:/opencode_temp/shots/mountain-weather-report.json`：
+  - 晴天基线：开局/山顶前 `zone=clear`、雾 95/490、无雪网格。
+  - 松林：`zone=pine`、雾 10.24/111.08、`snow=0`；起手截图 `wp7-pine-windup.png` 中「刀匪」名号与刀光可读，8 m 雾浓度 **0**（截图 `wp7-pine-fog.png`）。
+  - 山顶：`zone=summit`、雾 19.95/189.64、`snow=0.995`、`snowActive=119/120`、雪网格 1；起手截图 `wp7-summit-windup.png` 可读（截图 `wp7-summit-snow.png`）。
+  - 运行时关：雾回 94.79/489.15、`snowActive=0`、雪网格保留但禁用；默认关：`flags.weather=false`、雾 95/490、无雪网格；运行时开 → 山顶雪 → 再关。
+  - 低档：`tier=low`、山顶雪仍可见，`snowActive=120`（截图 `wp7-summit-snow-low.png`）。
+  - 预算（低档，2,200 ms/次，逐帧 `_drawCalls.current`；原始帧 `wp7-budget-*.json`）：
+
+| 场景 | 关 p50 / 开 p50 | 增量 | fps 关/开 | 负载 关/开 | 判定 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `pine-fog` | 96 / 96 | 0 | 60 / 60 | 52 / 84% | draw ≤2；fps 观测无回退，开侧负载 84% 按停止规则记受污染读数，严格低负载复测待补 |
+| `summit-snow` | 186 / 187 | +1（雪网格 1） | 60 / 60 | 62 / 61% | ≤2；有效 fps 无回退 |
+
+- 回归（默认关，2026-12-21 headed，构建 `2fb516ef6efe`，日志 `D:/opencode_temp/shots/wp7-reg-*.log`，退出码均 0、零报错）：`mountain-check.mjs` 16 敌人 / 6 据点 / 1,827 道具 / **259 网格** / 移动 8.25 m / 2.75 模拟秒 / 方差 15.52 / 单帧 draw call 194；`mountain-save/story/clear/gong/audio/training/feedback/moves` 全过（四兵器 16 招、行走 8.14 m）；全山 `mountain-campaign.mjs 4 600` 六据点依次清完（松林 1 次死亡，其余 0 死亡，终点 `(-2.8,-157.4)`，零报错）——全程未打开天气，基线未回退。
+
+**决策/边界**：
+- 只做视觉天气：不改变弓手视野、不改变体力消耗、不改巡逻/据点，避免 campaign 探针不稳；quality plan 里「松林雾让弓手看不清你」的潜行效果**未做**。
+- 天气按区域/海拔，不做昼夜循环；松林只有雾（不加雨/雪），山顶是薄实例雪球（程序化、无外部贴图/粒子资产）。
+- 雪量低档 120 仍可见；低档帧率以「同机同构建配对 + draw call 增量」为硬证据，fps 受宿主负载时只记受污染读数。
+- WP7 不改 `terrain.ts`、不改存档字段；开关默认关，旧探针/全山通关不受影响。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
 - 一次攀爬在 46° 以上陡坡只能上约 4.6 m（体力 100、消耗 16/s），掉下崖必须沿山路绕回。
 - 没有音乐/环境声，没有任务与对话；据点清除有横幅、锣声与 HUD 文本。隐藏点（神龛/遗物）默认关，需 `?wp5=1` 或运行时 `flags.set("secrets", true)` 打开。盾匪/快刀手默认关，需 `?wp6=1` 或 `flags.set("enemies", true)` 打开；默认关仍是 16 人原编组、259 网格。
 - WP6 的「盾匪教换解法、快刀手教弹反/翻滚」目前由逻辑矩阵与浏览器探针验证，**3 名新玩家 ≥2 人能复述的试玩门仍未做**；导演环位只用于走位，画面不画可视圆环；WP6 预算轮采样负载 56–100%，按停止规则只记受污染读数，性能门待低负载复测。
+- 天气（WP7）默认关，需 `?wp7=1` 或 `flags.set("weather", true)`；只改视觉，不改弓手视野/体力/巡逻；按区域与海拔切换，无昼夜循环；雪是程序化薄实例球，不是粒子/贴图资产；松林 fps 轮的开关侧负载 84%，严格低负载复测待补（同轮 60/60、draw +0）。
 - 性能按四场景各 30 s 采样过（0.1 记录），但共享开发机负载波动 12–100%；97% 负载时 `camp-melee` 会回落到 p95 33.2 ms。Android Chrome 真机已测（0.3），iOS Safari 真机未测。
 - 树、岩石、灌木、草丛不投射阴影（只接收建筑/人物阴影），以免阴影通道被 thin instance 拖垮；湖面是单层平面 + 法线流动，没有真实反射与折射；远山是无雾的三层环形剪影，不是真几何。
 - 存档只写 `localStorage`（`yicun.mountain.save.v3`，旧 `v2` 键只读回退），不涉及后端与回放契约。

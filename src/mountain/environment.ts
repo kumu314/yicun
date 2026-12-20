@@ -23,6 +23,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import "@babylonjs/core/Meshes/thinInstanceMesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import { CLEAR_FOG } from "./weather.ts";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
@@ -585,9 +586,9 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   // —— 大气与雾 ——
   scene.clearColor = new Color4(0.72, 0.78, 0.77, 1);
   scene.fogMode = Scene.FOGMODE_LINEAR;
-  scene.fogStart = 95;
-  scene.fogEnd = 490;
-  scene.fogColor = Color3.FromHexString("#c3cfc8");
+  scene.fogStart = CLEAR_FOG.start;
+  scene.fogEnd = CLEAR_FOG.end;
+  scene.fogColor = new Color3(CLEAR_FOG.color[0], CLEAR_FOG.color[1], CLEAR_FOG.color[2]);
   scene.ambientColor = new Color3(0.27, 0.29, 0.27);
 
   // —— 灯光 ——（太阳在东南方，暖色斜照；天光偏冷补暗部）

@@ -37,6 +37,8 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import { SECRETS, secretY } from "./secrets.ts";
 import { mark } from "./perf.ts";
 import { configFor, pickDeviceTier, renderPixelRatio, resolveTier, shortRendererName, type QualityChoice, type QualityConfig, type Tier } from "./quality.ts";
+import { CLEAR_WEATHER, snowCapacity, stepWeather, weatherTargetAt, type WeatherState } from "./weather.ts";
+import { nextRandom, seed } from "./rng.ts";
 
 export type View = Readonly<{
   yaw: number;
@@ -68,6 +70,10 @@ export type Renderer = Readonly<{
   setShakeEnabled(enabled: boolean): void;
   /** WP1 资产预览：在玩家周围摆一组新道具，只用于截图/预算核对。 */
   previewProps(world: World): void;
+  /** WP7 天气开关（只影响视觉：雾/雪；默认关）。 */
+  setWeatherEnabled(enabled: boolean): void;
+  /** WP7 天气只读快照（探针验收用）。 */
+  weather: Readonly<{ enabled: boolean; zone: string; fogStart: number; fogEnd: number; snow: number; snowActive: number; snowCount: number }>;
   /** WP5 隐藏点线索/物件启用状态（探针验收用，只读）。 */
   secrets(): readonly Readonly<{ id: string; kind: string; dist: number; propEnabled: boolean; clueEnabled: boolean; discovered: boolean }>[];
   /** 画质档位：自动档的初判与运行中降档（只降不升）。 */
@@ -158,6 +164,100 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   mark("env-start");
   const env = createEnvironment(scene, engine, camera, M, currentConfig);
   mark("env-done");
+
+  // —— WP7 天气：线性雾 + 山顶薄实例雪；默认关，只改视觉，不动地形/巡逻/判定 ——
+  let weatherEnabled = false;
+  let weatherState: WeatherState = { ...CLEAR_WEATHER, fog: [...CLEAR_WEATHER.fog] as [number, number, number] };
+  let snowMesh: Mesh | null = null;
+  let snowCount = 0;
+  let snowActive = 0;
+  let snowPos = new Float32Array(0);
+  let snowData = new Float32Array(0);
+  let snowRng = seed("weather", "snow", 0, 0);
+  const snowMat = new StandardMaterial("weather-snow", scene);
+  snowMat.disableLighting = true;
+  snowMat.emissiveColor = Color3.White();
+  snowMat.diffuseColor = Color3.Black();
+  snowMat.alpha = 0.82;
+  snowMat.backFaceCulling = false;
+  const snowScale = new Vector3(1, 1, 1);
+  const snowQuat = Quaternion.Identity();
+  const snowTmp = new Vector3();
+  const snowMat4 = new Matrix();
+  const snowRand = () => {
+    const r = nextRandom(snowRng);
+    snowRng = r.state;
+    return r.value;
+  };
+
+  function ensureSnow(player: Readonly<{ body: Readonly<{ x: number; y: number; z: number }> }>) {
+    const count = snowCapacity(currentConfig.tier);
+    if (snowMesh && snowCount === count) return;
+    snowMesh?.dispose();
+    snowCount = count;
+    snowPos = new Float32Array(count * 3);
+    snowData = new Float32Array(count * 16);
+    snowRng = seed("weather", "snow", 0, 0);
+    for (let i = 0; i < count; i++) {
+      snowPos[i * 3] = player.body.x + (snowRand() * 2 - 1) * 18;
+      snowPos[i * 3 + 1] = player.body.y + 3 + snowRand() * 11;
+      snowPos[i * 3 + 2] = player.body.z + (snowRand() * 2 - 1) * 18;
+    }
+    const mesh = CreateSphere("weather-snow", { diameter: 0.12, segments: 3 }, scene);
+    mesh.material = snowMat;
+    mesh.isPickable = false;
+    mesh.receiveShadows = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.thinInstanceSetBuffer("matrix", snowData, 16, false);
+    snowMesh = mesh;
+  }
+
+  function updateSnow(player: Readonly<{ body: Readonly<{ x: number; y: number; z: number }> }>, dt: number) {
+    ensureSnow(player);
+    if (!snowMesh) return;
+    const active = Math.max(1, Math.round(snowCount * clamp(weatherState.snow, 0, 1)));
+    const p = player.body;
+    for (let i = 0; i < active; i++) {
+      let x = snowPos[i * 3];
+      let y = snowPos[i * 3 + 1];
+      let z = snowPos[i * 3 + 2];
+      y -= (1.9 + (i % 9) * 0.08) * dt;
+      x += weatherState.wind * 1.15 * dt;
+      z += weatherState.wind * 0.45 * dt;
+      if (y < p.y - 2) {
+        y = p.y + 12 + snowRand() * 3;
+        x = p.x + (snowRand() * 2 - 1) * 18;
+        z = p.z + (snowRand() * 2 - 1) * 18;
+      }
+      if (x < p.x - 18) x += 36;
+      else if (x > p.x + 18) x -= 36;
+      if (z < p.z - 18) z += 36;
+      else if (z > p.z + 18) z -= 36;
+      snowPos[i * 3] = x;
+      snowPos[i * 3 + 1] = y;
+      snowPos[i * 3 + 2] = z;
+      Matrix.ComposeToRef(snowScale, snowQuat, snowTmp.set(x, y, z), snowMat4);
+      snowMat4.copyToArray(snowData, i * 16);
+    }
+    snowMesh.thinInstanceSetBuffer("matrix", snowData, 16, false);
+    snowMesh.thinInstanceCount = active;
+    snowMesh.setEnabled(true);
+    snowActive = active;
+  }
+
+  function applyWeather(player: Readonly<{ body: Readonly<{ x: number; y: number; z: number }> }>, dt: number) {
+    const target = weatherEnabled ? weatherTargetAt(player.body.x, player.body.z, player.body.y) : CLEAR_WEATHER;
+    weatherState = stepWeather(weatherState, target, dt);
+    scene.fogStart = weatherState.fogStart;
+    scene.fogEnd = weatherState.fogEnd;
+    scene.fogColor.copyFromFloats(weatherState.fog[0], weatherState.fog[1], weatherState.fog[2]);
+    if (weatherState.snow > 0.02) {
+      updateSnow(player, dt);
+    } else {
+      snowActive = 0;
+      snowMesh?.setEnabled(false);
+    }
+  }
 
   // —— 画质：点光源开关与运行中降档（手动切换由 main.ts 重建渲染器完成） ——
   const setPointLights = (enabled: boolean) => {
@@ -745,6 +845,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     }
 
     const player = world.player;
+    applyWeather(player, dt);
     ensureDummy(world);
     ensureGongs(world);
     for (const gong of world.gongs) {
@@ -1026,6 +1127,20 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       });
     },
     resize: () => engine.resize(),
+    setWeatherEnabled(enabled: boolean) {
+      weatherEnabled = enabled;
+    },
+    get weather() {
+      return {
+        enabled: weatherEnabled,
+        zone: weatherState.zone,
+        fogStart: weatherState.fogStart,
+        fogEnd: weatherState.fogEnd,
+        snow: weatherState.snow,
+        snowActive,
+        snowCount,
+      };
+    },
     debugCamera(position, target = { x: 0, y: 0, z: 0 }) {
       debug = position ? { position: new Vector3(position.x, position.y, position.z), target: new Vector3(target.x, target.y, target.z) } : null;
     },
