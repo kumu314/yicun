@@ -198,20 +198,45 @@ def main():
                 vertices[triangles[:, 1]] - vertices[triangles[:, 0]],
                 vertices[triangles[:, 2]] - vertices[triangles[:, 0]],
             )
-            vertex_normals = np.zeros_like(vertices)
-            for corner in range(3):
-                np.add.at(vertex_normals, triangles[:, corner], face_normals)
-            lengths = np.maximum(1e-15, np.linalg.norm(vertex_normals, axis=1))
-            vertex_normals /= lengths[:, None]
-            offset = len(positions)
-            indices.extend((triangles + offset).flatten().tolist())
-            normals.extend(vertex_normals.tolist())
-            positions.extend(vertices.tolist())
-            for values in part.vertex_groups.weights:
-                influences = [(joints.index(name), w) for name, w in values.items() if w > 0]
-                influences.extend([(0, 0)] * (4 - len(influences)))
-                bones.append([i for i, _ in influences])
-                weights.append([w for _, w in influences])
+            smooth = all(bool(poly.use_smooth) for poly in part.data.polygons)
+            if smooth:
+                vertex_normals = np.zeros_like(vertices)
+                for corner in range(3):
+                    np.add.at(vertex_normals, triangles[:, corner], face_normals)
+                lengths = np.maximum(1e-15, np.linalg.norm(vertex_normals, axis=1))
+                vertex_normals /= lengths[:, None]
+                offset = len(positions)
+                indices.extend((triangles + offset).flatten().tolist())
+                normals.extend(vertex_normals.tolist())
+                positions.extend(vertices.tolist())
+                for values in part.vertex_groups.weights:
+                    influences = [(joints.index(name), w) for name, w in values.items() if w > 0]
+                    influences.extend([(0, 0)] * (4 - len(influences)))
+                    bones.append([i for i, _ in influences])
+                    weights.append([w for _, w in influences])
+            else:
+                # Flat parts (ribbons, straps, boot soles) keep their hard edges.
+                # Split by face normal, but dedupe by (vertex, normal) so a flat quad
+                # still shares its four corners between the two triangles.
+                cache = {}
+                for triangle, normal in zip(triangles, face_normals):
+                    length = np.linalg.norm(normal)
+                    unit = normal / length if length > 1e-15 else np.array([0.0, 0.0, 1.0])
+                    for vertex_index in triangle:
+                        key = (int(vertex_index), tuple(np.round(unit, 6)))
+                        new_index = cache.get(key)
+                        if new_index is None:
+                            new_index = len(positions)
+                            cache[key] = new_index
+                            positions.append(vertices[vertex_index].tolist())
+                            normals.append(unit.tolist())
+                            values = part.vertex_groups.weights[vertex_index]
+                            influences = [(joints.index(name), w) for name, w in values.items() if w > 0]
+                            influences.extend([(0, 0)] * (4 - len(influences)))
+                            bones.append([i for i, _ in influences])
+                            weights.append([w for _, w in influences])
+                        indices.append(new_index)
+
         attributes = {
             "POSITION": accessor(document, blob, positions, "<f4", 5126, "VEC3", 34962),
             "NORMAL": accessor(document, blob, normals, "<f4", 5126, "VEC3", 34962),

@@ -18,23 +18,23 @@ from mathutils import Vector
 
 
 def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
-    skin_tone = pigment("warm-ochre-skin", "D2A27E")
-    shade = pigment("cheek-and-lips", "A1665A")
-    hair = pigment("brush-black-hair", "242529")
-    hair_light = pigment("hair-reflection", "3A3B3C")
-    eye = pigment("eye-ivory", "DCC0A8")
-    sole = pigment("hemp-sole", "9A8063")
-    seam = pigment("storm-grey-thread", "7E958F")
-    pants = pigment("slate-trousers", "565D66")
-    brass = pigment("antique-brass", "B49458", .62, .30)
-    leather = pigment("worn-leather", "5B4837", .74)
-    leather_dark = pigment("dark-leather", "43352A", .76)
+    skin_tone = pigment("warm-ochre-skin", "D2A27E", .62)
+    shade = pigment("cheek-and-lips", "A1665A", .64)
+    hair = pigment("brush-black-hair", "242529", .52)
+    hair_light = pigment("hair-reflection", "3A3B3C", .50)
+    eye = pigment("eye-ivory", "DCC0A8", .38)
+    sole = pigment("hemp-sole", "9A8063", .92)
+    seam = pigment("storm-grey-thread", "7E958F", .86)
+    pants = pigment("slate-trousers", "565D66", .88)
+    brass = pigment("antique-brass", "B49458", .35, .30)
+    leather = pigment("worn-leather", "5B4837", .72)
+    leather_dark = pigment("dark-leather", "43352A", .74)
     bamboo = pigment("split-bamboo", "A68F63", .78)
-    coat = pigment("dyed-indigo", "3D6A66", .90)
-    fold = pigment("dark-indigo", "274A4A", .90)
-    ink = pigment("lamp-black", "272D2A", .82)
-    linen = pigment("unbleached-linen", "CDB792", .90)
-    red = pigment("cinnabar-lacquer", "A34833", .88)
+    coat = pigment("dyed-indigo", "3D6A66", .93)
+    fold = pigment("dark-indigo", "274A4A", .93)
+    ink = pigment("lamp-black", "272D2A", .84)
+    linen = pigment("unbleached-linen", "CDB792", .94)
+    red = pigment("cinnabar-lacquer", "A34833", .86)
     tau = math.tau
 
     # Model points are (right, forward, up); map to Blender's right-handed frame.
@@ -62,7 +62,7 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
                  for i in range(len(rows) - 1) for j in range(count - 1)]
         return part(name, [p for row in rows for p in row], faces, finish, joint, smooth)
 
-    def loft(name, rings, finish, joint, count=24, wrinkle=0):
+    def loft(name, rings, finish, joint, count=24, wrinkle=0, smooth=True):
         loops = []
         for x, front, z, width, depth in rings:
             loop = []
@@ -72,9 +72,9 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
                 loop.append((x + width * math.sin(angle) * pleat,
                              front + depth * math.cos(angle) * pleat, z))
             loops.append(loop)
-        return shell(name, loops, finish, joint)
+        return shell(name, loops, finish, joint, smooth)
 
-    def stroke(name, route, finish, joint, count=10):
+    def stroke(name, route, finish, joint, count=10, smooth=True):
         # Elliptical cross-sections follow the tangent; route ends may taper.
         points = [Vector(row[:3]) for row in route]
         loops = []
@@ -89,7 +89,7 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
             right = front.cross(axis).normalized()
             loops.append([tuple(points[idx] + right * (wide * math.sin(tau * j / count)) +
                                 front * (deep * math.cos(tau * j / count))) for j in range(count)])
-        return shell(name, loops, finish, joint)
+        return shell(name, loops, finish, joint, smooth)
 
     def edging(name, points, radius, finish, joint):
         return stroke(name, [(*p, radius, radius) for p in points], finish, joint, 8)
@@ -172,59 +172,59 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
         arm, fore, hand = "upper." + tag, "fore." + tag, "hand." + tag
         x = side
         stroke("draped sleeve " + tag, [
-            (x * .148, -.004, 1.188, .054, .058),
-            (x * .182, .000, 1.184, .064, .068),
-            (x * .214, .006, 1.166, .068, .072),
-            (x * .246, .016, 1.134, .064, .068),
-            (x * .272, .028, 1.096, .060, .064),
-            (x * .288, .038, 1.056, .058, .062),
-            (x * .296, .042, 1.036, .058, .062),
+            (x * .148, -.004, 1.188, .044, .048),
+            (x * .180, .000, 1.184, .050, .054),
+            (x * .210, .006, 1.166, .052, .056),
+            (x * .240, .016, 1.134, .049, .053),
+            (x * .265, .028, 1.096, .046, .050),
+            (x * .283, .038, 1.056, .045, .049),
+            (x * .292, .042, 1.036, .046, .050),
         ], coat, arm, 26)
         stroke("sleeve cuff " + tag, [
-            (x * .296, .042, 1.036, .064, .069),
-            (x * .302, .049, 1.035, .062, .067),
-        ], fold, fore, 22)
+            (x * .292, .042, 1.036, .052, .056),
+            (x * .298, .049, 1.035, .050, .054),
+        ], fold, fore, 22, False)
         stroke("linen cuff " + tag, [
-            (x * .303, .050, 1.035, .054, .059),
-            (x * .308, .055, 1.034, .052, .057),
-        ], linen, fore, 20)
+            (x * .299, .050, 1.035, .046, .050),
+            (x * .304, .055, 1.034, .044, .048),
+        ], linen, fore, 20, False)
         stroke("forearm " + tag, [
-            (x * .305, .057, 1.033, .048, .052),
-            (x * .302, .100, 1.032, .044, .048),
-            (x * .297, .155, 1.032, .039, .042),
-            (x * .292, .200, 1.032, .035, .037),
-            (x * .290, .215, 1.032, .032, .034),
+            (x * .302, .057, 1.033, .042, .046),
+            (x * .300, .100, 1.032, .038, .042),
+            (x * .295, .155, 1.032, .034, .037),
+            (x * .290, .200, 1.032, .031, .033),
+            (x * .288, .215, 1.032, .028, .030),
         ], skin_tone, fore, 20)
         stroke("bracer " + tag, [
-            (x * .303, .095, 1.032, .052, .056),
-            (x * .300, .115, 1.032, .052, .055),
-            (x * .295, .170, 1.032, .044, .046),
-            (x * .293, .198, 1.032, .041, .043),
+            (x * .300, .095, 1.032, .046, .050),
+            (x * .298, .115, 1.032, .046, .049),
+            (x * .293, .170, 1.032, .040, .042),
+            (x * .291, .198, 1.032, .037, .039),
         ], leather_dark, fore, 22)
         stroke("wrist binding " + tag, [
-            (x * .293, .196, 1.032, .043, .045),
-            (x * .292, .207, 1.032, .042, .044),
-        ], seam, fore, 18)
+            (x * .291, .196, 1.032, .039, .041),
+            (x * .290, .207, 1.032, .038, .040),
+        ], seam, fore, 18, False)
         # Relaxed fist around the weapon socket.
         loft("palm " + tag, [
-            (x * .290, .230, 1.062, .028, .028),
-            (x * .290, .240, 1.045, .042, .040),
-            (x * .290, .244, 1.018, .043, .040),
-            (x * .290, .238, 1.000, .032, .030),
-            (x * .290, .230, .992, .020, .020),
+            (x * .288, .230, 1.062, .025, .025),
+            (x * .288, .240, 1.045, .038, .036),
+            (x * .288, .244, 1.018, .039, .036),
+            (x * .288, .238, 1.000, .029, .027),
+            (x * .288, .230, .992, .018, .018),
         ], skin_tone, hand, 20)
         for j in range(4):
-            off = (j - 1.5) * .011
+            off = (j - 1.5) * .010
             stroke("curled finger " + tag + str(j), [
-                (x * (.290 + off), .252, 1.024, .010, .010),
-                (x * (.292 + off), .258, 1.006, .010, .010),
-                (x * (.288 + off), .254, .994, .008, .008),
-                (x * (.286 + off), .244, .997, .006, .007),
+                (x * (.288 + off), .252, 1.024, .009, .009),
+                (x * (.290 + off), .258, 1.006, .009, .009),
+                (x * (.286 + off), .254, .994, .007, .007),
+                (x * (.284 + off), .244, .997, .005, .006),
             ], skin_tone, hand, 10)
         stroke("thumb " + tag, [
-            (x * .264, .238, 1.044, .016, .016),
-            (x * .256, .252, 1.034, .014, .014),
-            (x * .264, .264, 1.022, .010, .010),
+            (x * .262, .238, 1.044, .014, .014),
+            (x * .254, .252, 1.034, .012, .012),
+            (x * .262, .264, 1.022, .008, .009),
         ], skin_tone, hand, 12)
 
     # -------------------------------------------------------------------- skirt
@@ -234,22 +234,22 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
         d0, d1 = (.098, .158) if under else (.108, .168)
         g0, g1 = (.16, .50) if under else (.10, .42)
         z0, z1 = .905, (.410 if under else .448)
-        cols = 40 if not under else 34
+        cols = 48 if not under else 38
         for i in range(rows, -1, -1):
             t = t0 + (t1 - t0) * i / rows
             w = (w0 + (w1 - w0) * t) + expand
             d = (d0 + (d1 - d0) * t) + expand
             gap = g0 + (g1 - g0) * t
             z = z0 + (z1 - z0) * t + (t ** 2) * .012 * math.cos(.4)
-            amp = .012 + .042 * t
+            amp = .016 + .055 * t
             loop = []
             for j in range(cols + 1):
                 angle = gap + (tau - 2 * gap) * j / cols
-                wave = 1 + amp * math.cos(6 * angle + .7)
+                wave = 1 + amp * math.cos(6 * angle + .7) + .006 * math.cos(14 * angle + 1.1)
                 x = w * math.sin(angle) * wave
                 front = d * math.cos(angle) * wave
                 # Front hem rides a touch higher than the back, like a walking coat.
-                zz = z + (t ** 2) * .014 * math.cos(angle + .3)
+                zz = z + (t ** 2) * (.014 * math.cos(angle + .3) + .008 * math.sin(5 * angle + .4))
                 loop.append((x, front, zz))
                 k = .78 * (t ** 1.15)
                 side = max(-1.0, min(1.0, x / (w * .72)))
@@ -267,9 +267,9 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
                 right.add([index], wr, "REPLACE")
         return obj
 
-    skirt_panel("wind-split robe", 0, 1, coat, 9)
-    skirt_panel("coat hem piping", .88, 1, fold, 3, .006)
-    skirt_panel("linen under-robe", 0, 1, linen, 7, -.002, True)
+    skirt_panel("wind-split robe", 0, 1, coat, 12)
+    skirt_panel("coat hem piping", .92, 1, fold, 4, .012)
+    skirt_panel("linen under-robe", 0, 1, linen, 9, -.002, True)
 
     # --------------------------------------------------------------------- sash
     loft("linen under-sash", [(0, 0, .844, .145, .104), (0, 0, .856, .149, .107),
@@ -310,30 +310,34 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
             (x, 0, .740, .052, .058),
         ], pants, thigh, 28, .035)
         loft("boot shaft " + tag, [
-            (x, .003, .082, .048, .054), (x, .003, .140, .050, .056),
-            (x, 0, .220, .053, .060), (x, .002, .300, .056, .062),
-            (x, 0, .340, .058, .064),
+            (x, .003, .082, .043, .049), (x, .003, .140, .045, .051),
+            (x, 0, .220, .048, .054), (x, .002, .300, .051, .057),
+            (x, 0, .340, .053, .059),
         ], ink, shin, 26)
         loft("boot cuff " + tag, [
-            (x, 0, .332, .064, .070), (x, .002, .350, .068, .074),
-            (x, 0, .372, .060, .066),
-        ], fold, shin, 28, .012)
-        for j in range(3):
-            h = .150 + .055 * j
-            front = .056 + .001 * j
+            (x, 0, .332, .058, .064), (x, .002, .350, .062, .068),
+            (x, 0, .372, .055, .061),
+        ], fold, shin, 28, .012, False)
+        for j in range(4):
+            h = .132 + .052 * j
+            front = .054 + .001 * j
             edging("cross wrap " + tag + str(j), [
-                (x - .040, front * .78, h + .030), (x, front + .006, h + .008),
-                (x + .044, front * .80, h - .014),
-            ], .0055, seam, shin)
+                (x - .038, front * .78, h + .028), (x, front + .006, h + .007),
+                (x + .042, front * .80, h - .013),
+            ], .006, seam, shin)
         loft("sandwich sole " + tag, [
-            (x, .042, .008, .060, .120), (x, .045, .022, .064, .126),
-            (x, .043, .032, .060, .120),
-        ], sole, shin, 28)
+            (x, .040, .006, .054, .110), (x, .045, .018, .058, .116),
+            (x, .043, .030, .054, .110),
+        ], sole, shin, 28, 0, False)
         loft("stitched shoe " + tag, [
-            (x, .044, .028, .062, .122), (x, .050, .052, .064, .118),
-            (x, .040, .075, .060, .105), (x, .018, .092, .052, .080),
-            (x, .002, .104, .044, .055),
+            (x, .040, .026, .054, .112), (x, .050, .044, .056, .108),
+            (x, .056, .064, .053, .094), (x, .042, .082, .047, .072),
+            (x, .018, .096, .041, .050), (x, .002, .106, .037, .038),
         ], ink, shin, 28)
+        loft("heel block " + tag, [
+            (x, -.028, .008, .040, .036), (x, -.030, .024, .043, .038),
+            (x, -.028, .036, .039, .034),
+        ], sole, shin, 20, 0, False)
 
     # ---------------------------------------------------------------- courier kit
     # Bamboo message tube lashed across the lower back, brass caps and a red seal.
@@ -377,12 +381,12 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
     loft("neck", [(0, -.004, 1.204, .052, .048), (0, 0, 1.258, .055, .052),
          (0, 0, 1.300, .062, .058), (0, -.002, 1.336, .066, .062)], skin_tone, "head", 26)
 
-    head_rings = [(1.298, .026, .058, .040), (1.318, .054, .080, .052),
-                  (1.345, .072, .090, .068), (1.375, .083, .093, .080),
-                  (1.403, .090, .095, .088), (1.430, .094, .097, .094),
-                  (1.455, .095, .100, .099), (1.482, .094, .103, .103),
-                  (1.516, .092, .094, .100), (1.545, .078, .071, .090),
-                  (1.565, .034, .038, .056)]
+    head_rings = [(1.298, .020, .052, .036), (1.318, .046, .074, .048),
+                  (1.345, .062, .084, .062), (1.375, .072, .088, .074),
+                  (1.403, .078, .090, .082), (1.430, .082, .092, .088),
+                  (1.455, .083, .095, .093), (1.482, .082, .098, .097),
+                  (1.516, .080, .090, .094), (1.545, .068, .068, .084),
+                  (1.565, .028, .036, .052)]
     loops = []
     for h, w, front, back in head_rings:
         loop = []
@@ -391,36 +395,42 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
             xx = w * math.sin(a)
             depth = math.cos(a) * (front if math.cos(a) > 0 else back)
             if math.cos(a) > 0:
-                cheek = math.exp(-((abs(xx) - .058) / .030) ** 2)
-                depth += cheek * (.010 * math.exp(-((h - 1.404) / .022) ** 2)
-                                  - .004 * math.exp(-((h - 1.432) / .014) ** 2)) * math.cos(a)
+                cheek = math.exp(-((abs(xx) - .056) / .028) ** 2)
+                depth += cheek * (.012 * math.exp(-((h - 1.404) / .020) ** 2)
+                                  - .005 * math.exp(-((h - 1.434) / .013) ** 2)) * math.cos(a)
             loop.append((xx, depth, h))
         loops.append(loop)
     shell("jaw and cheek planes", loops, skin_tone, "head")
-    loft("nose bridge", [(0, .092, 1.382, .012, .007), (0, .100, 1.392, .020, .011),
-         (0, .108, 1.399, .014, .016), (0, .101, 1.416, .010, .012),
-         (0, .094, 1.444, .008, .006), (0, .092, 1.452, .006, .004)], skin_tone, "head", 18)
+    loft("nose bridge", [(0, .092, 1.382, .010, .006), (0, .100, 1.392, .017, .010),
+         (0, .108, 1.399, .014, .015), (0, .101, 1.416, .009, .011),
+         (0, .094, 1.444, .007, .006), (0, .092, 1.452, .005, .004)], skin_tone, "head", 18)
+    loft("nose tip", [(0, .104, 1.389, .013, .010), (0, .110, 1.395, .016, .012),
+         (0, .106, 1.402, .013, .010)], skin_tone, "head", 18)
     for s in (-1, 1):
-        loft("ear " + str(s), [(s * .089, -.004, 1.382, .005, .008),
-             (s * .092, -.006, 1.398, .010, .014), (s * .093, -.011, 1.420, .011, .015),
-             (s * .090, -.012, 1.436, .007, .010)], skin_tone, "head", 16)
-        points = [(s * .017, .095, 1.424), (s * .043, .093, 1.434),
-                  (s * .070, .073, 1.433), (s * .048, .090, 1.422),
-                  (s * .038, .095, 1.421)]
+        loft("nostril " + str(s), [(s * .009, .099, 1.389, .004, .003),
+             (s * .011, .102, 1.392, .006, .004)], shade, "head", 12)
+        loft("ear " + str(s), [(s * .083, -.004, 1.382, .005, .008),
+             (s * .086, -.006, 1.398, .010, .014), (s * .087, -.011, 1.420, .011, .015),
+             (s * .084, -.012, 1.436, .007, .010)], skin_tone, "head", 16)
+        points = [(s * .015, .096, 1.423), (s * .044, .094, 1.435),
+                  (s * .072, .074, 1.434), (s * .048, .091, 1.421),
+                  (s * .036, .096, 1.420)]
         faces = [tuple(range(5)) if s > 0 else tuple(reversed(range(5)))]
         obj = part("almond eye " + str(s), points, faces, eye, "head")
         obj.data.materials[0].use_backface_culling = False
-        loft("iris " + str(s), [(s * .041, .096, 1.423, .003, .002),
-             (s * .041, .097, 1.427, .006, .003), (s * .041, .096, 1.432, .005, .003)],
+        loft("iris " + str(s), [(s * .043, .097, 1.423, .003, .002),
+             (s * .043, .098, 1.427, .006, .003), (s * .043, .097, 1.432, .005, .003)],
              hair, "head", 12)
-        edging("upper eyelid " + str(s), points[:3], .0022, hair, "head")
-        stroke("ink brow " + str(s), [(s * .013, .100, 1.446, .003, .002),
-            (s * .031, .100, 1.449, .005, .004), (s * .053, .088, 1.452, .005, .004),
-            (s * .076, .068, 1.449, .001, .002)], hair, "head")
-    edging("mouth line", [(-.026, .086, 1.361), (-.011, .094, 1.363), (0, .097, 1.362),
-            (.011, .094, 1.363), (.026, .086, 1.361)], .0016, shade, "head")
-    stroke("lower lip", [(-.018, .090, 1.358, .001, .001), (0, .096, 1.356, .003, .004),
-                          (.018, .090, 1.358, .001, .001)], shade, "head")
+        edging("upper eyelid " + str(s), points[:3], .0024, hair, "head")
+        stroke("ink brow " + str(s), [(s * .012, .101, 1.447, .003, .002),
+            (s * .030, .101, 1.450, .005, .004), (s * .054, .089, 1.453, .005, .004),
+            (s * .078, .069, 1.450, .001, .002)], hair, "head")
+    loft("chin", [(0, .070, 1.302, .014, .006), (0, .078, 1.312, .018, .010),
+         (0, .080, 1.324, .016, .008)], skin_tone, "head", 16)
+    edging("mouth line", [(-.030, .086, 1.361), (-.012, .094, 1.363), (0, .097, 1.362),
+            (.012, .094, 1.363), (.030, .086, 1.361)], .0016, shade, "head")
+    stroke("lower lip", [(-.020, .090, 1.358, .001, .001), (0, .097, 1.355, .004, .005),
+                          (.020, .090, 1.358, .001, .001)], shade, "head")
 
     # --------------------------------------------------------------- hair / band
     # Cloth headband hides the hairline; the hair is swept up into a bound bun.

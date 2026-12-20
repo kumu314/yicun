@@ -142,7 +142,7 @@
 | --- | --- | --- |
 | 纯逻辑 | `node test/mountain/logic.mjs` | 65 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式；WP5 隐藏点/神龛；WP6 高度场哈希、种子 PRNG、盾匪/快刀手/导演、敌人×武器矩阵；WP7 天气分区/近身不被雾遮/低档雪量/平滑；WP8 配乐六态优先级与节拍） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.41 MB（raw 3,411,615 B / gzip-6 874,454 B，WP8 后；SHA-256 `af1350e139c4…`）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.65 MB（raw 3,648,037 B / gzip-6 919,972 B，行者建模打磨后；SHA-256 `39e303d20b57…`）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -163,6 +163,7 @@
 | 敌人变体/群战导演（WP6） | `MOUNTAIN_HEADED=1 node scripts/mountain-enemies.mjs http://127.0.0.1:5392`（2.5 入仓） | 2026-12-20 headed 通过（30 项检查、零报错、负载 35→66%）：`?wp6=1` 下溪谷渡口出盾匪（正面轻击/箭被挡，重击/鞭扫破盾，绕后命中；举盾走位最大偏角 4e-18 rad）、断崖隘口出快刀手（三连斩起手间隔 0.6/0.8 s，第三刀红刀，状态字「连斩/红刀」）；3 人围攻同时出手 ≤2、环位 3 个互不重复；运行时关回 16 人原编组、再开变体回来；默认关 16 人 / 259 网格 / 无盾与头巾网格；敌人×武器矩阵无通吃（鞭破盾，枪/弓克快刀手）；构建 gzip 增量 +2,816 B（≤15 kB） |
 | 天气（WP7） | `MOUNTAIN_HEADED=1 node scripts/mountain-weather.mjs http://127.0.0.1:5392`（2.6 入仓） | 2026-12-20 headed 通过（19 项检查、零报错、负载 54→52%）：`?wp7=1` 下松林雾 10/110（8 m 雾浓度 0，起手截图可读）、山顶风雪 20/190（`snow=0.995`、薄实例雪 1 网格、低档 120 片仍可见）；默认关雾 95/490 无雪，运行时可开可关；低档 draw call 松林 +0 / 山顶 +1，fps 观测 60/60（松林开侧负载 84% 记受污染读数）；构建 gzip 增量 +1,277 B（≤10 kB） |
 | 字体/配乐/转场（WP8） | `MOUNTAIN_HEADED=1 node scripts/mountain-polish.mjs http://127.0.0.1:5392`（2.7 入仓） | 2026-12-20 headed 通过（15 项检查、零报错、负载 29→28%）：Ma Shan Zheng 32 字子集 13,160 B 内联进单文件，标题/匾额实际使用；配乐六态由真实局势驱动（标题/平静/战斗/匪首/胜利/败北），静音开关生效；清寨/结局水墨转场可见并自动收住；无额外字体资产，OFL/`THIRD_PARTY_NOTICES.md` 齐全；构建 gzip 增量 +17,431 B（≤55 kB） |
+| 行者建模打磨 | `MOUNTAIN_HEADED=1 node scripts/mountain-character.mjs http://127.0.0.1:5392`（2.8 入仓） | 2026-12-21 headed 通过（6 机位、零报错）：GLB 101 部件 / 779,300 B / 14 骨骼 / 8 动作 / 双挂点；肩袖收窄、鞋头/鞋跟/绑腿、收窄下颌+鼻尖/眼线/唇形、裙摆褶皱与暗色包边、硬边法线；构建 gzip 919,972 B（封顶余量 128,604 B）；`moves/cg/check/outpost/touch/campaign` 全过 |
 
 山寨扩建后全山探针一次连续跑完的实测轨迹（`MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 240`）：
 
@@ -460,6 +461,28 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - 转场是 CSS 墨迹，不引入 OpenShanshui 配乐/资产；清寨与结局共用同一函数。
 - WP8 不改存档/地形/判定；10 分钟首局、3 名新玩家试玩与冷启动 ≤2 s 仍是待补门。
 
+### 2.8 行者建模打磨（2026-12-21）
+
+**目标**：不重做角色，只打磨游戏内 GLB 的剪影、五官、衣褶、靴形与硬边；保持 14 骨骼、`weapon_socket_l/r`、8 组动作和 1.8 m 原点不变。
+
+**落点**：
+- 几何源仍是 `art/traveller_model.py`；用 `scripts/build-traveller-offline.py` 从 `traveller-base.glb` 的骨架/动作重建 GLB，无需 Blender。
+- 肩袖：袖管半径从 .054–.068 收到 .044–.052，袖口/护腕/前臂/手掌同步收窄；手掌与四指略小，避免“气球袖 + 圆拳”。
+- 靴：鞋头前伸、鞋跟独立块、鞋底/靴口/绑腿硬边；绑腿从 3 道加到 4 道，鞋头不再方盒。
+- 裙摆：行数 9→12、列数 40→48，褶皱振幅 .012–.042→.016–.055 并叠加 14 次谐波；暗色包边加宽，开襟处露出亚麻内袍。
+- 头脸：头宽收窄约 10%，下颌/下巴/鼻尖/鼻翼/唇形补几何，眼裂略放大，眉/眼线/虹膜保留；耳朵随头宽内收。
+- 头发：保留发帽与顶髻，去掉会变成“梳齿”的规则前额发束；鬓角与抹额飘带改为平滑细带。
+- 材质：皮肤/头发/皮革/黄铜/衣料粗糙度分层，减少塑料感；不新增贴图。
+- 法线：离线重建尊重 `use_smooth=False`，布带/鞋底/包边/袖口保持硬边；按 `(顶点, 法线)` 去重，避免硬边把 GLB 撑到 917 kB（去重后 779 kB）。
+
+**验证**：
+- `python scripts/build-traveller-offline.py --base public/assets/v2/traveller-base.glb --script art/traveller_model.py --output public/assets/v2/traveller.glb` → **101 部件 / 16 材质 / 779,300 B / 14 骨骼 / 8 动作 / 双挂点**（SHA-256 `02adbba8f951e25ae9ee2f0cd1aa1ba7a3a3a869eee6408766ff090d55c6f5b8`）。
+- `npm run build` 通过（含 `tsc --noEmit` 0 错）；`dist/mountain.html` raw **3,648,037 B**、gzip-6 **919,972 B**、SHA-256 `39e303d20b578d5aa6393707f6229bb56b376dbc30ff59b987a59c09dcabaf2d`（记 `39e303d20b57`）；距 1,048,576 B 封顶余量 **128,604 B**。
+- `MOUNTAIN_HEADED=1 node scripts/mountain-character.mjs http://127.0.0.1:5392`（2026-12-21 headed；1000×1000；Chrome 159）**6 机位截图、零 pageerror**；报告 `D:/opencode_temp/shots/mountain-character-report.json`：`char-front/threeq/side/back/head/face.png`。
+- 回归（默认关，日志 `D:/opencode_temp/shots/polish-reg-*.log`，退出码均 0）：`mountain-moves` 四兵器 16 招 + 行走 8.17 m；`mountain-cg` 9 机位；`mountain-check` 16 敌人 / 6 据点 / 1,827 道具 / **259 网格** / draw 194；`mountain-outpost` 寨墙/匪首/山海图；`mountain-touch` 触屏 8 控件；`mountain-campaign 4 600` 六据点清完（松林 1 次死亡、其余 0，终点 `(-2.9,-157.5)`，零报错）。
+
+**边界**：`art/preview/` 三张仍是首轮交付图，最新看 `char-*.png`；手部/兵器仍是低多边形程序建模，没有做雕刻级手指或兵器重做；没有新增贴图/第三方资产；GLB 增大 177 kB（601,984→779,300），构建 gzip 增大 45,518 B。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
@@ -468,6 +491,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - WP6 的「盾匪教换解法、快刀手教弹反/翻滚」目前由逻辑矩阵与浏览器探针验证，**3 名新玩家 ≥2 人能复述的试玩门仍未做**；导演环位只用于走位，画面不画可视圆环；WP6 预算轮采样负载 56–100%，按停止规则只记受污染读数，性能门待低负载复测。
 - 天气（WP7）默认关，需 `?wp7=1` 或 `flags.set("weather", true)`；只改视觉，不改弓手视野/体力/巡逻；按区域与海拔切换，无昼夜循环；雪是程序化薄实例球，不是粒子/贴图资产；松林 fps 轮的开关侧负载 84%，严格低负载复测待补（同轮 60/60、draw +0）。
 - WP8 字体只覆盖 32 个标题/匾额用字，正文与长文本仍走系统宋体；配乐是程序化短循环，不是完整配乐；转场是 CSS 墨迹；10 分钟首局/3 名新玩家试玩与冷启动 ≤2 s 仍未做。
+- 行者建模仍是低多边形程序模型：手部是简化拳形、兵器仍是原 `arms.glb`，没有雕刻级手指/布料模拟；`art/preview/` 三张仍是首轮图，最新六机位看 `char-*.png`。
 - 性能按四场景各 30 s 采样过（0.1 记录），但共享开发机负载波动 12–100%；97% 负载时 `camp-melee` 会回落到 p95 33.2 ms。Android Chrome 真机已测（0.3），iOS Safari 真机未测。
 - 树、岩石、灌木、草丛不投射阴影（只接收建筑/人物阴影），以免阴影通道被 thin instance 拖垮；湖面是单层平面 + 法线流动，没有真实反射与折射；远山是无雾的三层环形剪影，不是真几何。
 - 存档只写 `localStorage`（`yicun.mountain.save.v3`，旧 `v2` 键只读回退），不涉及后端与回放契约。

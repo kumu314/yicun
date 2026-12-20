@@ -4,16 +4,16 @@
 
 ## 行者人物模型交付
 
-`codex/traveller-character-model` 分支只替换 `public/assets/v2/traveller.glb` 的人物几何与材质色。基线仍来自 `main@d6892c8`，14 根骨骼、`weapon_socket_l/r` 和 8 组动作保持兼容。人物几何源为 [traveller_model.py](traveller_model.py)，本机无 Blender 时可用 `python scripts/build-traveller-offline.py --base public/assets/v2/traveller-base.glb --script art/traveller_model.py --output public/assets/v2/traveller.glb` 重建。山地开放世界一轮人物建模优化后，当前 GLB 含 93 个部件、16 个 PBR 材质：交领上衣、自然肩袖、护腕、朱砂腰带与飘带、分层开襟下摆、绑腿靴，五官眉眼、抹额与顶髻发簪，后腰竹信筒与左胯皮囊；`art/preview/` 三张预览仍是首轮交付图。
+`codex/traveller-character-model` 分支只替换 `public/assets/v2/traveller.glb` 的人物几何与材质色。基线仍来自 `main@d6892c8`，14 根骨骼、`weapon_socket_l/r` 和 8 组动作保持兼容。人物几何源为 [traveller_model.py](traveller_model.py)，本机无 Blender 时可用 `python scripts/build-traveller-offline.py --base public/assets/v2/traveller-base.glb --script art/traveller_model.py --output public/assets/v2/traveller.glb` 重建。山地开放世界两轮人物建模优化后，当前 GLB 含 101 个部件、16 个 PBR 材质：交领上衣、收窄肩袖、护腕、朱砂腰带与飘带、分层开襟下摆（褶皱起伏与暗色包边）、带绑腿/鞋头/鞋跟的布靴，收窄下颌与鼻尖/眼线/唇形，抹额与顶髻发簪，后腰竹信筒与左胯皮囊；离线重建保留 `use_smooth=False` 的硬边（布带、鞋底、包边）并按 `(顶点, 法线)` 去重。`art/preview/` 三张预览仍是首轮交付图；最新游戏内六机位见 `scripts/mountain-character.mjs` 与 `D:/opencode_temp/shots/char-*.png`。
 
 | 资源 | 主要节点 | 交接信息 |
 | --- | --- | --- |
-| [traveller.glb](../public/assets/v2/traveller.glb) · 601,984 字节 | `traveller_rig`、`weapon_socket_r`、`weapon_socket_l` | 14 个关节，脚底中点为角色原点。不同敌人共用骨架，用衣料颜色和兵器区分 |
+| [traveller.glb](../public/assets/v2/traveller.glb) · 779,300 字节 | `traveller_rig`、`weapon_socket_r`、`weapon_socket_l` | 14 个关节，脚底中点为角色原点。不同敌人共用骨架，用衣料颜色和兵器区分 |
 | [traveller-base.glb](../public/assets/v2/traveller-base.glb) · 138,732 字节 | `traveller_rig`、原 8 组动作 | 离线重建的骨架与动画基线，未用于浏览器运行 |
 | [arms.glb](../public/assets/v2/arms.glb) · 9,372 字节 | `sword`、`spear` | 握把处为原点，兵刃沿 +Z。鞭和弓由浏览器场景以米制曲线绘制 |
 | [station.glb](../public/assets/v2/station.glb) · 94,020 字节 | `courtyard`、`portico-east`、`portico-west`、`low-wall`、`portico-beam`、`*-ink-batch` | 场景为米制，Y 向上，+Z 通往门廊。机位间共用模型，远景仅参与渲染 |
 
-三张预览位于 `art/preview/`：`front.png` 正面、`back.png` 背面、`portrait.png` 半身。`art/preview-verification.json` 记录 Babylon 运行时读数，含 0 page errors、14 根骨骼、左右挂点和 8 组动作调用。人物与预览均为本项目自制程序建模资产，无第三方贴图或模型。
+三张预览位于 `art/preview/`：`front.png` 正面、`back.png` 背面、`portrait.png` 半身（首轮交付图）。`art/preview-verification.json` 记录 Babylon 运行时读数，含 0 page errors、14 根骨骼、左右挂点和 8 组动作调用。最新六机位由 `MOUNTAIN_HEADED=1 node scripts/mountain-character.mjs` 复跑，报告 `D:/opencode_temp/shots/mountain-character-report.json`。人物与预览均为本项目自制程序建模资产，无第三方贴图或模型。
 
 | 动作 | Blender 帧 | 引擎对应关系 |
 | --- | --- | --- |

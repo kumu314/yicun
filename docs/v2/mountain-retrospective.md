@@ -18,6 +18,7 @@
 | WP6 | 盾匪/快刀手/群战导演，默认关；敌人×武器矩阵无通吃 | `mountain-enemies` 30 项、`logic` 63/63、§5.9 |
 | WP7 | 可关天气：松林雾/山顶雪，低档可见、近身不遮起手 | `mountain-weather` 19 项、`logic` 64/64、§5.10 |
 | WP8 | 字体/配乐/转场：OFL 32 字子集、六态程序化配乐、水墨转场 | `mountain-polish` 15 项、`logic` 65/65、§5.11 |
+| 行者建模 | 收窄肩袖/下颌、鞋头鞋跟、裙摆褶皱、硬边法线；GLB 779 kB | `mountain-character` 6 机位、`moves/cg/check/campaign`、§5.12 |
 | 未完成 | 0.3 iOS Safari 真机阻塞；0.2 桌面性能仍缺低负载整轮干净读数；WP6–WP8 试玩/10 分钟首局/冷启动门待补 | 文档已如实标注 |
 
 **结论一句话**：质量门能挡住“看起来在跑”的假完成，但性能读数必须和机器负载、页面可见性、探针仪器一起解释，否则会被 1 Hz 假帧和共享机噪声带偏。
@@ -275,6 +276,15 @@ adb shell am start -a android.intent.action.VIEW `
 - 转场用 CSS 墨迹而不是新 Canvas：`#ink` + `ink-wash` 1.7 s，清寨/结局共用 `inkWash()`；探针 280 ms 时读 `animation-name` 与 opacity，1.8 s 后确认收住。
 - 字体许可要三处齐全：字体目录 `OFL.txt`、根 `THIRD_PARTY_NOTICES.md`、单文件 HTML 内嵌 OFL 注释；只在 README 写一句不算 G7 过门。
 
+### 5.12 行者建模打磨类
+
+- 换 GLB 不要重导骨架：用 `scripts/build-traveller-offline.py` 从 `traveller-base.glb` 保留 14 骨骼、双挂点和 8 组动作，只替换 skinned mesh；Blender 源工程只作参考。
+- 离线重建必须尊重 `use_smooth=False`：原脚本把所有面法线按顶点平均，布带/鞋底/包边全被抹平；改为硬边按面法线拆分，视觉才立得住。
+- 硬边要按 `(顶点, 法线)` 去重：第一版逐三角形拆点把 GLB 从 602 kB 撑到 917 kB；去重后 779 kB，构建 gzip 只增 45.5 kB。
+- 剪影修改要看游戏内近景，不要只看 Blender 渲染图：袖子收窄、鞋头/鞋跟、下颌/鼻尖在 5 m 机位才看得出；规则前额发束会变成“梳齿”，必须删。
+- 材质只调 PBR 粗糙度/金属度，不引贴图：皮肤/头发/皮革/黄铜分层，低多边形也能少一点塑料感。
+- 每次改模型都跑 `mountain-moves`（骨骼/挂点/16 招）、`mountain-check`（259 网格基线）、`mountain-campaign`（全山通关），再跑 `mountain-character` 六机位留证。
+
 ## 六、可复用命令
 
 ### 桌面 G0
@@ -338,6 +348,15 @@ $env:MOUNTAIN_HEADED="1"
 node scripts/mountain-polish.mjs http://127.0.0.1:5392
 # 报告：D:/opencode_temp/shots/mountain-polish-report.json；截图 wp8-title.png / wp8-ink.png
 # 字体：src/mountain/fonts/MaShanZheng-subset.woff2（OFL，32 字，内联进单文件）
+```
+
+### 行者建模重建/验收
+
+```powershell
+python scripts/build-traveller-offline.py --base public/assets/v2/traveller-base.glb --script art/traveller_model.py --output public/assets/v2/traveller.glb
+$env:MOUNTAIN_HEADED="1"
+node scripts/mountain-character.mjs http://127.0.0.1:5392
+# 报告：D:/opencode_temp/shots/mountain-character-report.json；截图 char-*.png
 ```
 
 ### Android 真机
