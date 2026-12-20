@@ -38,6 +38,10 @@ const height = Number(process.env.PERF_HEIGHT || 720);
 const dpr = Number(process.env.PERF_DPR || 1);
 const coldRuns = Number(process.env.PERF_COLD_RUNS ?? 3);
 const outDir = process.env.PERF_OUT_DIR || "D:/opencode_temp/shots";
+const waitLoad = process.env.PERF_WAIT_LOAD === "1";
+const waitLoadMaxPct = Number(process.env.PERF_LOAD_MAX ?? 65);
+const waitLoadMaxMs = Number(process.env.PERF_WAIT_LOAD_MAX_MS ?? 15 * 60 * 1000);
+const waitLoadPollMs = Number(process.env.PERF_WAIT_POLL_MS ?? 15000);
 const allScenarios = ["foothill-start", "camp-melee", "summit-boss", "full-map-open"];
 const selected = new Set(
   (process.env.PERF_SCENARIOS || allScenarios.join(","))
@@ -160,6 +164,27 @@ const report = {
   scenarios: [],
   verdict: null,
 };
+
+// 共享开发机负载高时，性能读数只能当回归参考；可选等待低负载窗口再采样。
+// 用法：PERF_WAIT_LOAD=1 PERF_LOAD_MAX=65 PERF_WAIT_LOAD_MAX_MS=900000 node scripts/mountain-perf.mjs
+async function waitForLowLoad() {
+  if (!waitLoad) return null;
+  const started = Date.now();
+  let last = null;
+  let polls = 0;
+  while (Date.now() - started <= waitLoadMaxMs) {
+    polls++;
+    last = readMachineLoad();
+    if (typeof last.loadPct === "number" && last.loadPct <= waitLoadMaxPct) {
+      return { ok: true, waitedMs: Date.now() - started, polls, load: last, thresholdPct: waitLoadMaxPct, maxWaitMs: waitLoadMaxMs };
+    }
+    await new Promise((r) => setTimeout(r, waitLoadPollMs));
+  }
+  return { ok: false, waitedMs: Date.now() - started, polls, load: last, thresholdPct: waitLoadMaxPct, maxWaitMs: waitLoadMaxMs };
+}
+
+const loadWait = await waitForLowLoad();
+if (loadWait) report.loadWait = loadWait;
 
 // headed 窗口被别的窗口盖住时 Chrome 会把 rAF 降到 1 Hz（帧时间约 1016 ms），
 // 那是窗口遮挡节流而不是渲染慢；性能采样必须带以下启动参数，否则读数会被 1 Hz 长帧污染。
