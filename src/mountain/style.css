@@ -476,6 +476,37 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 
 #death p { margin: 0; color: var(--muted); font-size: 12.5px; letter-spacing: 0.16em; }
 
+#ending {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(8, 12, 11, 0.78);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 280ms ease, visibility 280ms;
+  pointer-events: none;
+  z-index: 17;
+}
+
+#ending.show { opacity: 1; visibility: visible; pointer-events: auto; }
+
+.ending-card {
+  width: min(520px, 92vw);
+  padding: 26px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(20, 27, 24, 0.96);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.5);
+  text-align: center;
+}
+
+.ending-card h2 { margin: 4px 0 10px; font-size: 24px; letter-spacing: 0.18em; font-weight: 500; }
+.ending-card p { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.ending-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.ending-actions button { min-height: 44px; padding: 8px 18px; }
+
 /* —— 敌人名牌 / 飘字 —— */
 .enemy-tag {
   position: absolute;

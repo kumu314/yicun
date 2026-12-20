@@ -142,7 +142,7 @@
 | --- | --- | --- |
 | 纯逻辑 | `node test/mountain/logic.mjs` | 50 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.35 MB（gzip-6 845.4 kB，WP2a 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.35 MB（gzip-6 846.9 kB，WP2b 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -294,6 +294,12 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 **落点**：`world.ts` 新键 `yicun.mountain.save.v3`，旧键 `yicun.mountain.save.v2` 只读回退；导出纯函数 `migrateSave(raw)`：v2 保留 `cleared/hp/checkpoint/位置/兵器`，补 `fragments/notes/hidden/shrine/ending` 默认值；v3 校验字段；未知/损坏返回 null。画质/静音/轻松模式继续独立 key，不塞进存档。
 
 **验证**：`node test/mountain/logic.mjs` **50/50**（新增存档 v3：键名、v2 迁移、坏档回退、新字段往返）；`tsc --noEmit` 0 错；`MOUNTAIN_HEADED=1 node scripts/mountain-save.mjs http://127.0.0.1:5392` 通过：写入 v3 `x=7,z=181`、刷新后位置保留、旧 v2 键读入后 `weapon=spear,x=9`，零报错。`dist/mountain.html` raw 3,350,900 B、gzip-6 845,434 B、SHA-256 `d755cc8f0c26…`。
+
+### 2.2 送信最小闭环（WP2b，2026-12-20）
+
+**落点**：新 `src/mountain/story.ts`：开场短句、六片路引、三结局短句；`world.ts` 每清/过一个据点发一片路引（重复不发），山顶清剿发第六片；`WorldEvent` 新增 `fragment`；`setEnding(give/burn/read)` 写存档 v3；`main.ts` 开场提示托信动机，山顶六片齐后弹 `#ending` 三选一，选完写档并给短句反馈，选择期间暂停世界。
+
+**验证**：`node test/mountain/logic.mjs` **51/51**（新增六片路引齐全、重复不发、三结局写入/未知拒绝）；`tsc --noEmit` 0 错；`MOUNTAIN_HEADED=1 node scripts/mountain-story.mjs http://127.0.0.1:5392` 通过：先发五片 + 山顶清剿 → 第六片、结局层打开、点“把信给他”后 `ending=give`、存档 `ending=give`、六片保留、零报错。`dist/mountain.html` raw 3,354,595 B、gzip-6 846,935 B、SHA-256 `619d961f3de5…`。
 
 ## 已知限制
 

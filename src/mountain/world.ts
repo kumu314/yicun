@@ -22,6 +22,7 @@ import {
   type Fighter,
 } from "./combat.ts";
 import { makeBody, stepBody } from "./physics.ts";
+import { FRAGMENTS } from "./story.ts";
 import { WEAPON_MOVES } from "./moves.ts";
 import { SUMMIT_OUTPOST, outpostBlocksSegment, type Outpost } from "./outpost.ts";
 import { scatterProps, type Scatter } from "./scatter.ts";
@@ -155,6 +156,7 @@ export type WorldEvent =
   | Readonly<{ kind: "respawn" }>
   | Readonly<{ kind: "saved"; at: number }>
   | Readonly<{ kind: "message"; text: string }>
+  | Readonly<{ kind: "fragment"; id: string; title: string; text: string }>
   | Readonly<{ kind: "weapon"; weapon: WeaponId }>;
 
 export type SaveData = Readonly<{
@@ -199,6 +201,10 @@ export type World = Readonly<{
   /** 轻松模式：受伤降低、检查点更密（不改弹反窗口，窗口由 main 按设备设置）。 */
   setEasy(on: boolean): void;
   easy: boolean;
+  /** 路引：每个据点清/过时调用；已拿过返回 false。 */
+  awardFragment(id: string): boolean;
+  /** 三结局：写入存档；未知结局返回 false。 */
+  setEnding(ending: Ending): boolean;
   save(): boolean;
   respawn(): void;
   reset(): void;
@@ -617,6 +623,10 @@ export function createWorld(save: SaveData | null = readSave()): World {
           state.checkpoint = { x: camp.x, z: camp.z };
           player.hp = Math.min(player.maxHp, player.hp + 25);
           events.push({ kind: "camp", camp, state: "cleared" });
+          if (api.awardFragment(camp.id)) {
+            const f = FRAGMENTS[camp.id];
+            if (f) events.push({ kind: "fragment", id: camp.id, title: f.title, text: f.text });
+          }
           api.save();
         }
       }
@@ -665,6 +675,17 @@ export function createWorld(save: SaveData | null = readSave()): World {
     },
     get easy() {
       return state.easy;
+    },
+    awardFragment(id) {
+      if (!FRAGMENTS[id] || state.fragments.includes(id)) return false;
+      state.fragments.push(id);
+      return true;
+    },
+    setEnding(ending) {
+      if (ending !== "give" && ending !== "burn" && ending !== "read") return false;
+      state.ending = ending;
+      api.save();
+      return true;
     },
     save() {
       if (typeof localStorage === "undefined") return false;

@@ -677,6 +677,18 @@ test("轻松模式降低受伤并加密检查点", () => {
   assert.deepEqual(plain.checkpoint, { x: START.x, z: START.z }, "普通模式不自动前移检查点");
 });
 
+test("六片路引齐全后可选三结局", () => {
+  const world = createWorld(null);
+  const ids = ["foothill", "pine-ambush", "creek-ford", "cliff-pass", "stockade", "summit"];
+  for (const id of ids) assert.equal(world.awardFragment(id), true);
+  assert.equal(world.fragments.length, 6);
+  assert.equal(world.awardFragment("summit"), false, "重复路引不重复发");
+  assert.equal(world.setEnding("give"), true);
+  assert.equal(world.ending, "give");
+  assert.equal(world.setEnding("unknown"), false);
+  assert.equal(world.ending, "give");
+});
+
 console.log("世界");
 
 test("体力耗尽、撞墙的提示走事件通道且节流", () => {

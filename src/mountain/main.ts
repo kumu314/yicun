@@ -9,6 +9,7 @@ import { createAudio } from "./audio.ts";
 import { createRenderer } from "./render.ts";
 import { LAKE, START, heightAt, pathSamples } from "./terrain.ts";
 import { createWorld, loadSave, type Camp, type World, type WorldEvent } from "./world.ts";
+import { ENDINGS, OPENING } from "./story.ts";
 import { HEAVY_HOLD, PARRY_WINDOW_DESKTOP, PARRY_WINDOW_TOUCH } from "./combat.ts";
 import { mark } from "./perf.ts";
 import { CHOICE_LABEL, TIER_LABEL, readQualityChoice, writeQualityChoice, type QualityChoice } from "./quality.ts";
@@ -29,6 +30,9 @@ const startButton = el<HTMLButtonElement>("start-go");
 const continueButton = el<HTMLButtonElement>("start-continue");
 const loading = el("loading");
 const deathScreen = el("death");
+const endingScreen = el("ending");
+const endingTitle = el("ending-title");
+const endingCopy = el("ending-copy");
 const toastEl = el("toast");
 const banner = el("banner");
 const bannerTitle = el("banner-title");
@@ -265,6 +269,7 @@ let saveFlash = 0;
 let trainingHintShown = (() => { try { return localStorage.getItem("yicun.mountain.trainingHint") === "1"; } catch { return false; } })();
 let mapAtlas: HTMLCanvasElement | null = null;
 let mapOpen = false;
+let endingOpen = false;
 let miniClock = 0;
 
 function ensureMapAtlas(): HTMLCanvasElement {
@@ -307,6 +312,33 @@ minimapWrap.addEventListener("click", (event) => {
 mapClose.addEventListener("click", () => toggleMap(false));
 mapOverlay.addEventListener("click", (event) => {
   if (event.target === mapOverlay) toggleMap(false);
+});
+
+function showEnding() {
+  if (endingOpen || world.ending) return;
+  endingOpen = true;
+  keys.clear();
+  attackHeld = false;
+  guardHeld = false;
+  climbHeld = false;
+  sprintHeld = false;
+  endingTitle.textContent = "把信怎么办？";
+  endingCopy.textContent = "六片路引已经拼齐。收信人就在面前。";
+  endingScreen.classList.add("show");
+  endingScreen.setAttribute("aria-hidden", "false");
+  if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+}
+
+endingScreen.addEventListener("click", (event) => {
+  const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-ending]");
+  if (!btn) return;
+  const ending = btn.dataset.ending as keyof typeof ENDINGS;
+  if (!world.setEnding(ending)) return;
+  endingOpen = false;
+  endingScreen.classList.remove("show");
+  endingScreen.setAttribute("aria-hidden", "true");
+  const text = ENDINGS[ending].text;
+  showToast(text, 9);
 });
 
 // —— 键盘 ——
@@ -639,6 +671,11 @@ function handle(events: readonly WorldEvent[]) {
       }
     }
     if (event.kind === "camp") showBanner(event.camp, event.state);
+    if (event.kind === "fragment") showToast(`路引 ${event.title}：${event.text}`, 7);
+    if (event.kind === "camp" && event.state === "cleared" && event.camp.id === "summit") {
+      if (world.fragments.length >= 6) showEnding();
+      else showToast(`路引不全：还差 ${6 - world.fragments.length} 片`, 5);
+    }
     if (event.kind === "message") showToast(event.text);
     if (event.kind === "saved") saveFlash = 1.2;
     if (event.kind === "weapon") syncWeaponSlots();
@@ -705,6 +742,11 @@ function frame(now: number) {
     // 地图打开时整座山暂停：不推进世界步，也不重画 3D（画面定住的最后一帧保留在
     // canvas 上，覆盖层自带半透明压暗与模糊）。暂停时每帧重画整座山只会在全屏
     // backdrop blur 下面白白多付一遍 WebGL 绘制与合成，帧率反而掉到 40 多。
+    acc = 0;
+    requestAnimationFrame(frame);
+    return;
+  }
+  if (endingOpen) {
     acc = 0;
     requestAnimationFrame(frame);
     return;
@@ -810,7 +852,8 @@ function begin(fresh: boolean) {
     }, 1200);
   }
   yaw = world.player.yaw;
-  showToast(isTouch ? "左摇杆行走 · 右下出手 · 守字挡" : "WASD 行走 · 空格跳 · 左键攻击 · 右键格挡", 4.5);
+  const controls = isTouch ? "左摇杆行走 · 右下出手 · 守字挡" : "WASD 行走 · 空格跳 · 左键攻击 · 右键格挡";
+  showToast(`${OPENING}  ${controls}`, 6);
   lockPointer();
 }
 
@@ -849,6 +892,12 @@ Object.assign(window, {
     audio: {
       get state() { return audio.state; },
       get muted() { return audio.muted; },
+    },
+    /** 验收脚本用：送信主线状态。 */
+    story: {
+      get fragments() { return world.fragments.slice(); },
+      get ending() { return world.ending; },
+      get endingOpen() { return endingOpen; },
     },
     /** WP1 验收用：在玩家周围摆一组新道具，仅用于截图/预算核对。 */
     previewProps() {
