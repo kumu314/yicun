@@ -4,6 +4,7 @@
 // main.ts 把 WorldEvent 流进来，静音/后台暂停也在这一层处理。
 
 import type { WorldEvent } from "./world.ts";
+import { PENTATONIC, musicStepSeconds, type MusicState } from "./music.ts";
 
 export type SoundName =
   | "whoosh" | "heavyWhoosh" | "telegraph"
@@ -88,6 +89,9 @@ export type Audio = Readonly<{
   state: string;
   play(name: SoundName): void;
   handle(events: readonly WorldEvent[]): void;
+  /** WP8：切换配乐状态（title/calm/battle/boss/victory/defeat）。 */
+  music(state: MusicState): void;
+  readonly musicState: MusicState;
 }>;
 
 export function createAudio(): Audio {
@@ -96,6 +100,10 @@ export function createAudio(): Audio {
   let muted = readMuted();
   let noiseBuffer: AudioBuffer | null = null;
   const lastAt = new Map<SoundName, number>();
+  let music: MusicState = "title";
+  let musicTimer: ReturnType<typeof setInterval> | null = null;
+  let nextBeat = 0;
+  let beat = 0;
 
   const ensure = () => {
     if (ctx) return ctx;
@@ -146,8 +154,44 @@ export function createAudio(): Audio {
     src.stop(t + dur + 0.02);
   };
 
-  const play = (name: SoundName) => {
+  // —— WP8 配乐调度：每 400 ms 预排 1 s 内的音符，不在渲染帧里合成 ——
+  const scheduleMusic = () => {
     if (!ctx || muted || ctx.state !== "running") return;
+    const now = ctx.currentTime;
+    if (nextBeat < now) nextBeat = now + 0.05;
+    while (nextBeat < now + 1.0) {
+      const delay = Math.max(0, nextBeat - now);
+      const step = beat++;
+      const state = music;
+      const drone = state === "boss" ? 0.07 : state === "battle" ? 0.05 : 0.035;
+      if (step % 4 === 0) tone(73.42, 4.0, "sine", drone, 0, delay);
+      const base = 293.66;
+      const note = base * PENTATONIC[step % PENTATONIC.length] * (state === "boss" ? 0.5 : 1);
+      tone(note, state === "victory" ? 0.9 : 0.55, "triangle", state === "boss" ? 0.06 : state === "battle" ? 0.045 : 0.03, 0, delay);
+      if (state === "battle" || state === "boss") {
+        noise(0.08, state === "boss" ? 0.09 : 0.05, 180, 0.7, "lowpass", delay);
+        tone(65, 0.12, "sine", state === "boss" ? 0.18 : 0.1, -12, delay);
+      } else if (state === "victory") {
+        tone(base * 2, 0.7, "sine", 0.05, 0, delay);
+      } else if (state === "defeat") {
+        tone(146.83, 1.8, "sine", 0.06, -60, delay);
+      }
+      nextBeat += musicStepSeconds(state);
+    }
+  };
+  const startMusic = () => {
+    if (musicTimer || !ctx) return;
+    nextBeat = ctx.currentTime + 0.05;
+    musicTimer = setInterval(scheduleMusic, 400);
+  };
+  const stopMusic = () => {
+    if (musicTimer) {
+      clearInterval(musicTimer);
+      musicTimer = null;
+    }
+  };
+
+  const play = (name: SoundName) => {    if (!ctx || muted || ctx.state !== "running") return;
     const now = ctx.currentTime;
     const prev = lastAt.get(name) ?? -1;
     if (now - prev < 0.02) return;
@@ -221,14 +265,18 @@ export function createAudio(): Audio {
     resume() {
       const c = ensure();
       if (c && c.state === "suspended") void c.resume();
+      startMusic();
     },
     suspend() {
+      stopMusic();
       if (ctx && ctx.state === "running") void ctx.suspend();
     },
     setMuted(next: boolean) {
       muted = next;
       writeMuted(next);
       if (master && ctx) master.gain.setTargetAtTime(next ? 0 : 0.5, ctx.currentTime, 0.01);
+      if (next) stopMusic();
+      else startMusic();
     },
     play,
     handle(events: readonly WorldEvent[]) {
@@ -236,6 +284,19 @@ export function createAudio(): Audio {
         const name = soundForWorldEvent(event);
         if (name) play(name);
       }
+    },
+    music(state: MusicState) {
+      if (state === music) return;
+      music = state;
+      beat = 0;
+      if (ctx) {
+        nextBeat = ctx.currentTime + 0.05;
+        startMusic();
+        scheduleMusic();
+      }
+    },
+    get musicState() {
+      return music;
     },
   };
 }

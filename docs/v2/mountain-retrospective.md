@@ -17,7 +17,8 @@
 | WP5 | 3 神龛/6 遗物/线索/箭袋，默认关 | `c1a12f1`、`mountain-secrets` 43 项、§5.8 |
 | WP6 | 盾匪/快刀手/群战导演，默认关；敌人×武器矩阵无通吃 | `mountain-enemies` 30 项、`logic` 63/63、§5.9 |
 | WP7 | 可关天气：松林雾/山顶雪，低档可见、近身不遮起手 | `mountain-weather` 19 项、`logic` 64/64、§5.10 |
-| 未完成 | 0.3 iOS Safari 真机阻塞；0.2 桌面性能仍缺低负载整轮干净读数；WP6/WP7 试玩与低负载性能轮待补 | 文档已如实标注 |
+| WP8 | 字体/配乐/转场：OFL 32 字子集、六态程序化配乐、水墨转场 | `mountain-polish` 15 项、`logic` 65/65、§5.11 |
+| 未完成 | 0.3 iOS Safari 真机阻塞；0.2 桌面性能仍缺低负载整轮干净读数；WP6–WP8 试玩/10 分钟首局/冷启动门待补 | 文档已如实标注 |
 
 **结论一句话**：质量门能挡住“看起来在跑”的假完成，但性能读数必须和机器负载、页面可见性、探针仪器一起解释，否则会被 1 Hz 假帧和共享机噪声带偏。
 
@@ -264,6 +265,16 @@ adb shell am start -a android.intent.action.VIEW `
 - 低档 fps 配对要区分「结构增量」与「有效性能轮」：WP7 松林 draw +0、山顶 +1；松林开侧负载 84% 时只记受污染读数（同轮 60/60），山顶 62/61% 有效 60/60。不要把受污染轮当失败，也不要把它当严格通过。
 - 起手截图不要等 AI 走位：探针直接摆 `phase="windup"` + 固定相机，再等 120 ms 让 tag 投影出来；否则敌人走到相机外只剩草地。
 
+### 5.11 字体/配乐/转场（WP8）类
+
+- 字体子集按「实际用字」切，不按全字库：WP8 只给标题/匾额 32 个 CJK 字，woff2 13,160 B；全源码 1,247 字的子集要 534 kB，直接吃掉单文件预算。
+- Canvas 匾额必须在字体就绪后画：`main.ts` 启动先 `document.fonts.load('48px "YicunBrush"', …)`（最多等 1.2 s）再建材质；否则第一帧 plaque 用回退字体画死。
+- 字体必须内联进单文件：`vite.mountain.config.js` 的 `assetsInlineLimit=64 kB`；构建后检查 `dist` 没有额外 `.woff2`，否则 G7 的单文件假设不成立。
+- 配乐状态机与合成分离：`music.ts` 纯函数只判 title/calm/battle/boss/victory/defeat（败北 > 胜利 > 匪首 > 战斗 > 平静），`audio.ts` 每 400 ms 预排 1 s 音符；不要把鼓点写在渲染帧里。
+- 静音要同时管「声音」与「配乐调度」：`setMuted(true)` 停调度器，解除时重开；只把 master gain 拉 0 会白烧定时器。
+- 转场用 CSS 墨迹而不是新 Canvas：`#ink` + `ink-wash` 1.7 s，清寨/结局共用 `inkWash()`；探针 280 ms 时读 `animation-name` 与 opacity，1.8 s 后确认收住。
+- 字体许可要三处齐全：字体目录 `OFL.txt`、根 `THIRD_PARTY_NOTICES.md`、单文件 HTML 内嵌 OFL 注释；只在 README 写一句不算 G7 过门。
+
 ## 六、可复用命令
 
 ### 桌面 G0
@@ -318,6 +329,15 @@ $env:MOUNTAIN_HEADED="1"
 node scripts/mountain-weather.mjs http://127.0.0.1:5392
 # 报告：D:/opencode_temp/shots/mountain-weather-report.json；截图 wp7-*.png；原始帧 wp7-budget-*.json
 # 默认关：雾 95/490、无雪；?wp7=1 才启用松林雾/山顶雪
+```
+
+### 字体/配乐/转场（WP8）
+
+```powershell
+$env:MOUNTAIN_HEADED="1"
+node scripts/mountain-polish.mjs http://127.0.0.1:5392
+# 报告：D:/opencode_temp/shots/mountain-polish-report.json；截图 wp8-title.png / wp8-ink.png
+# 字体：src/mountain/fonts/MaShanZheng-subset.woff2（OFL，32 字，内联进单文件）
 ```
 
 ### Android 真机

@@ -14,6 +14,7 @@ import { HEAVY_HOLD, PARRY_WINDOW_DESKTOP, PARRY_WINDOW_TOUCH } from "./combat.t
 import { mark } from "./perf.ts";
 import { CHOICE_LABEL, TIER_LABEL, readQualityChoice, writeQualityChoice, type QualityChoice } from "./quality.ts";
 import { flags, setFlag, type FeatureName } from "./features.ts";
+import { musicStateFor } from "./music.ts";
 import { RELIC_KIND_LABEL, SECRETS, SHRINE_STAT_LABEL, SHRINE_UPGRADE, secretY, type RelicKind, type ShrineStat } from "./secrets.ts";
 
 const STEP = 1 / 60;
@@ -27,6 +28,7 @@ function clamp(v: number, lo: number, hi: number) {
 
 const canvas = el<HTMLCanvasElement>("stage");
 const tagLayer = el("tags");
+const inkLayer = el<HTMLDivElement>("ink");
 const startScreen = el("start");
 const startButton = el<HTMLButtonElement>("start-go");
 const continueButton = el<HTMLButtonElement>("start-continue");
@@ -329,9 +331,20 @@ mapOverlay.addEventListener("click", (event) => {
   if (event.target === mapOverlay) toggleMap(false);
 });
 
+let inkTimer = 0;
+function inkWash() {
+  inkLayer.classList.remove("show");
+  void inkLayer.offsetWidth;
+  inkLayer.classList.add("show");
+  if (inkTimer) clearTimeout(inkTimer);
+  inkTimer = window.setTimeout(() => inkLayer.classList.remove("show"), 1800);
+}
+
 function showEnding() {
   if (endingOpen || world.ending) return;
   endingOpen = true;
+  audio.music("victory");
+  inkWash();
   keys.clear();
   attackHeld = false;
   guardHeld = false;
@@ -764,6 +777,7 @@ function handle(events: readonly WorldEvent[]) {
       }
     }
     if (event.kind === "camp") showBanner(event.camp, event.state);
+    if (event.kind === "camp" && event.state === "cleared") inkWash();
     if (event.kind === "fragment") showToast(`路引 ${event.title}：${event.text}`, 7);
     if (event.kind === "relic") showRelic(event);
     if (event.kind === "shrine") {
@@ -780,7 +794,10 @@ function handle(events: readonly WorldEvent[]) {
     if (event.kind === "message") showToast(event.text);
     if (event.kind === "saved") saveFlash = 1.2;
     if (event.kind === "weapon") syncWeaponSlots();
-    if (event.kind === "died") deathScreen.classList.add("show");
+    if (event.kind === "died") {
+      deathScreen.classList.add("show");
+      audio.music("defeat");
+    }
     if (event.kind === "respawn") {
       deathScreen.classList.remove("show");
       showToast("回到最近的检查点", 2.4);
@@ -789,7 +806,25 @@ function handle(events: readonly WorldEvent[]) {
 }
 
 let hudClock = 0;
+function syncMusic() {
+  if (!world) return;
+  const p = world.player.body;
+  const boss = world.enemies.find((e) => e.boss && !e.dead);
+  const bossNear = !!boss && Math.hypot(boss.body.x - p.x, boss.body.z - p.z) < 40;
+  const foeNear = world.enemies.some((e) => !e.dead && Math.hypot(e.body.x - p.x, e.body.z - p.z) < 22);
+  const summit = world.camps.find((c) => c.id === "summit");
+  audio.music(musicStateFor({
+    running,
+    dead: world.player.dead,
+    ending: endingOpen || world.ending !== null,
+    summitCleared: !!summit?.cleared,
+    bossNear,
+    foeNear,
+  }));
+}
+
 function updateHud(dt: number) {
+  syncMusic();
   hudClock += dt;
   const player = world.player;
   if (!trainingHintShown && world.training) {
@@ -916,6 +951,15 @@ function frame(now: number) {
 
 async function boot() {
   mark("boot-start");
+  // WP8：匾额/标题用的字帖字体先就绪，避免第一帧 plaqueCanvas 用回退字体画死。
+  try {
+    await Promise.race([
+      document.fonts.load('48px "YicunBrush"', "一寸山地聚义寨"),
+      new Promise<void>((resolve) => setTimeout(resolve, 1200)),
+    ]);
+  } catch {
+    /* 字体不可用就用系统楷体/宋体回退 */
+  }
   world = createWorld(saved);
   world.setSecretsEnabled(flags.secrets);
   world.setEnemiesEnabled(flags.enemies);
@@ -1020,6 +1064,7 @@ Object.assign(window, {
     audio: {
       get state() { return audio.state; },
       get muted() { return audio.muted; },
+      get music() { return audio.musicState; },
     },
     /** 验收脚本用：送信主线状态。 */
     story: {
@@ -1069,6 +1114,10 @@ Object.assign(window, {
     weather: {
       get enabled() { return !!renderer && renderer.weather.enabled; },
       get state() { return renderer ? renderer.weather : null; },
+    },
+    /** WP8 验收用：手动触发一次水墨转场（与清寨/结局走同一个函数）。 */
+    fx: {
+      ink() { inkWash(); },
     },
     secrets: {
       get enabled() { return !!world && world.secretsEnabled; },

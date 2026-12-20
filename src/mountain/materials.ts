@@ -928,7 +928,7 @@ function paperCanvas() {
   return c;
 }
 
-const BK = '"KaiTi","STKaiti","DFKai-SB","Kaiti SC","SimSun","Songti SC","Noto Serif CJK SC",serif';
+const BK = '"YicunBrush","KaiTi","STKaiti","DFKai-SB","Kaiti SC","SimSun","Songti SC","Noto Serif CJK SC",serif';
 
 /** 布面旗帜：底色 + 织纹 + 双线镶边 + 圆形徽记 + 汉字。 */
 function bannerCanvas(base: string, trim: string, glyph: string, motif: "mountain" | "flame" | "wave" | "blade" | "gate" | "seal", w = 320, h = 448) {

@@ -10,6 +10,8 @@ export default defineConfig({
   plugins: [viteSingleFile()],
   build: {
     outDir: "dist",
+    // 字体子集 13 kB：内联进单文件，不额外产出 .woff2 资产。
+    assetsInlineLimit: 64 * 1024,
     // 先跑主配置的构建，这里只往里补 mountain.html，不能清空。
     emptyOutDir: false,
     rollupOptions: {

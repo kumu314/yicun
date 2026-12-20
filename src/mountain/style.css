@@ -7,6 +7,25 @@
   --gold: #c8a23c;
 }
 
+/* WP8：Ma Shan Zheng（SIL OFL 1.1）只取标题/匾额用字，13 kB woff2；
+   正文仍走系统宋体，缺字自动回退。 */
+@font-face {
+  font-family: "YicunBrush";
+  src: url("./fonts/MaShanZheng-subset.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+.seal,
+.identity h1,
+.identity small,
+#banner #banner-title,
+#start h2 {
+  font-family: "YicunBrush", "KaiTi", "STKaiti", "Kaiti SC", "Songti SC", serif;
+  font-weight: 400;
+}
+
 * { box-sizing: border-box; }
 
 html, body {
@@ -786,6 +805,27 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 .enemy-tag.swift u { color: #f0a37c; }
 .enemy-tag.swift.finisher u { color: #ff6a4d; font-weight: 700; animation: stagger-glow 360ms ease-in-out infinite alternate; }
 .enemy-tag.swift span { letter-spacing: 0.14em; }
+
+/* —— WP8 水墨转场：清寨/结局时墨迹扩散后收住，纯 CSS，不额外建 Canvas —— */
+#ink {
+  position: fixed;
+  inset: -12%;
+  z-index: 15;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: multiply;
+  filter: blur(6px);
+  background:
+    radial-gradient(circle at 32% 38%, rgba(14, 20, 18, 0.96) 0 18%, rgba(14, 20, 18, 0.55) 28%, transparent 44%),
+    radial-gradient(circle at 72% 62%, rgba(20, 28, 25, 0.9) 0 14%, rgba(20, 28, 25, 0.4) 26%, transparent 42%),
+    radial-gradient(circle at 55% 22%, rgba(8, 12, 11, 0.8) 0 10%, transparent 32%);
+}
+#ink.show { animation: ink-wash 1.7s ease-out; }
+@keyframes ink-wash {
+  0% { opacity: 0; transform: scale(1.28); }
+  18% { opacity: 0.92; }
+  100% { opacity: 0; transform: scale(1); }
+}
 
 /* —— 触屏 —— */
 #touch {

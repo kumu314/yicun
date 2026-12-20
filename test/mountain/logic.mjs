@@ -72,6 +72,7 @@ import { CAMPS, SAVE_KEY, SAVE_KEY_V2, campEnemies, createWorld, migrateSave } f
 import { soundForWorldEvent } from "../../src/mountain/audio.ts";
 import { flatDuelWorld, runDuelMatrix } from "./duel.mjs";
 import { CLEAR_FOG, CLEAR_WEATHER, fogFactorAt, snowCapacity, stepWeather, weatherTargetAt, weatherZoneAt } from "../../src/mountain/weather.ts";
+import { MUSIC_STATES, musicStateFor, musicStepSeconds } from "../../src/mountain/music.ts";
 import { scatterProps } from "../../src/mountain/scatter.ts";
 import { SUMMIT_OUTPOST, outpostBlocksSegment } from "../../src/mountain/outpost.ts";
 import { ATLAS_SIZE, MINIMAP_SPAN, mapPoint } from "../../src/mountain/map.ts";
@@ -1428,6 +1429,7 @@ test("WP6 种子 PRNG：同种子同序列，判定路径无 Math.random", () =>
     "../../src/mountain/secrets.ts",
     "../../src/mountain/physics.ts",
     "../../src/mountain/weather.ts",
+    "../../src/mountain/music.ts",
   ]) {
     assert.equal(/Math\s*\.\s*random/.test(strip(file)), false, `${file} 判定路径不应出现 Math.random`);
   }
@@ -1906,6 +1908,29 @@ test("WP7 天气：松林雾/山顶雪分区、近身起手不被雾遮、低档
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
   assert.equal(/Math\s*\.\s*random/.test(strip("../../src/mountain/weather.ts")), false);
+});
+
+test("WP8 配乐状态机：标题/平静/战斗/匪首/胜利/败北的优先级与节拍", () => {
+  assert.deepEqual(MUSIC_STATES, ["title", "calm", "battle", "boss", "victory", "defeat"]);
+  const base = { running: true, dead: false, ending: false, summitCleared: false, bossNear: false, foeNear: false };
+  assert.equal(musicStateFor({ ...base, running: false }), "title");
+  assert.equal(musicStateFor({ ...base, dead: true, summitCleared: true, ending: true }), "defeat");
+  assert.equal(musicStateFor({ ...base, ending: true }), "victory");
+  assert.equal(musicStateFor({ ...base, summitCleared: true }), "victory");
+  assert.equal(musicStateFor({ ...base, bossNear: true, foeNear: true }), "boss");
+  assert.equal(musicStateFor({ ...base, foeNear: true }), "battle");
+  assert.equal(musicStateFor(base), "calm");
+  // 战斗/匪首的节拍明显更密；平静最疏。
+  assert.ok(musicStepSeconds("boss") < musicStepSeconds("battle"));
+  assert.ok(musicStepSeconds("battle") < musicStepSeconds("calm"));
+  assert.ok(musicStepSeconds("calm") < musicStepSeconds("title"));
+  assert.ok(musicStepSeconds("victory") > 0 && musicStepSeconds("defeat") > 0);
+  // 状态机不引入随机；静态扫描与 WP6 共用。
+  const strip = (p) =>
+    readFileSync(new URL(p, import.meta.url), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+  assert.equal(/Math\s*\.\s*random/.test(strip("../../src/mountain/music.ts")), false);
 });
 
 console.log("");

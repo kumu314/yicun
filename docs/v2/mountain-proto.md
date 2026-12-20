@@ -140,9 +140,9 @@
 
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
-| 纯逻辑 | `node test/mountain/logic.mjs` | 64 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式；WP5 隐藏点位置合法性/开关关闭不触发/发现入档/神龛回气存档与三选一升级/刷新保留与重置/箭袋 12→18 与缺箭限制/音频映射/最坏 draw call 上界 18 ≤ 20；WP6 高度场黄金哈希、种子 PRNG 与 `Math.random` 静态扫描、开关默认关/变体编组、盾匪正面挡轻击/箭矢与重击/鞭扫/绕后、快刀手三连斩/弹反断连/翻滚无敌帧、群战名额 2 与环位确定性、敌人×武器矩阵无通吃；WP7 天气分区/近身 8 m 不被雾遮/低档雪量/平滑/无随机） |
+| 纯逻辑 | `node test/mountain/logic.mjs` | 65 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式；WP5 隐藏点/神龛；WP6 高度场哈希、种子 PRNG、盾匪/快刀手/导演、敌人×武器矩阵；WP7 天气分区/近身不被雾遮/低档雪量/平滑；WP8 配乐六态优先级与节拍） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.39 MB（raw 3,386,284 B / gzip-6 857,023 B，WP7 后；SHA-256 `2fb516ef6efe…`）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.41 MB（raw 3,411,615 B / gzip-6 874,454 B，WP8 后；SHA-256 `af1350e139c4…`）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -162,6 +162,7 @@
 | 隐藏点/神龛（WP5） | `MOUNTAIN_HEADED=1 node scripts/mountain-secrets.mjs http://127.0.0.1:5392`（2.4 入仓） | 2026-12-20 headed 通过（43 项检查、零报错、负载 35→61%）：`?wp5=1` 下 80 m 内线索启用（开局 shrine-foot 51.7 m / relic-stele-foothill 24.2 m 启用，relic-gourd-west 86.6 m 禁用），鸟群/直烟柱截图，走到遗物弹冷青卡并入档，三座神龛各回气/存档/一次性升级（血 125 / 体力 125 且按 `2` 不切兵器 / 箭袋 18），刷新后状态与加成保留且不重复触发；默认关零节点/零触发/箭袋行隐藏，运行时可开可关；低档线索仍可见；四场景 + 开图视点 draw call 增量 ≤ +7（最坏几何上界 18 ≤ 20）|
 | 敌人变体/群战导演（WP6） | `MOUNTAIN_HEADED=1 node scripts/mountain-enemies.mjs http://127.0.0.1:5392`（2.5 入仓） | 2026-12-20 headed 通过（30 项检查、零报错、负载 35→66%）：`?wp6=1` 下溪谷渡口出盾匪（正面轻击/箭被挡，重击/鞭扫破盾，绕后命中；举盾走位最大偏角 4e-18 rad）、断崖隘口出快刀手（三连斩起手间隔 0.6/0.8 s，第三刀红刀，状态字「连斩/红刀」）；3 人围攻同时出手 ≤2、环位 3 个互不重复；运行时关回 16 人原编组、再开变体回来；默认关 16 人 / 259 网格 / 无盾与头巾网格；敌人×武器矩阵无通吃（鞭破盾，枪/弓克快刀手）；构建 gzip 增量 +2,816 B（≤15 kB） |
 | 天气（WP7） | `MOUNTAIN_HEADED=1 node scripts/mountain-weather.mjs http://127.0.0.1:5392`（2.6 入仓） | 2026-12-20 headed 通过（19 项检查、零报错、负载 54→52%）：`?wp7=1` 下松林雾 10/110（8 m 雾浓度 0，起手截图可读）、山顶风雪 20/190（`snow=0.995`、薄实例雪 1 网格、低档 120 片仍可见）；默认关雾 95/490 无雪，运行时可开可关；低档 draw call 松林 +0 / 山顶 +1，fps 观测 60/60（松林开侧负载 84% 记受污染读数）；构建 gzip 增量 +1,277 B（≤10 kB） |
+| 字体/配乐/转场（WP8） | `MOUNTAIN_HEADED=1 node scripts/mountain-polish.mjs http://127.0.0.1:5392`（2.7 入仓） | 2026-12-20 headed 通过（15 项检查、零报错、负载 29→28%）：Ma Shan Zheng 32 字子集 13,160 B 内联进单文件，标题/匾额实际使用；配乐六态由真实局势驱动（标题/平静/战斗/匪首/胜利/败北），静音开关生效；清寨/结局水墨转场可见并自动收住；无额外字体资产，OFL/`THIRD_PARTY_NOTICES.md` 齐全；构建 gzip 增量 +17,431 B（≤55 kB） |
 
 山寨扩建后全山探针一次连续跑完的实测轨迹（`MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 240`）：
 
@@ -433,6 +434,32 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - 雪量低档 120 仍可见；低档帧率以「同机同构建配对 + draw call 增量」为硬证据，fps 受宿主负载时只记受污染读数。
 - WP7 不改 `terrain.ts`、不改存档字段；开关默认关，旧探针/全山通关不受影响。
 
+### 2.7 字体、配乐与转场（WP8，2026-12-21）
+
+**范围**：WP8 收口「字体/配乐/UI/转场」；字体引入 OFL 先登记许可。没有新增外部音频/贴图，配乐全部 WebAudio 程序化合成。
+
+**落点**：
+- 字体：`src/mountain/fonts/MaShanZheng-subset.woff2`（Ma Shan Zheng，SIL OFL 1.1，32 个标题/匾额用字，13,160 B）；`style.css` 用 `@font-face` 定义 `YicunBrush`，只给 `.seal`、标题、`#banner-title`、`#start h2`；`materials.ts` 的 `BK` 把 `YicunBrush` 放在楷体/宋体回退前，`main.ts` 启动时 `document.fonts.load` 最多等 1.2 s，再建材质/匾额。正文仍是系统宋体，缺字自动回退。
+- 许可：`src/mountain/fonts/OFL.txt` 全文、根 `THIRD_PARTY_NOTICES.md` 登记；`mountain.html` 内嵌完整 OFL 声明注释；`vite.mountain.config.js` 的 `assetsInlineLimit=64 kB` 把字体内联进单文件（`dist` 无额外 `.woff2`）。
+- 配乐：新 `src/mountain/music.ts` 纯状态机（`title/calm/battle/boss/victory/defeat`，优先级：败北 > 胜利/结局 > 匪首 > 战斗 > 平静；`musicStepSeconds` 控制节拍；五声音阶 `PENTATONIC`）。`audio.ts` 每 400 ms 预排 1 s 内音符（不占用渲染帧），drone/三角波拨弦/低频鼓点按状态变化；`main.ts` 的 `syncMusic` 按玩家位置、匪首距离、据点清剿、结局/死亡切换；`showEnding` 与 `died` 事件显式切胜利/败北。静音仍走 master gain，并停/启调度器。
+- 转场：`mountain.html` 加 `#ink` 覆盖层；`style.css` 的 `ink-wash` 1.7 s 墨迹扩散（纯 CSS 径向渐变，不建 Canvas）；清寨/结局共用 `inkWash()`，`__mountain.fx.ink()` 供探针触发。
+
+**验证**：
+- `node test/mountain/logic.mjs` **65/65**（新增 WP8：六态优先级、败北优先于胜利、节拍 boss<battle<calm<title、`music.ts` 静态扫描无 `Math.random`）。
+- `npm run build` 通过（含 `tsc --noEmit` 0 错）；`dist/mountain.html` raw **3,411,615 B**、gzip-6 **874,454 B**、SHA-256 `af1350e139c43db54c590d61d85e4599ce13d86e5ff2008dc853eee415147336`（记 `af1350e139c4`）；相对 WP7 raw +25,331 B、gzip-6 **+17,431 B**（WP8 预算 55 kB；封顶余量 174,122 B）；字体子集 13,160 B（≤32 kB）。
+- `MOUNTAIN_HEADED=1 node scripts/mountain-polish.mjs http://127.0.0.1:5392`（2026-12-20 UTC 18:41；1280×720、DPR 1；headed Chrome 159；自动档 `low`；ANGLE `Intel(R) UHD Graphics`；负载 29→28%）**15 项检查全过、零 pageerror**；报告 `D:/opencode_temp/shots/mountain-polish-report.json`：
+  - 字体：`document.fonts.check('48px "YicunBrush"', "一寸山地聚义寨")` 为真；标题/横幅 computed `font-family` 含 `YicunBrush`；截图 `wp8-title.png` 的「上山」为毛笔字。
+  - 配乐：开始页 `title` → 开局 `calm` → 山脚哨卡附近 `battle` → 山顶匪首 `boss` → 山顶清剿 `victory` → 玩家死亡 `defeat`；静音按钮 `muted=true` 且文本「声音：关」，再点恢复。
+  - 转场：`fx.ink()` 后 280 ms `#ink.show`、`animation-name=ink-wash`、opacity 0.87，截图 `wp8-ink.png`；1.8 s 后 class 移除、opacity 0。
+  - 单文件/许可：`dist` 含 `YicunBrush` 与内联 base64 字体，无额外 `.woff2/.ttf/.otf`；`OFL.txt`、`THIRD_PARTY_NOTICES.md` 存在，单文件内含 OFL 声明。
+- 回归（2026-12-21 headed，构建 `af1350e139c4`，日志 `D:/opencode_temp/shots/wp8-reg-*.log`，退出码均 0、零报错）：`mountain-check.mjs` 16 敌人 / 6 据点 / 1,827 道具 / **259 网格** / 移动 8.89 m / 2.85 模拟秒 / 方差 15.5 / 单帧 draw call 194；`mountain-save/story/clear/gong/audio/training/feedback/moves` 全过（音频 `AudioContext` running、四兵器 16 招）；全山 `mountain-campaign.mjs 4 600` 六据点依次清完（松林 1 次死亡，其余 0 死亡，终点 `(-2.8,-157.4)`，零报错）。
+
+**决策/边界**：
+- 字体只取标题/匾额用字（32 字），正文继续系统宋体；不为全字库付 500 kB+。
+- 配乐是短循环程序化合成，不是完整作曲；切换不重建 AudioContext，调度在渲染帧外；静音/后台暂停沿用现有音频层。
+- 转场是 CSS 墨迹，不引入 OpenShanshui 配乐/资产；清寨与结局共用同一函数。
+- WP8 不改存档/地形/判定；10 分钟首局、3 名新玩家试玩与冷启动 ≤2 s 仍是待补门。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
@@ -440,6 +467,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - 没有音乐/环境声，没有任务与对话；据点清除有横幅、锣声与 HUD 文本。隐藏点（神龛/遗物）默认关，需 `?wp5=1` 或运行时 `flags.set("secrets", true)` 打开。盾匪/快刀手默认关，需 `?wp6=1` 或 `flags.set("enemies", true)` 打开；默认关仍是 16 人原编组、259 网格。
 - WP6 的「盾匪教换解法、快刀手教弹反/翻滚」目前由逻辑矩阵与浏览器探针验证，**3 名新玩家 ≥2 人能复述的试玩门仍未做**；导演环位只用于走位，画面不画可视圆环；WP6 预算轮采样负载 56–100%，按停止规则只记受污染读数，性能门待低负载复测。
 - 天气（WP7）默认关，需 `?wp7=1` 或 `flags.set("weather", true)`；只改视觉，不改弓手视野/体力/巡逻；按区域与海拔切换，无昼夜循环；雪是程序化薄实例球，不是粒子/贴图资产；松林 fps 轮的开关侧负载 84%，严格低负载复测待补（同轮 60/60、draw +0）。
+- WP8 字体只覆盖 32 个标题/匾额用字，正文与长文本仍走系统宋体；配乐是程序化短循环，不是完整配乐；转场是 CSS 墨迹；10 分钟首局/3 名新玩家试玩与冷启动 ≤2 s 仍未做。
 - 性能按四场景各 30 s 采样过（0.1 记录），但共享开发机负载波动 12–100%；97% 负载时 `camp-melee` 会回落到 p95 33.2 ms。Android Chrome 真机已测（0.3），iOS Safari 真机未测。
 - 树、岩石、灌木、草丛不投射阴影（只接收建筑/人物阴影），以免阴影通道被 thin instance 拖垮；湖面是单层平面 + 法线流动，没有真实反射与折射；远山是无雾的三层环形剪影，不是真几何。
 - 存档只写 `localStorage`（`yicun.mountain.save.v3`，旧 `v2` 键只读回退），不涉及后端与回放契约。
