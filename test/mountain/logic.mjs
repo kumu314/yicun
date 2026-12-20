@@ -45,7 +45,7 @@ import {
   updateAI,
 } from "../../src/mountain/combat.ts";
 import { WEAPON_MOVES, moveCount, moveSpec, sampleHand } from "../../src/mountain/moves.ts";
-import { CAMPS, SAVE_KEY, createWorld } from "../../src/mountain/world.ts";
+import { CAMPS, SAVE_KEY, SAVE_KEY_V2, createWorld, migrateSave } from "../../src/mountain/world.ts";
 import { soundForWorldEvent } from "../../src/mountain/audio.ts";
 import { scatterProps } from "../../src/mountain/scatter.ts";
 import { SUMMIT_OUTPOST, outpostBlocksSegment } from "../../src/mountain/outpost.ts";
@@ -786,27 +786,39 @@ test("死亡会回到检查点、未清据点复原", () => {
   assert.ok(Math.hypot(world.player.body.x - world.checkpoint.x, world.player.body.z - world.checkpoint.z) < 1);
 });
 
-test("存档键名固定，坏存档被丢弃", () => {
-  assert.equal(SAVE_KEY, "yicun.mountain.save.v2");
+test("存档 v3：键名固定、旧 v2 可迁移、坏档被丢弃", () => {
+  assert.equal(SAVE_KEY, "yicun.mountain.save.v3");
+  assert.equal(SAVE_KEY_V2, "yicun.mountain.save.v2");
   const store = new Map();
   globalThis.localStorage = {
-    getItem: (k) => store.get(key(k)) ?? null,
-    setItem: (k, v) => store.set(key(k), String(v)),
-    removeItem: (k) => store.delete(key(k)),
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
   };
-  function key(k) {
-    return k;
-  }
   const world = createWorld(null);
   world.player.body.x = 12;
   world.player.body.z = 180;
   assert.equal(world.save(), true);
   const raw = JSON.parse(store.get(SAVE_KEY));
-  assert.equal(raw.version, 2);
+  assert.equal(raw.version, 3);
   assert.equal(raw.x, 12);
+  assert.deepEqual(raw.fragments, []);
+  assert.equal(raw.ending, null);
+
+  // 旧 v2 键应能读入，缺的新字段补默认值。
+  store.delete(SAVE_KEY);
+  store.set(SAVE_KEY_V2, JSON.stringify({ version: 2, x: 3, z: 170, hp: 80, weapon: "spear", cleared: ["foothill"], checkpoint: { x: 3, z: 170 }, playSeconds: 5 }));
+  const migrated = createWorld();
+  assert.equal(migrated.player.body.x, 3);
+  assert.equal(migrated.player.weapon, "spear");
+  assert.deepEqual(migrated.fragments, []);
+  assert.equal(migrated.ending, null);
+
+  // 未知版本/坏档回退。
+  store.set(SAVE_KEY, JSON.stringify({ version: 99, x: 1, z: 1 }));
+  assert.equal(migrateSave({ version: 99, x: 1, z: 1 }), null);
   store.set(SAVE_KEY, "{坏数据");
-  // 重新建世界时读不到合法存档，应从起点出发。
-  const second = createWorld(null);
+  const second = createWorld();
   assert.equal(second.player.body.x, START.x);
   delete globalThis.localStorage;
 });

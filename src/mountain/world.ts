@@ -37,8 +37,11 @@ import {
   WORLD_HALF,
 } from "./terrain.ts";
 
-export const SAVE_KEY = "yicun.mountain.save.v2";
-const SAVE_VERSION = 2;
+export const SAVE_KEY = "yicun.mountain.save.v3";
+export const SAVE_KEY_V2 = "yicun.mountain.save.v2";
+const SAVE_VERSION = 3;
+export const ENDINGS = ["give", "burn", "read"] as const;
+export type Ending = (typeof ENDINGS)[number];
 
 export type EnemySpec = Readonly<{
   kind: "spear-guard" | "saber-bandit" | "archer";
@@ -163,6 +166,12 @@ export type SaveData = Readonly<{
   cleared: readonly string[];
   checkpoint: Readonly<{ x: number; z: number }>;
   playSeconds: number;
+  /** v3：六片路引、碑文/遗物、隐藏点、神龛升级、结局。 */
+  fragments: readonly string[];
+  notes: readonly string[];
+  hidden: readonly string[];
+  shrine: Readonly<Record<string, number>>;
+  ending: Ending | null;
 }>;
 
 export type World = Readonly<{
@@ -180,6 +189,11 @@ export type World = Readonly<{
   /** 当前已进入战斗的据点（用于顶部横幅与音乐）。 */
   engaged: Camp | null;
   lastEventText: string;
+  fragments: readonly string[];
+  notes: readonly string[];
+  hidden: readonly string[];
+  shrine: Readonly<Record<string, number>>;
+  ending: Ending | null;
   update(dt: number, control: Control): WorldEvent[];
   setWeapon(weapon: WeaponId): void;
   /** 轻松模式：受伤降低、检查点更密（不改弹反窗口，窗口由 main 按设备设置）。 */
@@ -241,15 +255,52 @@ function enemyName(spec: EnemySpec) {
   return spec.kind === "archer" ? "弓手" : spec.kind === "spear-guard" ? "枪手" : "刀匪";
 }
 
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+/** 纯迁移：v2 旧档补默认字段，v3 校验；未知/损坏返回 null。 */
+export function migrateSave(raw: unknown): SaveData | null {
+  if (!raw || typeof raw !== "object") return null;
+  const d = raw as Record<string, unknown>;
+  if (d.version !== 2 && d.version !== 3) return null;
+  if (typeof d.x !== "number" || !Number.isFinite(d.x)) return null;
+  if (typeof d.z !== "number" || !Number.isFinite(d.z)) return null;
+  const cp = d.checkpoint as Record<string, unknown> | undefined;
+  if (!cp || typeof cp.x !== "number" || typeof cp.z !== "number" || !Number.isFinite(cp.x) || !Number.isFinite(cp.z)) return null;
+  const weapon = d.weapon;
+  if (weapon !== "sword" && weapon !== "spear" && weapon !== "whip" && weapon !== "bow") return null;
+  const shrine: Record<string, number> = {};
+  if (d.shrine && typeof d.shrine === "object") {
+    for (const [k, v] of Object.entries(d.shrine as Record<string, unknown>)) {
+      if (typeof v === "number" && Number.isFinite(v)) shrine[k] = v;
+    }
+  }
+  const ending = d.ending === "give" || d.ending === "burn" || d.ending === "read" ? d.ending : null;
+  return {
+    version: SAVE_VERSION,
+    x: d.x,
+    z: d.z,
+    hp: typeof d.hp === "number" && Number.isFinite(d.hp) ? Math.max(0, d.hp) : 100,
+    weapon,
+    cleared: stringArray(d.cleared),
+    checkpoint: { x: cp.x, z: cp.z },
+    playSeconds: typeof d.playSeconds === "number" && Number.isFinite(d.playSeconds) ? d.playSeconds : 0,
+    fragments: stringArray(d.fragments),
+    notes: stringArray(d.notes),
+    hidden: stringArray(d.hidden),
+    shrine,
+    ending,
+  };
+}
+
 function readSave(): SaveData | null {
   try {
     if (typeof localStorage === "undefined") return null;
-    const raw = localStorage.getItem(SAVE_KEY);
+    // 先读 v3；没有就回退旧 v2 键，迁移后由下次保存写回 v3。
+    const raw = localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(SAVE_KEY_V2);
     if (!raw) return null;
-    const data = JSON.parse(raw) as SaveData;
-    if (data.version !== SAVE_VERSION) return null;
-    if (!Number.isFinite(data.x) || !Number.isFinite(data.z)) return null;
-    return data;
+    return migrateSave(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -353,6 +404,11 @@ export function createWorld(save: SaveData | null = readSave()): World {
     died: false,
     diedAt: undefined as number | undefined,
     easy: false,
+    fragments: [...(save?.fragments ?? [])] as string[],
+    notes: [...(save?.notes ?? [])] as string[],
+    hidden: [...(save?.hidden ?? [])] as string[],
+    shrine: { ...(save?.shrine ?? {}) } as Record<string, number>,
+    ending: (save?.ending ?? null) as Ending | null,
   };
 
   // 体力耗尽/撞墙/上岸的提示做节流，避免贴着墙走时每帧弹一条。
@@ -394,6 +450,21 @@ export function createWorld(save: SaveData | null = readSave()): World {
     },
     get lastEventText() {
       return state.lastEventText;
+    },
+    get fragments() {
+      return state.fragments;
+    },
+    get notes() {
+      return state.notes;
+    },
+    get hidden() {
+      return state.hidden;
+    },
+    get shrine() {
+      return state.shrine;
+    },
+    get ending() {
+      return state.ending;
     },
     update(dt, control) {
       const events: WorldEvent[] = [];
@@ -607,6 +678,11 @@ export function createWorld(save: SaveData | null = readSave()): World {
         cleared: camps.filter((c) => c.cleared).map((c) => c.id),
         checkpoint: state.checkpoint,
         playSeconds: Math.round(state.time),
+        fragments: state.fragments,
+        notes: state.notes,
+        hidden: state.hidden,
+        shrine: state.shrine,
+        ending: state.ending,
       };
       try {
         localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -654,6 +730,7 @@ export function createWorld(save: SaveData | null = readSave()): World {
     reset() {
       try {
         localStorage.removeItem(SAVE_KEY);
+        localStorage.removeItem(SAVE_KEY_V2);
       } catch {
         // 忽略：隐私模式下 localStorage 会抛错，重置内存状态仍然有效。
       }
