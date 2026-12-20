@@ -641,6 +641,42 @@ test("战斗/世界事件映射到音效名", () => {
   assert.equal(soundForWorldEvent({ kind: "message", text: "x" }), null);
 });
 
+test("练习木人可反复打，不计入据点清剿，也不回档", () => {
+  const world = createWorld(null);
+  const dummy = world.training;
+  assert.ok(dummy);
+  assert.equal(world.enemies.some((e) => e.id === dummy.id), false);
+  const enemyCount = world.enemies.length;
+  const p = world.player.body;
+  p.x = dummy.body.x - 1.2;
+  p.z = dummy.body.z;
+  p.y = heightAt(p.x, p.z);
+  world.player.yaw = Math.PI / 2;
+  const control = { forward: 0, right: 0, sprint: false, jump: false, climb: false, attack: true, guard: false, aimYaw: Math.PI / 2, weapon: null };
+  const events = [];
+  for (let i = 0; i < 60; i++) events.push(...world.update(1 / 60, control));
+  assert.equal(dummy.hp, dummy.maxHp, "木人应始终满血");
+  assert.equal(dummy.dead, false);
+  assert.equal(world.enemies.length, enemyCount);
+  assert.equal(events.some((e) => e.kind === "camp"), false, "打木人不应触发据点事件");
+  assert.equal(events.some((e) => e.kind === "respawn"), false);
+  assert.equal(world.player.hp, 100, "木人不反击");
+});
+
+test("轻松模式降低受伤并加密检查点", () => {
+  const plain = createWorld(null);
+  const easy = createWorld(null);
+  assert.equal(plain.easy, false);
+  easy.setEasy(true);
+  assert.equal(easy.easy, true);
+  assert.equal(easy.player.damageTaken, 0.6);
+  const control = { forward: 0, right: 0, sprint: false, jump: false, climb: false, attack: false, guard: false, aimYaw: 0, weapon: null };
+  for (let i = 0; i < 660; i++) easy.update(1 / 60, control);
+  assert.ok(Math.hypot(easy.checkpoint.x - easy.player.body.x, easy.checkpoint.z - easy.player.body.z) < 0.01, "轻松模式脱战应把当前站位记为检查点");
+  for (let i = 0; i < 660; i++) plain.update(1 / 60, control);
+  assert.deepEqual(plain.checkpoint, { x: START.x, z: START.z }, "普通模式不自动前移检查点");
+});
+
 console.log("世界");
 
 test("体力耗尽、撞墙的提示走事件通道且节流", () => {

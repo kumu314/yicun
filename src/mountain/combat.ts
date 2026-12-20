@@ -86,6 +86,8 @@ export type Fighter = {
   buffer: "attack" | "roll" | "guard" | null;
   bufferTimer: number;
   guardBuffer: number;
+  /** 受到伤害倍率（轻松模式 0.6）。 */
+  damageTaken: number;
 };
 
 export type Arrow = {
@@ -205,6 +207,7 @@ export function makeFighter(input: {
     buffer: null,
     bufferTimer: 0,
     guardBuffer: 0,
+    damageTaken: 1,
   };
 }
 
@@ -284,7 +287,7 @@ export function resolveMelee(
       continue;
     }
     const falloff = attacker.weapon === "spear" && hits >= 2 ? 0.5 : 1;
-    let damage = spec.damage * attacker.damageScale * heightScale(attacker, target) * falloff * (attacker.heavy ? 1.35 : 1);
+    let damage = spec.damage * attacker.damageScale * heightScale(attacker, target) * falloff * (attacker.heavy ? 1.35 : 1) * target.damageTaken;
     // 翻滚无敌帧：这一步攻击直接穿过。
     if (target.invulnerable > 0) continue;
     const facing = angleGap(Math.atan2(-dx, -dz), target.yaw) < 1.25;
@@ -521,7 +524,7 @@ export function stepArrows(
         const cy = py + aby * t - sy;
         const cz = pz + abz * t - sz;
         if (cx * cx + cy * cy + cz * cz <= HIT_RADIUS * HIT_RADIUS) {
-          const damage = arrow.damage;
+          const damage = arrow.damage * target.damageTaken;
           target.hp = Math.max(0, target.hp - damage);
           target.lastHitAt = 0;
           target.stagger = Math.max(target.stagger, 0.2);

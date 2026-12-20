@@ -382,7 +382,8 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 }
 
 #start #sound-toggle,
-#start #shake-toggle {
+#start #shake-toggle,
+#start #easy-toggle {
   padding: 5px 10px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -393,7 +394,8 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 }
 
 #start #sound-toggle[aria-pressed="true"],
-#start #shake-toggle[aria-pressed="true"] {
+#start #shake-toggle[aria-pressed="true"],
+#start #easy-toggle[aria-pressed="true"] {
   color: var(--gold);
   border-color: rgba(200, 162, 60, 0.55);
 }

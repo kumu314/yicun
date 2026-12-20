@@ -168,6 +168,8 @@ export type SaveData = Readonly<{
 export type World = Readonly<{
   player: Fighter;
   enemies: Fighter[];
+  /** 山脚寨门外的练习木人：可反复打，不计入据点清剿与存档。 */
+  training: Fighter | null;
   arrows: Arrow[];
   camps: Camp[];
   scatter: Scatter;
@@ -180,6 +182,9 @@ export type World = Readonly<{
   lastEventText: string;
   update(dt: number, control: Control): WorldEvent[];
   setWeapon(weapon: WeaponId): void;
+  /** 轻松模式：受伤降低、检查点更密（不改弹反窗口，窗口由 main 按设备设置）。 */
+  setEasy(on: boolean): void;
+  easy: boolean;
   save(): boolean;
   respawn(): void;
   reset(): void;
@@ -315,9 +320,25 @@ export function createWorld(save: SaveData | null = readSave()): World {
     }
   }
 
+  // 山脚寨门外的练习木人：只给玩家试招，不进据点清剿/存档，也打不死。
+  const trainX = 4;
+  const trainZ = 184;
+  const training = makeFighter({
+    id: "training-dummy",
+    name: "木人",
+    team: "bandit",
+    x: trainX, z: trainZ, y: heightAt(trainX, trainZ),
+    weapon: "sword",
+    hp: 999999,
+    aggro: 0,
+    leash: 0,
+  });
+  training.ai = "camp";
+
   const state = {
     player,
     enemies,
+    training,
     arrows: [] as Arrow[],
     camps,
     scatter,
@@ -331,6 +352,7 @@ export function createWorld(save: SaveData | null = readSave()): World {
     arrowSeq: 0,
     died: false,
     diedAt: undefined as number | undefined,
+    easy: false,
   };
 
   // 体力耗尽/撞墙/上岸的提示做节流，避免贴着墙走时每帧弹一条。
@@ -351,6 +373,9 @@ export function createWorld(save: SaveData | null = readSave()): World {
     },
     get scatter() {
       return scatter;
+    },
+    get training() {
+      return state.training;
     },
     get world() {
       return terrain;
@@ -373,6 +398,12 @@ export function createWorld(save: SaveData | null = readSave()): World {
     update(dt, control) {
       const events: WorldEvent[] = [];
       const combat: CombatEvent[] = [];
+      if (state.training) {
+        state.training.hp = state.training.maxHp;
+        state.training.dead = false;
+        state.training.stagger = Math.min(state.training.stagger, 0.6);
+      }
+      const fighters: Fighter[] = [player, ...enemies, ...(state.training ? [state.training] : [])];
       const feedback = (text: string, gap = 2.4) => {
         if (state.time - lastFeedbackAt < gap) return;
         lastFeedbackAt = state.time;
@@ -410,7 +441,7 @@ export function createWorld(save: SaveData | null = readSave()): World {
           } else if (act === "guard") {
             player.guardBuffer = 0.2;
           } else if (act === "attack") {
-            if (!tryExecute(player, [player, ...enemies], terrain, combat)) {
+            if (!tryExecute(player, fighters, terrain, combat)) {
               startAttack(player, control.aimYaw, control.heavy ? "break" : "normal", !!control.heavy);
             }
           }
@@ -453,7 +484,7 @@ export function createWorld(save: SaveData | null = readSave()): World {
 
         if (control.attack && player.phase === "idle" && !rolling && player.cooldown <= 0) {
           // 破绽满且硬直的目标优先处决；否则按是否长按出白招/重击。
-          if (!tryExecute(player, [player, ...enemies], terrain, combat)) {
+          if (!tryExecute(player, fighters, terrain, combat)) {
             startAttack(player, control.aimYaw, control.heavy ? "break" : "normal", !!control.heavy);
           }
         }
@@ -464,11 +495,11 @@ export function createWorld(save: SaveData | null = readSave()): World {
       for (const enemy of enemies) {
         if (enemy.dead) continue;
         if (Math.hypot(enemy.body.x - player.body.x, enemy.body.z - player.body.z) > 70) continue;
-        stepFighter(enemy, [player, ...enemies], terrain, dt, combat);
-        updateAI(enemy, player, [player, ...enemies], terrain, dt, combat);
+        stepFighter(enemy, fighters, terrain, dt, combat);
+        updateAI(enemy, player, fighters, terrain, dt, combat);
       }
-      stepFighter(player, [player, ...enemies], terrain, dt, combat);
-      stepArrows(state.arrows, [player, ...enemies], terrain, dt, combat);
+      stepFighter(player, fighters, terrain, dt, combat);
+      stepArrows(state.arrows, fighters, terrain, dt, combat);
 
       // 脱战回血：上山一趟要几分钟，蹭伤不该一路背到峰顶。
       // 比敌人慢（3/s 对 4/s），也比敌人晚一刻（6 s），拉开距离再喘气才有意义。
@@ -537,8 +568,12 @@ export function createWorld(save: SaveData | null = readSave()): World {
       }
 
       // —— 自动存档 ——
-      if (state.saveTimer > 20) {
+      if (state.saveTimer > (state.easy ? 10 : 20)) {
         state.saveTimer = 0;
+        // 轻松模式：脱战时把当前站位也记成检查点，山路上的失败更便宜。
+        if (state.easy && !state.engaged && !player.dead) {
+          state.checkpoint = { x: player.body.x, z: player.body.z };
+        }
         if (api.save()) events.push({ kind: "saved", at: state.time });
       }
 
@@ -552,6 +587,13 @@ export function createWorld(save: SaveData | null = readSave()): World {
       state.weapon = weapon;
       player.weapon = weapon;
       player.strike = WEAPON_MOVES[weapon].length - 1;
+    },
+    setEasy(on) {
+      state.easy = on;
+      player.damageTaken = on ? 0.6 : 1;
+    },
+    get easy() {
+      return state.easy;
     },
     save() {
       if (typeof localStorage === "undefined") return false;

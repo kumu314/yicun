@@ -329,6 +329,33 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   arrowMat.emissiveColor = Color3.FromHexString("#4c4a3a");
   const arrowMeshes = new Map<string, Mesh>();
 
+  // —— 练习木人：木桩 + 横臂 + 头，外加一块小木牌 ——
+  let dummyRoot: TransformNode | null = null;
+  function ensureDummy(world: World) {
+    if (dummyRoot || !world.training) return;
+    dummyRoot = new TransformNode("training-dummy-root", scene);
+    const post = CreateBox("dummy-post", { width: 0.4, height: 1.9, depth: 0.4 }, scene);
+    post.position.y = 0.95;
+    post.material = M.bark;
+    post.parent = dummyRoot;
+    const arms = CreateBox("dummy-arms", { width: 1.5, height: 0.22, depth: 0.22 }, scene);
+    arms.position.y = 1.45;
+    arms.material = M.bark;
+    arms.parent = dummyRoot;
+    const head = CreateSphere("dummy-head", { diameter: 0.46, segments: 8 }, scene);
+    head.position.y = 2.05;
+    head.material = M.pale;
+    head.parent = dummyRoot;
+    const signPost = CreateBox("dummy-sign-post", { width: 0.12, height: 1.2, depth: 0.12 }, scene);
+    signPost.position.set(-1.35, 0.6, 0.6);
+    signPost.material = M.bark;
+    signPost.parent = dummyRoot;
+    const signBoard = CreateBox("dummy-sign-board", { width: 0.95, height: 0.42, depth: 0.08 }, scene);
+    signBoard.position.set(-1.35, 1.25, 0.6);
+    signBoard.material = M.pale;
+    signBoard.parent = dummyRoot;
+  }
+
   // —— 飘字 ——
   const floaters: { el: HTMLDivElement; x: number; y: number; z: number; life: number; vy: number }[] = [];
   function floatText(x: number, y: number, z: number, text: string, kind: string) {
@@ -469,6 +496,11 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     for (const part of architectures) part.update(world.time, dt);
 
     const player = world.player;
+    ensureDummy(world);
+    if (dummyRoot && world.training) {
+      dummyRoot.position.set(world.training.body.x, world.training.body.y, world.training.body.z);
+      dummyRoot.setEnabled(!world.training.dead);
+    }
     const seen = new Set<string>();
     for (const f of [player, ...world.enemies]) {
       if (f.dead) {

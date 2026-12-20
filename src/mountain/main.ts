@@ -51,9 +51,12 @@ const qualityOpts = el("quality-opts");
 const qualityNote = el("quality-note");
 const soundToggle = el<HTMLButtonElement>("sound-toggle");
 const shakeToggle = el<HTMLButtonElement>("shake-toggle");
+const easyToggle = el<HTMLButtonElement>("easy-toggle");
 const audio = createAudio();
 const SHAKE_KEY = "yicun.mountain.shake";
+const EASY_KEY = "yicun.mountain.easy";
 let shakeEnabled = (() => { try { return localStorage.getItem(SHAKE_KEY) !== "0"; } catch { return true; } })();
+let easyEnabled = (() => { try { return localStorage.getItem(EASY_KEY) === "1"; } catch { return false; } })();
 
 function syncSoundUi() {
   soundToggle.textContent = audio.muted ? "声音：关" : "声音：开";
@@ -87,6 +90,20 @@ continueButton.hidden = !saved;
 let world: World;
 let renderer: Awaited<ReturnType<typeof createRenderer>> | null = null;
 syncShakeUi();
+function applyEasy() {
+  easyToggle.textContent = easyEnabled ? "轻松模式：开" : "轻松模式：关";
+  easyToggle.setAttribute("aria-pressed", String(easyEnabled));
+  if (!world) return;
+  world.setEasy(easyEnabled);
+  world.player.parryWindow = isTouch
+    ? (easyEnabled ? 0.28 : PARRY_WINDOW_TOUCH)
+    : (easyEnabled ? 0.22 : PARRY_WINDOW_DESKTOP);
+}
+easyToggle.addEventListener("click", () => {
+  easyEnabled = !easyEnabled;
+  try { localStorage.setItem(EASY_KEY, easyEnabled ? "1" : "0"); } catch {}
+  applyEasy();
+});
 let running = false;
 let last = 0;
 let acc = 0;
@@ -245,6 +262,7 @@ let pendingWeapon: WeaponId | null = null;
 let toastTimer = 0;
 let bannerTimer = 0;
 let saveFlash = 0;
+let trainingHintShown = (() => { try { return localStorage.getItem("yicun.mountain.trainingHint") === "1"; } catch { return false; } })();
 let mapAtlas: HTMLCanvasElement | null = null;
 let mapOpen = false;
 let miniClock = 0;
@@ -636,6 +654,14 @@ let hudClock = 0;
 function updateHud(dt: number) {
   hudClock += dt;
   const player = world.player;
+  if (!trainingHintShown && world.training) {
+    const d = Math.hypot(player.body.x - world.training.body.x, player.body.z - world.training.body.z);
+    if (d < 14) {
+      trainingHintShown = true;
+      try { localStorage.setItem("yicun.mountain.trainingHint", "1"); } catch {}
+      showToast("木人：白招格挡/弹反 · 红招翻滚躲 · 破防别硬挡 · 长按斩重击 · 双击方向/摇杆翻滚 · 1-4 换兵器", 9);
+    }
+  }
   hpBar.value = Math.max(0, player.hp);
   hpText.textContent = `${Math.max(0, Math.round(player.hp))}`;
   staminaBar.value = player.body.stamina;
@@ -727,7 +753,7 @@ function frame(now: number) {
 async function boot() {
   mark("boot-start");
   world = createWorld(saved);
-  world.player.parryWindow = isTouch ? PARRY_WINDOW_TOUCH : PARRY_WINDOW_DESKTOP;
+  applyEasy();
   mark("world-done");
   weaponSlots();
   syncWeaponSlots();
