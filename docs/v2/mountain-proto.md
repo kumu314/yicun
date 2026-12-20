@@ -313,7 +313,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **落点**：`outpostModel.ts` 通过 `flagRefs` 记录五据点旗与山顶门楼竖幅，返回的 `setCleared(campId, cleared)` 把对应旗材质换成共享「义」字材质（`banner-cleared-camp` / `banner-summit-cleared-gate`），并关闭该批建筑的火苗/火星/烟柱、把灯火压到 12%，重复调用无副作用；`render.ts` 每帧同步 cleared 状态；`story.ts` 增 `CAMP_NOTES`，`map.ts` 在全图已清据点名下方画民生注脚。
 
-**验证**：`tsc --noEmit` 0 错，逻辑 52/52；`MOUNTAIN_HEADED=1 node scripts/mountain-clear.mjs http://127.0.0.1:5392` 通过：清寨前无 `banner-cleared-camp`，把山脚哨卡设为 cleared 后旗材质切换、`ember-flames-foothill` 关闭、全图打开且截图可见「哨卡已清：挑夫重新上路」注脚，零报错。`dist/mountain.html` raw 3,358,181 B、gzip-6 846,796 B、SHA-256 `3ea268aff3d6…`。
+**验证**：`tsc --noEmit` 0 错，逻辑 52/52；`MOUNTAIN_HEADED=1 node scripts/mountain-clear.mjs http://127.0.0.1:5392` 通过：清寨前无 `banner-cleared-camp`，把山脚哨卡设为 cleared 后旗材质切换、`ember-flames-foothill` 关闭、全图打开且截图可见「哨卡已清：挑夫重新上路」注脚，零报错。`dist/mountain.html` raw 3,358,181 B、gzip-6 846,796 B、SHA-256 `3ea268aff3d6…`。全山 `mountain-campaign.mjs 4 600` 六据点全清、0 死亡、零报错；240 s/寨版本在宿主负载下松林段超时，已给 campaign 加 5 s 定时 `bringToFront` 防窗口遮挡。
 
 **未做**：寨门开/逃散敌减少、望楼灯单独熄灭还没做；WP4 的三处可见变化已落地（旗、火/灯、地图注脚）。
 

@@ -13,6 +13,9 @@ const page = await browser.newPage({ viewport: { width: 1000, height: 620 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 await page.bringToFront(); // headed 窗口被遮挡时 Chrome 会节流 rAF，探针会假性超时
+// 长时间跑时窗口可能被别的窗口盖住；定期拉回前台，避免 1 Hz rAF 假超时。
+const keepFront = setInterval(() => { page.bringToFront().catch(() => {}); }, 5000);
+keepFront.unref?.();
 const say = (line) => console.log(line);
 
 const snap = (campId) =>
