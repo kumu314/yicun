@@ -1,6 +1,6 @@
 # 《一寸》山地关卡/敌人/资产扩展执行方案 v2
 
-状态：执行方案（已吸收玩法/技术两份审阅；QA 审阅待回填）。  
+状态：已被 `mountain-level-execution-v3.md` 替代（v2 为 QA 回填前版本）。  
 替代：`mountain-level-execution-v1.md`。  
 前置：`mountain-level-ideas.md`、`mountain-quality-plan.md`、`mountain-proto.md`、`mountain-retrospective.md`。
 
