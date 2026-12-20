@@ -41,6 +41,16 @@ try {
     mesh: window.__mountain.renderer.scene.getTransformNodeByName("gong-stockade")?.isEnabled(),
     toast: document.getElementById("toast").textContent,
   }));
+  report.passed = await page.evaluate(async () => {
+    const w = window.__mountain.world;
+    const p = w.player.body;
+    p.x = 18;
+    p.z = -98;
+    p.y = w.world.heightAt(18, -98);
+    await new Promise((r) => setTimeout(r, 300));
+    const camp = w.camps.find((c) => c.id === "stockade");
+    return { cleared: camp?.cleared, alive: w.enemies.filter((e) => e.id.startsWith("stockade-") && !e.dead).length };
+  });
   report.ok = errors.length === 0
     && report.before.gong === "silent"
     && report.before.mesh === true
@@ -48,11 +58,13 @@ try {
     && report.alerted.mesh === true
     && report.alerted.toast.includes("铜锣")
     && report.broken.state === "broken"
-    && report.broken.mesh === false;
+    && report.broken.mesh === false
+    && report.passed.cleared === true
+    && report.passed.alive > 0;
 } catch (e) {
   report.error = String(e?.message ?? e);
 } finally {
   writeFileSync(`${outDir}/mountain-gong-report.json`, JSON.stringify(report, null, 2), "utf8");
-  console.log(JSON.stringify({ ok: report.ok, error: report.error, errors: report.errors, before: report.before, alerted: report.alerted, broken: report.broken }, null, 1));
+  console.log(JSON.stringify({ ok: report.ok, error: report.error, errors: report.errors, before: report.before, alerted: report.alerted, broken: report.broken, passed: report.passed }, null, 1));
   await browser.close();
 }

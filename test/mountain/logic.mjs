@@ -710,6 +710,21 @@ test("铜锣：寨门/山顶可响可射落，破锣后敌人散开", () => {
   const arrow = { id: "gong-arrow", team: "player", owner: "p", x: g2.x - 2, y: g2.y, z: g2.z, vx: 20, vy: 0, vz: 0, ttl: 1, damage: 1 };
   stepArrows([arrow], [], w2.world, 0.2, events);
   assert.ok(events.some((e) => e.kind === "gongHit" && e.campId === "stockade"));
+
+  // 破锣后从门洞穿过 = 过门，不必清光。
+  const w3 = createWorld(null);
+  w3.strikeGong("stockade");
+  const p3 = w3.player.body;
+  p3.x = 18;
+  p3.z = -98;
+  p3.y = heightAt(p3.x, p3.z);
+  const control = { forward: 0, right: 0, sprint: false, jump: false, climb: false, attack: false, guard: false, aimYaw: 0, weapon: null };
+  const ev3 = w3.update(1 / 60, control);
+  const stockade = w3.camps.find((c) => c.id === "stockade");
+  assert.equal(stockade.cleared, true, "破锣后过门应算清寨");
+  assert.ok(w3.fragments.includes("stockade"));
+  assert.ok(w3.enemies.some((e) => e.id.startsWith("stockade-") && !e.dead), "不清光也可以过门");
+  assert.ok(ev3.some((e) => e.kind === "camp" && e.state === "cleared"));
 });
 
 console.log("世界");

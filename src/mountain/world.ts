@@ -662,6 +662,22 @@ export function createWorld(save: SaveData | null = readSave()): World {
           }
           api.save();
         }
+        // 寨门替代通关：破锣后从门洞穿过，不必把寨里人清光。
+        if (!camp.cleared && camp.id === "stockade") {
+          const gong = state.gongs.find((g) => g.campId === "stockade");
+          if (gong?.state === "broken" && Math.abs(player.body.x - camp.x) < 5.5 && player.body.z < camp.z - 4) {
+            camp.cleared = true;
+            state.engaged = null;
+            state.checkpoint = { x: camp.x, z: camp.z };
+            player.hp = Math.min(player.maxHp, player.hp + 25);
+            events.push({ kind: "camp", camp, state: "cleared" });
+            if (api.awardFragment(camp.id)) {
+              const f = FRAGMENTS[camp.id];
+              if (f) events.push({ kind: "fragment", id: camp.id, title: f.title, text: f.text });
+            }
+            api.save();
+          }
+        }
       }
       if (!nearCamp) state.engaged = null;
 
