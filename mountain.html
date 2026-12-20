@@ -96,6 +96,16 @@
           <li><kbd>F</kbd> 存档</li>
           <li><kbd>M</kbd> 山海图</li>
         </ul>
+        <div class="quality" role="group" aria-label="画质档位">
+          <span class="quality-label">画质</span>
+          <div class="quality-opts" id="quality-opts">
+            <button type="button" data-quality="auto" aria-pressed="true">自动</button>
+            <button type="button" data-quality="low" aria-pressed="false">流畅</button>
+            <button type="button" data-quality="mid" aria-pressed="false">均衡</button>
+            <button type="button" data-quality="high" aria-pressed="false">精细</button>
+          </div>
+          <span class="quality-note" id="quality-note" aria-live="polite">正在识别显卡…</span>
+        </div>
         <div class="actions">
           <button id="start-go" disabled>上山</button>
           <button id="start-continue" class="ghost" hidden>继续上次</button>

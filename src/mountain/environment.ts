@@ -32,6 +32,7 @@ import { CreateIcoSphere } from "@babylonjs/core/Meshes/Builders/icoSphereBuilde
 import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline";
 import type { Prop } from "./scatter.ts";
 import type { Materials } from "./materials.ts";
+import type { PostLevel, QualityConfig } from "./quality.ts";
 import {
   GRID_STEP,
   heights,
@@ -53,6 +54,8 @@ export type Environment = Readonly<{
   addCasters(meshes: readonly Mesh[]): void;
   /** 按散布数据种下松树、岩石、灌木、草丛与野花。 */
   plant(props: readonly Prop[]): void;
+  /** 运行中换档（自动降档用）：后处理/阴影/草丛密度就地切换，不重建场景。 */
+  applyQuality(config: QualityConfig): void;
 }>;
 
 const CHUNK = 128;
@@ -84,6 +87,8 @@ function makeCanvas(w: number, h = w) {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
+  // 贴图生成用 CPU 后备 2D 上下文，避免 getImageData/putImageData 触发 GPU 回读。
+  c.getContext("2d", { willReadFrequently: true });
   return c;
 }
 
@@ -467,7 +472,9 @@ function bushTemplate(scene: Scene, mat: StandardMaterial) {
     s.scaling.set(1.05 + r() * 0.3, 0.72 + r() * 0.24, 1.05 + r() * 0.3);
     parts.push(s);
   }
-  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, true);
+  // 4 个同材质（合并后才赋 mat）的球体合成单 subMesh；不要用 multiMultiMaterials，
+  // 那会按源网格逐个子分，模板被 64 个区块克隆后 subMesh 数会翻倍。
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
   const bush = merged ?? parts[0];
   bush.name = "bush-tpl";
   const pos = bush.getVerticesData(VertexBuffer.PositionKind);
@@ -533,26 +540,39 @@ function cardTemplate(scene: Scene, name: string, mat: StandardMaterial, width: 
   return mesh;
 }
 
+const _instScale = new Vector3();
+const _instQuat = new Quaternion();
+const _instPos = new Vector3();
+const _instMat = new Matrix();
+
 function instances(scene: Scene, name: string, props: readonly Prop[], template: Mesh, yOffset = 0, randomYaw = false, nonUniform = false) {
   if (!props.length) return null;
-  const mesh = template.clone(name, null, true);
-  // 克隆共享 geometry，而 thin instance 的世界矩阵是写进 geometry 的顶点缓冲的：
-  // 不拆开的话，64 个区块会互相覆盖同一份 buffer，最后只有一块树的矩阵生效。
-  mesh.makeGeometryUnique();
+  // 不走 template.clone()：Mesh.clone 会反射枚举并深拷贝几十个属性（冷启动里约 90 ms），
+  // 这里只需要一份独立的几何 + 模板材质；thin instance 矩阵必须挂在独立 geometry 上，
+  // 否则 16 个区块会互相覆盖同一份顶点缓冲。
+  const mesh = new Mesh(name, scene);
+  if (template.geometry) template.geometry.copy(`${name}-geo`).applyToMesh(mesh);
+  mesh.material = template.material;
+  mesh.isPickable = false;
   mesh.setEnabled(true);
   const matrices = new Float32Array(props.length * 16);
   let i = 0;
   for (const prop of props) {
     const s = prop.scale;
-    const rot = randomYaw ? prop.rotation : prop.rotation;
-    const scale = nonUniform ? new Vector3(s * (0.9 + (hash2(i, 7, 3) - 0.5) * 0.3), s, s * (0.9 + (hash2(i, 9, 5) - 0.5) * 0.3)) : new Vector3(s, s, s);
-    const rotation = Quaternion.RotationYawPitchRoll(rot, 0, 0);
-    const position = new Vector3(prop.x, prop.y + yOffset, prop.z);
-    Matrix.Compose(scale, rotation, position).copyToArray(matrices, i * 16);
+    if (nonUniform) {
+      _instScale.set(s * (0.9 + (hash2(i, 7, 3) - 0.5) * 0.3), s, s * (0.9 + (hash2(i, 9, 5) - 0.5) * 0.3));
+    } else {
+      _instScale.set(s, s, s);
+    }
+    // randomYaw 目前与 prop.rotation 等价：草/花的朝向已在散布阶段随机；保留参数兼容旧调用。
+    Quaternion.RotationYawPitchRollToRef(prop.rotation, 0, 0, _instQuat);
+    _instPos.set(prop.x, prop.y + yOffset, prop.z);
+    Matrix.ComposeToRef(_instScale, _instQuat, _instPos, _instMat);
+    _instMat.copyToArray(matrices, i * 16);
     i++;
   }
+  // thinInstanceSetBuffer 内部已刷新包围信息，无需再调一次。
   mesh.thinInstanceSetBuffer("matrix", matrices, 16, true);
-  mesh.thinInstanceRefreshBoundingInfo();
   mesh.freezeWorldMatrix();
   return mesh;
 }
@@ -561,7 +581,7 @@ function instances(scene: Scene, name: string, props: readonly Prop[], template:
 // 环境创建
 // ——————————————————————————————————————————————————————————————
 
-export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCamera, M: Materials): Environment {
+export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCamera, M: Materials, initial: QualityConfig): Environment {
   // —— 大气与雾 ——
   scene.clearColor = new Color4(0.72, 0.78, 0.77, 1);
   scene.fogMode = Scene.FOGMODE_LINEAR;
@@ -584,23 +604,35 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   hemi.specular = Color3.FromHexString("#6e8ba6");
   hemi.groundColor = Color3.FromHexString("#8a7e63");
 
-  // —— 级联阴影 ——
-  const csm = new CascadedShadowGenerator(1024, sun, true, camera);
-  csm.numCascades = 2;
-  csm.lambda = 0.82;
-  csm.stabilizeCascades = true;
-  csm.shadowMaxZ = 170;
-  csm.usePercentageCloserFiltering = true;
-  csm.filteringQuality = ShadowGenerator.QUALITY_LOW;
-  csm.bias = 0.006;
-  csm.normalBias = 0.03;
-  csm.setDarkness(0.22);
-  sun.autoUpdateExtends = false;
+  // —— 级联阴影（只让建筑与人物投影；低档完全不建，省下阴影着色器与一遍渲染） ——
+  let csm: CascadedShadowGenerator | null = null;
+  const casterList: Mesh[] = [];
+  const ensureShadows = () => {
+    if (csm) return csm;
+    csm = new CascadedShadowGenerator(1024, sun, true, camera);
+    csm.numCascades = 2;
+    csm.lambda = 0.82;
+    csm.stabilizeCascades = true;
+    csm.shadowMaxZ = 170;
+    csm.usePercentageCloserFiltering = true;
+    csm.filteringQuality = ShadowGenerator.QUALITY_LOW;
+    csm.bias = 0.006;
+    csm.normalBias = 0.03;
+    csm.setDarkness(0.22);
+    sun.autoUpdateExtends = false;
+    for (const m of casterList) {
+      if (m && !m.isDisposed()) csm.addShadowCaster(m, false);
+    }
+    return csm;
+  };
+  if (initial.shadows) ensureShadows();
+  scene.shadowsEnabled = initial.shadows;
 
   const addCasters = (meshes: readonly Mesh[]) => {
     for (const m of meshes) {
       if (!m || m.isDisposed()) continue;
-      csm.addShadowCaster(m, false);
+      casterList.push(m);
+      if (csm) csm.addShadowCaster(m, false);
     }
   };
 
@@ -910,17 +942,28 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   const grassDryTpl = cardTemplate(scene, "grass-dry-tpl", grassBMat, 0.66, 0.48, 3);
   const flowerTpl = cardTemplate(scene, "flower-tpl", flowerMat, 0.62, 0.5, 3);
 
+  // —— 草丛/野花按 128 m 分块收集：一次遍历按档位密度取样并分桶 ——
+  const chunkCells = chunkCount * chunkCount;
+  const chunkIndex = (x: number, z: number) => {
+    const cx = Math.min(chunkCount - 1, Math.max(0, Math.floor((x + WORLD_HALF) / CHUNK)));
+    const cz = Math.min(chunkCount - 1, Math.max(0, Math.floor((z + WORLD_HALF) / CHUNK)));
+    return cz * chunkCount + cx;
+  };
+  const grassFrac = clamp(initial.grass, 0, 1);
+  const flowerFrac = clamp(initial.flowers, 0, 1);
+  type Spot = { x: number; z: number; y: number; scale: number; rotation: number };
+  type GrassSpot = Spot & { dry: boolean };
+  const grassChunks: { green: GrassSpot[]; dry: GrassSpot[] }[] = Array.from({ length: chunkCells }, () => ({ green: [], dry: [] }));
+  const flowerChunks: Spot[][] = Array.from({ length: chunkCells }, () => []);
   const grassRnd = rng(9091);
-  const grassProps: { x: number; z: number; y: number; scale: number; rotation: number; dry: boolean }[] = [];
-  const flowerSpots: { x: number; z: number; y: number; scale: number; rotation: number }[] = [];
   {
-    // 草丛：3.6 m 网格抖动取样，避开雪线以上、水面、陡坡、路心与寨子。
+    // 草丛：4 m 网格抖动取样，避开雪线以上、水面、陡坡、路心与寨子；密度随档位缩放。
     const GSTEP = 4.0;
     const GR = Math.floor((WORLD_HALF * 2) / GSTEP);
     for (let iz = 0; iz < GR; iz++) {
       for (let ix = 0; ix < GR; ix++) {
         const roll = hash2(ix, iz, 601);
-        if (roll > 0.3) continue;
+        if (roll > 0.3 * grassFrac) continue;
         const x = -WORLD_HALF + (ix + 0.5 + (hash2(ix, iz, 603) - 0.5) * 0.8) * GSTEP;
         const z = -WORLD_HALF + (iz + 0.5 + (hash2(ix, iz, 605) - 0.5) * 0.8) * GSTEP;
         if (Math.abs(x) > WORLD_HALF - 4 || Math.abs(z) > WORLD_HALF - 4) continue;
@@ -931,10 +974,14 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
         if (Math.hypot(x, z + 148) < 16.5) continue;
         if (Math.hypot(x - LAKE.x, z - LAKE.z) < 10) continue;
         const dry = hash2(ix, iz, 609) < 0.24;
-        grassProps.push({ x, z, y: h - 0.03, scale: 0.72 + grassRnd() * 0.75, rotation: grassRnd() * Math.PI * 2, dry });
+        const spot: GrassSpot = { x, z, y: h - 0.03, scale: 0.72 + grassRnd() * 0.75, rotation: grassRnd() * Math.PI * 2, dry };
+        const bucket = grassChunks[chunkIndex(x, z)];
+        if (dry) bucket.dry.push(spot);
+        else bucket.green.push(spot);
       }
     }
-    // 野花：更稀，成小片簇生。
+    // 野花：更稀，成小片簇生；低档每簇少开几朵。
+    const perCell = Math.max(1, Math.round(4 * flowerFrac));
     const FSTEP = 8.4;
     const FR = Math.floor((WORLD_HALF * 2) / FSTEP);
     for (let iz = 0; iz < FR; iz++) {
@@ -946,25 +993,44 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
         if (slopeAt(cx, cz) > 0.66) continue;
         if (pathDistanceAt(cx, cz) < 1.9) continue;
         if (Math.hypot(cx, cz + 148) < 17) continue;
-        for (let k = 0; k < 4; k++) {
+        for (let k = 0; k < perCell; k++) {
           const x = cx + (hash2(ix * 5 + k, iz, 641) - 0.5) * 2.8;
           const z = cz + (hash2(ix, iz * 3 + k, 643) - 0.5) * 2.8;
           if (waterDepthAt(x, z) > 0 || pathDistanceAt(x, z) < 1.5 || heightAt(x, z) > 96) continue;
-          flowerSpots.push({ x, z, y: heightAt(x, z) - 0.02, scale: 0.72 + grassRnd() * 0.55, rotation: grassRnd() * Math.PI * 2 });
+          flowerChunks[chunkIndex(x, z)].push({ x, z, y: heightAt(x, z) - 0.02, scale: 0.72 + grassRnd() * 0.55, rotation: grassRnd() * Math.PI * 2 });
         }
       }
     }
+    // 块内洗牌：运行中降档直接截短 thinInstanceCount，剩下的草在块内仍是均匀的。
+    const shuffle = <T,>(arr: T[], seed: number) => {
+      const r = rng(seed);
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(r() * (i + 1));
+        const t = arr[i];
+        arr[i] = arr[j];
+        arr[j] = t;
+      }
+    };
+    for (let i = 0; i < chunkCells; i++) {
+      shuffle(grassChunks[i].green, 7001 + i);
+      shuffle(grassChunks[i].dry, 7101 + i);
+      shuffle(flowerChunks[i], 7201 + i);
+    }
   }
+
+  // 供运行中降档截短用的草/花网格清单（full = 建时的实例数）。
+  const grassCards: { mesh: Mesh; full: number }[] = [];
+  const flowerCards: { mesh: Mesh; full: number }[] = [];
 
   function plant(props: readonly Prop[]) {
     // 植被按 128 m 分块合并 thin instance：块少了 draw call 明显下降，视锥剔除仍然够用。
-    const VCHUNK = CHUNK;
-    const vCount = Math.ceil((WORLD_HALF * 2) / VCHUNK);
-    for (let cz = 0; cz < vCount; cz++) {
-      for (let cx = 0; cx < vCount; cx++) {
-        const minX = -WORLD_HALF + cx * VCHUNK;
-        const minZ = -WORLD_HALF + cz * VCHUNK;
-        const subset = props.filter((p) => p.x >= minX && p.x < minX + VCHUNK && p.z >= minZ && p.z < minZ + VCHUNK);
+    // 松树/岩石/灌木一次遍历进桶，避免逐块扫全表。
+    const propChunks: Prop[][] = Array.from({ length: chunkCells }, () => []);
+    for (const p of props) propChunks[chunkIndex(p.x, p.z)].push(p);
+    for (let cz = 0; cz < chunkCount; cz++) {
+      for (let cx = 0; cx < chunkCount; cx++) {
+        const idx = cz * chunkCount + cx;
+        const subset = propChunks[idx];
         const pines = subset.filter((p) => p.kind === "pine");
         const rocks = subset.filter((p) => p.kind === "rock");
         const bushes = subset.filter((p) => p.kind === "bush");
@@ -973,15 +1039,21 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
         instances(scene, `rocks-${cx}-${cz}`, rocks, rockTpl);
         instances(scene, `bushes-${cx}-${cz}`, bushes, bushTpl);
         // 草丛与野花（不投影，只接收阴影）。
-        const inChunk = (x: number, z: number) => x >= minX && x < minX + VCHUNK && z >= minZ && z < minZ + VCHUNK;
-        const grassG = grassProps.filter((g) => !g.dry && inChunk(g.x, g.z));
-        const grassD = grassProps.filter((g) => g.dry && inChunk(g.x, g.z));
-        const flowers = flowerSpots.filter((f) => inChunk(f.x, f.z));
-        const gm = instances(scene, `grass-green-${cx}-${cz}`, grassG as unknown as Prop[], grassGreenTpl);
-        const gd = instances(scene, `grass-dry-${cx}-${cz}`, grassD as unknown as Prop[], grassDryTpl);
-        const fm = instances(scene, `flowers-${cx}-${cz}`, flowers as unknown as Prop[], flowerTpl);
-        for (const m of [gm, gd, fm]) {
-          if (m) m.receiveShadows = true;
+        const g = grassChunks[idx];
+        const gm = instances(scene, `grass-green-${cx}-${cz}`, g.green as unknown as Prop[], grassGreenTpl);
+        const gd = instances(scene, `grass-dry-${cx}-${cz}`, g.dry as unknown as Prop[], grassDryTpl);
+        const fm = instances(scene, `flowers-${cx}-${cz}`, flowerChunks[idx] as unknown as Prop[], flowerTpl);
+        if (gm) {
+          gm.receiveShadows = true;
+          grassCards.push({ mesh: gm, full: g.green.length });
+        }
+        if (gd) {
+          gd.receiveShadows = true;
+          grassCards.push({ mesh: gd, full: g.dry.length });
+        }
+        if (fm) {
+          fm.receiveShadows = true;
+          flowerCards.push({ mesh: fm, full: flowerChunks[idx].length });
         }
       }
     }
@@ -990,25 +1062,78 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   }
 
   // —— 后处理：ACES 色调映射 + 轻泛光 + FXAA + 轻微暗角 ——
-  const pipeline = new DefaultRenderingPipeline("cg-pipeline", true, scene, [camera]);
-  pipeline.samples = 1;
-  pipeline.fxaaEnabled = true;
-  pipeline.bloomEnabled = true;
-  pipeline.bloomThreshold = 0.86;
-  pipeline.bloomWeight = 0.22;
-  pipeline.bloomKernel = 36;
-  pipeline.bloomScale = 0.42;
-  pipeline.imageProcessingEnabled = true;
-  const ip = pipeline.imageProcessing;
-  ip.toneMappingEnabled = true;
-  ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-  ip.exposure = 1.18;
-  ip.contrast = 1.12;
-  ip.vignetteEnabled = true;
-  ip.vignetteWeight = 1.15;
-  ip.vignetteStretch = 0.35;
-  ip.vignetteColor = new Color4(0.05, 0.07, 0.11, 0);
-  ip.vignetteBlendMode = ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
+  // 先把全场景色彩参数一次配齐，再以「自动构建关闭」模式建管线、prepare() 一次成瓶：
+  // 逐项设置会反复触发 _buildPipeline / ImageProcessing 参数更新，冷启动时白白多编译 6 份着色器变体。
+  // 低档不建管线（连 DITHER 在内的图像处理 define 都不进材质着色器）；
+  // 中档只留 FXAA + 色调映射 + 暗角；高档再加泛光。
+  const ip = scene.imageProcessingConfiguration;
+  let pipeline: DefaultRenderingPipeline | null = null;
+  let postLevel: PostLevel | "none" = "none";
+
+  function resetImageProcessing() {
+    ip.vignetteEnabled = false;
+    ip.toneMappingEnabled = false;
+    ip.contrast = 1;
+    ip.exposure = 1;
+    ip.colorCurvesEnabled = false;
+    ip.colorGradingEnabled = false;
+    ip.applyByPostProcess = false;
+    ip.isEnabled = false;
+  }
+
+  function setPost(level: PostLevel) {
+    if (level === "off") {
+      if (pipeline) {
+        pipeline.dispose();
+        pipeline = null;
+      }
+      postLevel = "off";
+      resetImageProcessing();
+      return;
+    }
+    if (pipeline && postLevel === level) return;
+    if (pipeline) {
+      pipeline.dispose();
+      pipeline = null;
+    }
+    ip.vignetteEnabled = true;
+    ip.toneMappingEnabled = true;
+    ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+    ip.exposure = 1.18;
+    ip.contrast = 1.12;
+    ip.vignetteWeight = 1.15;
+    ip.vignetteStretch = 0.35;
+    ip.vignetteColor = new Color4(0.05, 0.07, 0.11, 0);
+    ip.vignetteBlendMode = ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
+    ip.isEnabled = true;
+    const p = new DefaultRenderingPipeline("cg-pipeline", true, scene, [camera], false);
+    p.fxaaEnabled = true;
+    p.bloomEnabled = level === "full";
+    if (level === "full") {
+      p.bloomThreshold = 0.86;
+      p.bloomWeight = 0.22;
+      p.bloomKernel = 36;
+      p.bloomScale = 0.42;
+    }
+    p.prepare();
+    pipeline = p;
+    postLevel = level;
+  }
+  setPost(initial.post);
+
+  function applyQuality(config: QualityConfig) {
+    setPost(config.post);
+    if (config.shadows) {
+      ensureShadows();
+      scene.shadowsEnabled = true;
+    } else {
+      scene.shadowsEnabled = false;
+    }
+    const gRatio = grassFrac > 0 ? Math.min(1, config.grass / grassFrac) : 1;
+    for (const c of grassCards) c.mesh.thinInstanceCount = Math.max(1, Math.floor(c.full * gRatio));
+    const fRatio = flowerFrac > 0 ? Math.min(1, config.flowers / flowerFrac) : 1;
+    for (const c of flowerCards) c.mesh.thinInstanceCount = Math.floor(c.full * fRatio);
+  }
 
   scene.activeCamera = camera;
 
@@ -1045,5 +1170,5 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   void water;
   void cloudMats;
 
-  return { sun, update, addCasters, plant };
+  return { sun, update, addCasters, plant, applyQuality };
 }

@@ -151,6 +151,7 @@
 | 四兵器招式 | `scripts/mountain-moves.mjs`（0.0 入仓：真实键鼠切 1–4 兵器各连点 4 次 + 行走位移；原 `probe-moves.mjs` / `probe-game-moves.mjs` 未入仓） | 2026-12-20 headed 1280 × 800 DPR 1 通过：剑 `sword_cut→sword_chop→sword_slash→sword_thrust`、枪 `spear_thrust→spear_lift→spear_sweep→spear_smash`、鞭 `whip_cast→whip_lash→whip_sweep→whip_rise`、弓 `bow_draw→bow_quick→bow_lob→bow_low`，四兵器 `strike` 均 0→1→2→3 且招式名与 `WEAPON_MOVES` 一致；行走 8.115 m / 2.15 模拟秒；16 张关键帧截图存 `D:/opencode_temp/shots/moves-*.png`；零 `pageerror`。旧 16 招逐招美术点评与「固定侧视 42–56 fps」**待复测** |
 | 动作叠加 | `probe-sway.mjs`（**未入仓**） | **待复测**：旧结论（`idle` 传 `time=0.9/2.7` 时 spine/head/双臂随呼吸变化、`gait=0.25` 时 hips/spine 行走摆动、攻击帧传不传 `time` 一致）无脚本可复跑 |
 | 帧率（CG 后） | `scripts/mountain-perf.mjs`（0.0 重写：四场景 30 s + 冷启动 + 负载取证）；旧 `probe-perf.mjs` 未入仓 | 旧读数「共享开发机高负载下约 11–25 fps（山脚 12.7–24.6、山顶 11.1–12.3）」**待复测**（无法复跑，不作现状证据）；新脚本基线见下方 0.0 节，读数带机器负载注记；0.1 才以它判性能门 |
+| 画质档位 | `scripts/mountain-quality-ui.mjs`（0.1 入仓） | 2026-12-20 headed 通过：auto 在本机识别低档 1088 × 612；low/mid/high/auto 逐档点击后 `aria-pressed`、持久化、档位说明、画布尺寸与 `renderer-rebuilt` 标记正确；快速双击 high→low 停在 low 且开始键恢复；auto 档注入慢帧后自动从 high 降档并提示；零 `pageerror` |
 | 渲染冒烟 | `MOUNTAIN_HEADED=1 node scripts/mountain-check.mjs http://127.0.0.1:5392`（2026-12-20 headed 复跑，0 报错） | 通过：16 敌人 / 6 据点 / 1827 道具 / 378 网格，按住 W 移动 8.77 m（模拟 2.68 s），画面方差 16.89（非纯色），单帧 draw call 11,334；另存山顶院内视角与调试全景 `mountain-summit-overview.png`。输出改为 `drawCallsPerFrame`（单帧回落增量）与 `drawCallsCounterTotal`（未重置累计值：601,680），不再把累计值误当每帧 draw call |
 | 湖泊 | `probe-lake4.mjs`（**未入仓**） | **待复测**：旧结论（全周岸线 72/72 可走、入水即游泳、能自行上岸）无脚本可复跑 |
 | 山顶寨专测 | `MOUNTAIN_HEADED=1 node scripts/mountain-summit-check.mjs 3 240` | 探针把玩家摆到南门外 8 m 起跑，一路穿外门 → 外院 → 内门 → 内寨 → 聚义厅前清掉匪首与弓手：215 s CLEARED、零死亡、零报错（每 5 s 打一行状态；headless 下 Chrome 节流 rAF 会假性超时，必须 headed 且 `bringToFront()`） |
@@ -185,7 +186,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 | `scripts/mountain-outpost.mjs` | 1280 × 800，DPR 1 | 通过：外环 r=22 / 内环 r=10.78 南门洞可通行（±5° 门内 `blockedAt=false`），外环墙 14/14、内环墙 14/14 角度被挡；`summit` 营地中心 (0,-148)、半径 32；匪首名「匪首」hp 160/160、`boss=true`、`.enemy-tag.boss` 可见（血条比例 0.982）、`boss-*` 网格 11；小地图 168 px 容器 / 166 px 画布、均值 141.5、亮度方差 46.46；`M` 开图 `mapOpen=true`、世界时间冻结、`Esc` 关闭恢复；0 报错 |
 | `scripts/mountain-check.mjs` | 1024 × 640，DPR 1，headed | 通过：移动 8.77 m / 2.68 模拟秒、方差 16.89、单帧 draw call 11,334、0 报错（详见上表） |
 | `scripts/outpost-shots.mjs` | 1280 × 720 | 6 张 `op-*.png`（aerial / inside-yard / gate-south / oblique-se / west-side / gate-close）重拍，0 报错 |
-| `scripts/mountain-campaign.mjs 4 240`、`mountain-summit-check.mjs 3 240` | headed 1000 × 620 | 0.0 复跑被宿主重启打断（campaign 已清山脚，行至 pine-ambush）；历史通过轨迹见上（清完六据点、山顶匪首 215 s、零报错）。**待 0.1 回归复跑** |
+| `scripts/mountain-campaign.mjs 4 240`、`mountain-summit-check.mjs 3 240` | headed 1000 × 620 | 0.1 回归复跑通过：全山六据点依次清完（山脚/松林/溪谷/断崖/寨门/山顶，共 4 次死亡、零报错，终点 `(-2.8,-157.4)` 在聚义厅前）；山顶专测从南门外 8 m 进外门→内门→厅前 15 s 清掉匪首与弓手（0 死亡、零报错）。此前 0.0 复跑被宿主重启打断，历史通过轨迹见上；headless 下 rAF 会被节流，必须 `MOUNTAIN_HEADED=1` |
 
 **0.0 性能基线**（`MOUNTAIN_HEADED=1 node scripts/mountain-perf.mjs http://127.0.0.1:5392`，`dist/` 静态构建 `5a633a88`，1280 × 720，DPR 1，四场景各 30 s，UTC 18:05–18:11；冷启动 3 次独立 context）。`verdict.pass=false`（高负载 + 窗口遮挡长帧），**不作 0.1 门结论**：
 
@@ -202,12 +203,33 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **0.1 首查热点（诊断，不计入门）**：`src/mountain/outpostModel.ts:100` 的 `Mesh.MergeMeshes(parts, true, true, undefined, false, true)` 把第 7 参 `subdivideWithSubMeshes` 设为 `true`，同材质桶里每个源网格各留一个 subMesh：`outpost-op-pale` 904、`timber` 758、`rope` 691、`thatch` 445、`bark` 406、`stone` 197、`iron` 115、`planks` 97、`plaster` 67、`paper` 29、`gold` 24……全场景 378 网格共 **4,216 subMesh**（`environment.ts:470` 灌木模板同样传 `true`，4 源→4 subMesh）。临时诊断脚本（`D:/opencode_temp/dc-anatomy.mjs`、`submesh-anatomy.mjs`，未入仓）：单帧约 11,340–11,690 draw call；关阴影降到 ~4,030；关后处理 draw 数不变（~11,870）；关 thin-instance 网格 ~11,805。大头是 subMesh 数而非实例数。→ 0.1 先改同材质合并为单 subMesh，再复测。
 
+### 0.1 性能达标（2026-12-20）
+
+**结论**：桌面四场景 30 s 门通过（`verdict.pass=true`）；冷启动 3 次全部 ≤ 2 s 可操作；gzip-6 仍在 1.0 MB 封顶内；零 `pageerror`。**手机中端真机门未验**（0.3 无真机，见下）。共享开发机负载波动很大：通过的这轮最高 76%，另一次同名标准运行在 97% 负载下 `camp-melee` 回落到 p95 33.2 ms / p99 33.5 ms（`D:/opencode_temp/accept2/`，`verdict.pass=false`），作为高负载反例留档，不冒充干净基线。
+
+**环境与构建**：2026-12-20 UTC；`proto/mountain` 提交 `ca3c8b4`（0.1）；系统 Chrome 159 headed，WebGL `ANGLE (Intel, Intel(R) UHD Graphics (0x00008A56) Direct3D11 vs_5_0, D3D11)`，i5-1035G1 / UHD 620 / 8 逻辑核 / 16 GB；视口 1280 × 720、DPR 1；`dist/mountain.html` raw **3,328,632 B**、gzip-6 **838,971 B**（zlib level 6，gzip-9 835,702 B），SHA-256 **`fa5be916e85f1b2b96fb0a7643209381e10d29dc45b925671024af6bc54392ad`**；距 gzip-6 1,048,576 B 封顶余量 209,605 B。`PERF_SECONDS=30 PERF_COLD_RUNS=3 PERF_OUT_DIR=D:/opencode_temp/accept1 node scripts/mountain-perf.mjs http://127.0.0.1:5392`（脚本只收 base URL，自己补 `/mountain.html`）；构建 SHA、负载、DPR、采样时长均由脚本写入 JSON。
+
+| 0.1 标准 30 s 场景 | p50 | p95 | p99 | max | >33.4 ms | fps | draw call/帧 p50 | 活跃网格 | 采样负载 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `foothill-start` 山脚开局 | 16.7 | 16.8 | 16.9 | 33.4 | 0.04% | 59.9 | 113 | 112 | 46→33% |
+| `camp-melee` 寨门混战 | 16.7 | 16.9 | 33.3 | 51.7 | 0.60% | 59.0 | 154 | 159 | 40→48% |
+| `summit-boss` 山顶匪首 | 16.7 | 17.1 | 33.4 | 50.0 | 1.35% | 57.9 | 147 | 153 | 76→56% |
+| `full-map-open` 打开全图 | 16.7 | 16.8 | 17.0 | 17.2 | 0% | 60.0 | —（世界暂停不重画） | 295 | 12→21% |
+
+冷启动（同轮 3 次独立 context，从导航到「按 W 位置真的变了」）：`ready` 791 / 860 / 754 ms，`controllable` **1895 / 1649 / 1445 ms**（门 ≤2000 ms）；`domContentLoaded` 693–788 ms。分阶段诊断（未入仓 `D:/opencode_temp/profile-phases.mjs` + `phases-r5.json`，unminified 构建、低档，负载 23→48%）：解析/求值 ~271 ms、引擎 ~91 ms、环境+其材质 ~299 ms、人物 ~51 ms、开局近处建筑 ~116 ms、首帧 ~244 ms、到可操作 ~465 ms；关闭 UBO 后 ANGLE 首次着色器同步编译从 `bindUniformBlock` ~127 ms 降为普通 uniform 绑定。
+
+**本轮改动**：画质档位低/中/高 + 设备自动选档 + 运行帧率只降不升 + 手动锁定持久化（`localStorage["yicun.mountain.quality"]`，开始页切换就地重建渲染器）；低档关后处理/阴影/点光、草 0.3 花 0.25、渲染倍率 0.85；全图打开时暂停世界且不再每帧重画 3D（原 43 fps → 60 fps）；火苗/火星合批为 thin instance；材质与建筑按可见需要懒建（开局只建山脚近处据点，山顶寨与远处据点走近或调试相机对准才建），画布噪声改半分辨率叠后放大、法线贴图按材质尺寸分级；植被 thin instance 克隆改为直接复制几何；引擎不再重复 `resize()`；地图底色烘焙移出冷启动关键路径。
+
+**档位探针**（`node scripts/mountain-quality-ui.mjs http://127.0.0.1:5392`，0.1 入仓；JSON 在 `D:/opencode_temp/shots/mountain-quality-ui-report.json`）：auto 在本机识别为低档 1088 × 612；逐档点击 low/mid/high/auto 的 `aria-pressed`、本地存储、档位说明、画布分辨率与 `renderer-rebuilt` 标记正确；快速双击 high→low 最终停 low 且 `#start-go` 恢复可点；auto 档把 tier 临时抬到 high 再注入慢帧后触发自动降级（提示「帧率偏低，已自动降到…」）；全程零 `pageerror`。回归探针：`mountain-check.mjs`、`mountain-cg.mjs`（9 机位截图）、`mountain-moves.mjs`、`mountain-touch.mjs`、`outpost-shots.mjs`、`mountain-summit-check.mjs 3 240`（15 s 清匪首、0 死亡）与 `MOUNTAIN_HEADED=1 mountain-campaign.mjs 4 240`（六据点全清、4 次死亡、零报错）均通过；历史 CG 质量读数随本轮贴图优化重拍，图中未见块状噪声或材质缺失。
+
+**未过/未验**：手机中端真机 p95 ≤33.4 ms 无设备可测（0.3 门明确阻塞，CDP 限速只算 CPU 回归）；0.2 判定与物理一致性尚未开始。`vite.profile.config.js` 与 `dist-prof/` 只作诊断，不入库；0.1 未引入第三方素材，G7 预检仍为「无需登记」。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
 - 一次攀爬在 46° 以上陡坡只能上约 4.6 m（体力 100、消耗 16/s），掉下崖必须沿山路绕回。
 - 没有音效、任务、对话；据点清除只有一行 HUD 文本。
-- 性能只在开发机 headed 下短时看过，没做长时间帧率压测；CG 后共享开发机高负载时约 11–25 fps，低端集显或手机端可能需要进一步降阴影/关泛光/减草丛密度。
+- 性能按四场景各 30 s 采样过（0.1 记录），但共享开发机负载波动 12–97%；97% 负载时 `camp-melee` 会回落到 p95 33.2 ms，手机真机未测。
 - 树、岩石、灌木、草丛不投射阴影（只接收建筑/人物阴影），以免阴影通道被 thin instance 拖垮；湖面是单层平面 + 法线流动，没有真实反射与折射；远山是无雾的三层环形剪影，不是真几何。
 - 存档只写 `localStorage`（`yicun.mountain.save.v2`），不涉及后端与回放契约。
 - 望楼不能爬上去，只是地标；匪首和普通敌人在同一套走路/战斗 AI 里，只是更大更能打。

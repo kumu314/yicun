@@ -3,21 +3,21 @@
 // 只负责「看起来像什么」：所有碰撞、据点位置与清剿状态仍来自 outpost.ts / world.ts。
 // 每座建筑都由真实的构造层拼出来：台基、木骨、泥墙、窗棂、门扇、椽子、茅草叠层、
 // 脊木、望楼斜撑与栏杆、火堆三脚架。按材质合并成若干网格（outpost-op-<材质名>）。
-// 火苗、烟、火星、旗幡、竖幅是少量独立动态网格，每帧在 update() 里更新。
+// 旗幡/竖幅是少量独立动态网格，每帧在 update() 里更新；火苗与火星各合批成一张
+// thin instance 平面（每帧重写实例矩阵，整座山只占 2 次绘制），烟柱仍是独立小平面
+// （逐片透明度渐隐，需要单独可见性）。
 
 import { Scene } from "@babylonjs/core/scene";
-import { Vector3, Quaternion } from "@babylonjs/core/Maths/math.vector";
+import { Vector3, Quaternion, Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
-import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
-import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
-import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
-import { CreateTorus } from "@babylonjs/core/Meshes/Builders/torusBuilder";
 import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
-import { CreateLathe } from "@babylonjs/core/Meshes/Builders/latheBuilder";
+import "@babylonjs/core/Meshes/thinInstanceMesh";
+import { Part, makePartBatch, boxPart, cylPart, spherePart, torusPart, lathePart, rawPart } from "./parts.ts";
+import { mark } from "./perf.ts";
 import { PointLight } from "@babylonjs/core/Lights/pointLight";
 import { heightAt } from "./terrain.ts";
 import type { Materials } from "./materials.ts";
@@ -32,11 +32,6 @@ export type Architecture = Readonly<{
 }>;
 
 type Frame = Readonly<{ cx: number; cz: number; rot: number; cos: number; sin: number }>;
-
-type Bucket = {
-  keep(mat: StandardMaterial, mesh: Mesh): Mesh;
-  merge(prefix: string): Mesh[];
-};
 
 type Cloth = {
   mesh: Mesh;
@@ -53,25 +48,35 @@ type Cloth = {
   mode: "hang" | "fly";
 };
 
-type Ember = {
+type Smoke = {
   mesh: Mesh;
-  kind: "flame" | "spark" | "smoke";
   base: Vector3;
   phase: number;
   size: number;
   speed: number;
 };
 
-const X_AXIS = new Vector3(1, 0, 0);
+type EmberItem = {
+  x: number;
+  y: number;
+  z: number;
+  phase: number;
+  size: number;
+  speed: number;
+};
 
-function scaleUV(mesh: Mesh, su: number, sv: number) {
-  const uv = mesh.getVerticesData(VertexBuffer.UVKind);
-  if (!uv) return;
-  for (let i = 0; i < uv.length; i += 2) {
-    uv[i] *= su;
-    uv[i + 1] *= sv;
-  }
-  mesh.setVerticesData(VertexBuffer.UVKind, uv);
+type EmberBatch = {
+  mesh: Mesh;
+  data: Float32Array;
+  items: EmberItem[];
+};
+
+const X_AXIS = new Vector3(1, 0, 0);
+const Y_AXIS = new Vector3(0, 1, 0);
+
+function scaleUV(part: Part, su: number, sv: number) {
+  part.su = su;
+  part.sv = sv;
 }
 
 function frame(cx: number, cz: number, rot: number): Frame {
@@ -82,38 +87,8 @@ function fl(f: Frame, lx: number, lz: number) {
   return { x: f.cx + f.cos * lx + f.sin * lz, z: f.cz - f.sin * lx + f.cos * lz };
 }
 
-function makeBucket(scene: Scene): Bucket {
-  const buckets = new Map<StandardMaterial, Mesh[]>();
-  return {
-    keep(mat, mesh) {
-      mesh.material = mat;
-      mesh.isPickable = false;
-      let list = buckets.get(mat);
-      if (!list) buckets.set(mat, (list = []));
-      list.push(mesh);
-      return mesh;
-    },
-    merge(prefix: string) {
-      const out: Mesh[] = [];
-      for (const [mat, parts] of buckets) {
-        if (!parts.length) continue;
-        const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, true);
-        if (merged) {
-          merged.name = `${prefix}-${mat.name}`;
-          merged.material = mat;
-          merged.isPickable = false;
-          merged.receiveShadows = true;
-          out.push(merged);
-        }
-      }
-      buckets.clear();
-      return out;
-    },
-  };
-}
-
 /** 三角形山墙（XY 平面内，沿 Z 挤出 thickness）。 */
-function triPrism(scene: Scene, name: string, halfBase: number, height: number, thickness: number) {
+function triPrism(halfBase: number, height: number, thickness: number): Part {
   const t = thickness / 2;
   const positions = [
     -halfBase, 0, -t, halfBase, 0, -t, 0, height, -t,
@@ -129,54 +104,50 @@ function triPrism(scene: Scene, name: string, halfBase: number, height: number, 
     1, 2, 5, 1, 5, 4,
     0, 5, 2, 0, 3, 5,
   ];
-  const normals = new Float32Array(positions.length);
-  VertexData.ComputeNormals(positions, indices, normals);
-  const mesh = new Mesh(name, scene);
-  const data = new VertexData();
-  data.positions = positions;
-  data.indices = indices;
-  data.uvs = uvs;
-  data.normals = Array.from(normals);
-  data.applyToMesh(mesh);
-  return mesh;
+  return rawPart(positions, uvs, indices);
 }
 
 /** 朝 +z 的竖直匾额面片（UV 正向，字不镜像）。 */
-function plaqueQuad(scene: Scene, name: string, w: number, h: number, mat: StandardMaterial) {
+function plaqueQuad(w: number, h: number, mat: StandardMaterial): Part {
   const hw = w / 2;
   const hh = h / 2;
-  const mesh = new Mesh(name, scene);
-  const data = new VertexData();
-  data.positions = [-hw, -hh, 0, hw, -hh, 0, -hw, hh, 0, hw, hh, 0];
-  data.uvs = [0, 0, 1, 0, 0, 1, 1, 1];
-  data.normals = [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1];
-  data.indices = [0, 1, 2, 1, 3, 2];
-  data.applyToMesh(mesh);
-  mesh.material = mat;
-  mesh.isPickable = false;
-  return mesh;
+  const part = rawPart(
+    [-hw, -hh, 0, hw, -hh, 0, -hw, hh, 0, hw, hh, 0],
+    [0, 0, 1, 0, 0, 1, 1, 1],
+    [0, 1, 2, 1, 3, 2],
+    [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+  );
+  part.material = mat;
+  return part;
 }
+
+// 布料/烟柱的网格编号跨多次 createArchitecture 调用保持唯一（山顶寨与据点分开懒建）。
+let dynamicSeq = 0;
+
+export type ArchitecturePart = "summit" | "camps";
 
 export function createArchitecture(
   scene: Scene,
   M: Materials,
   camps: readonly CampMark[],
   outpost: Outpost,
+  scope: ArchitecturePart = "summit",
 ): Architecture {
-  const B = makeBucket(scene);
+  const B = makePartBatch(scene);
   const cloths: Cloth[] = [];
-  const embers: Ember[] = [];
+  const smokes: Smoke[] = [];
+  const flameItems: EmberItem[] = [];
+  const sparkItems: EmberItem[] = [];
   const lights: { light: PointLight; base: number; phase: number; speed: number }[] = [];
   const casters: Mesh[] = [];
-  let dynamicCount = 0;
 
   // —— 通用摆放 ——
-  function place(mesh: Mesh, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) {
+  function place(mesh: Part, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) {
     mesh.position.set(x, y, z);
     if (rx || ry || rz) mesh.rotationQuaternion = Quaternion.RotationYawPitchRoll(ry, rx, rz);
   }
 
-  function putF(mesh: Mesh, f: Frame, lx: number, ly: number, lz: number, rx = 0, ry = 0, rz = 0) {
+  function putF(mesh: Part, f: Frame, lx: number, ly: number, lz: number, rx = 0, ry = 0, rz = 0) {
     const p = fl(f, lx, lz);
     mesh.position.set(p.x, ly, p.z);
     const qp = Quaternion.RotationYawPitchRoll(f.rot, 0, 0);
@@ -185,7 +156,7 @@ export function createArchitecture(
   }
 
   function box(w: number, h: number, d: number, uvm = 1.6) {
-    const m = CreateBox("part", { width: w, height: h, depth: d }, scene);
+    const m = boxPart(w, h, d);
     scaleUV(m, Math.max(0.15, w / uvm), Math.max(0.15, h / uvm));
     return m;
   }
@@ -200,36 +171,36 @@ export function createArchitecture(
     return B.keep(mat, m);
   }
   function cylAt(mat: StandardMaterial, dTop: number, dBot: number, h: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, tess = 10, uvm = 1.4) {
-    const m = CreateCylinder("part", { height: h, diameterTop: dTop, diameterBottom: dBot, tessellation: tess }, scene);
+    const m = cylPart(h, dTop, dBot, tess);
     scaleUV(m, Math.max(0.15, (Math.PI * ((dTop + dBot) / 2)) / uvm), Math.max(0.15, h / uvm));
     place(m, x, y, z, rx, ry, rz);
     return B.keep(mat, m);
   }
   function cylF(mat: StandardMaterial, f: Frame, dTop: number, dBot: number, h: number, lx: number, ly: number, lz: number, rx = 0, ry = 0, rz = 0, tess = 10, uvm = 1.4) {
-    const m = CreateCylinder("part", { height: h, diameterTop: dTop, diameterBottom: dBot, tessellation: tess }, scene);
+    const m = cylPart(h, dTop, dBot, tess);
     scaleUV(m, Math.max(0.15, (Math.PI * ((dTop + dBot) / 2)) / uvm), Math.max(0.15, h / uvm));
     putF(m, f, lx, ly, lz, rx, ry, rz);
     return B.keep(mat, m);
   }
   function sphereAt(mat: StandardMaterial, dx: number, dy: number, dz: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, seg = 8) {
-    const m = CreateSphere("part", { diameterX: dx, diameterY: dy, diameterZ: dz, segments: seg }, scene);
+    const m = spherePart(dx, dy, dz, seg);
     scaleUV(m, 1.5, 1.2);
     place(m, x, y, z, rx, ry, rz);
     return B.keep(mat, m);
   }
   function sphereF(mat: StandardMaterial, f: Frame, dx: number, dy: number, dz: number, lx: number, ly: number, lz: number, rx = 0, ry = 0, rz = 0, seg = 8) {
-    const m = CreateSphere("part", { diameterX: dx, diameterY: dy, diameterZ: dz, segments: seg }, scene);
+    const m = spherePart(dx, dy, dz, seg);
     scaleUV(m, 1.5, 1.2);
     putF(m, f, lx, ly, lz, rx, ry, rz);
     return B.keep(mat, m);
   }
   function torusAt(mat: StandardMaterial, diameter: number, thickness: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, tess = 10) {
-    const m = CreateTorus("part", { diameter, thickness, tessellation: tess }, scene);
+    const m = torusPart(diameter, thickness, tess);
     place(m, x, y, z, rx, ry, rz);
     return B.keep(mat, m);
   }
   function torusF(mat: StandardMaterial, f: Frame, diameter: number, thickness: number, lx: number, ly: number, lz: number, rx = 0, ry = 0, rz = 0, tess = 10) {
-    const m = CreateTorus("part", { diameter, thickness, tessellation: tess }, scene);
+    const m = torusPart(diameter, thickness, tess);
     putF(m, f, lx, ly, lz, rx, ry, rz);
     return B.keep(mat, m);
   }
@@ -287,7 +258,7 @@ export function createArchitecture(
     }
     const nrm = new Float32Array(base.length);
     VertexData.ComputeNormals(base, indices, nrm);
-    const mesh = new Mesh(`cloth-${dynamicCount++}`, scene);
+    const mesh = new Mesh(`cloth-${dynamicSeq++}`, scene);
     const data = new VertexData();
     data.positions = Array.from(base);
     data.indices = indices;
@@ -302,16 +273,38 @@ export function createArchitecture(
     return mesh;
   }
 
-  function addBillboard(mat: StandardMaterial, kind: Ember["kind"], size: number, x: number, y: number, z: number, phase: number, speed: number) {
-    const mesh = CreatePlane(`ember-${dynamicCount++}`, { width: 1, height: 1, sideOrientation: Mesh.DOUBLESIDE }, scene);
+  function addBillboard(mat: StandardMaterial, kind: "flame" | "spark" | "smoke", size: number, x: number, y: number, z: number, phase: number, speed: number) {
+    if (kind === "flame") {
+      flameItems.push({ x, y, z, phase, size, speed });
+      return null;
+    }
+    if (kind === "spark") {
+      sparkItems.push({ x, y, z, phase, size, speed });
+      return null;
+    }
+    const mesh = CreatePlane(`ember-${dynamicSeq++}`, { width: 1, height: 1, sideOrientation: Mesh.DOUBLESIDE }, scene);
     mesh.material = mat;
     mesh.position.set(x, y, z);
     mesh.billboardMode = Mesh.BILLBOARDMODE_Y;
     mesh.isPickable = false;
     mesh.scaling.set(size, size, size);
-    if (kind === "smoke") mesh.visibility = 0;
-    embers.push({ mesh, kind, base: new Vector3(x, y, z), phase, size, speed });
+    mesh.visibility = 0;
+    smokes.push({ mesh, base: new Vector3(x, y, z), phase, size, speed });
     return mesh;
+  }
+
+  // 火苗与火星各合批成一张 thin instance 平面：逐帧重写实例矩阵（绕 Y 轴朝向相机），
+  // 整座山从几十个独立小平面降到 2 个网格。烟柱要逐片改透明度，仍保留独立网格。
+  function makeEmberBatch(name: string, mat: StandardMaterial, items: EmberItem[]): EmberBatch | null {
+    if (!items.length) return null;
+    const mesh = CreatePlane(name, { width: 1, height: 1, sideOrientation: Mesh.DOUBLESIDE }, scene);
+    mesh.material = mat;
+    mesh.isPickable = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.doNotSyncBoundingInfo = true;
+    const data = new Float32Array(items.length * 16);
+    mesh.thinInstanceSetBuffer("matrix", data, 16, false);
+    return { mesh, data, items };
   }
 
   function addCampfire(cx: number, cy: number, cz: number, scale = 1) {
@@ -345,7 +338,7 @@ export function createArchitecture(
       const tilt = 0.62 + rng() * 0.2;
       const ox = Math.cos(a) * 0.2 * scale;
       const oz = Math.sin(a) * 0.2 * scale;
-      const log = CreateCylinder("char-log", { height: len, diameterTop: 0.1 * scale, diameterBottom: 0.15 * scale, tessellation: 7 }, scene);
+      const log = cylPart(len, 0.1 * scale, 0.15 * scale, 7);
       scaleUV(log, 1.4, len / 1.0);
       place(log, cx + ox, cy + 0.28 * scale, cz + oz, Math.sin(a) * tilt, rng() * 3, -Math.cos(a) * tilt);
       B.keep(k % 2 === 0 ? M.timber : M.bark, log);
@@ -369,10 +362,22 @@ export function createArchitecture(
     }
   }
 
+  function addCampfireFlamesOnly(x: number, y: number, z: number, scale: number) {
+    for (let k = 0; k < 3; k++) {
+      addBillboard(M.flame, "flame", (0.55 + k * 0.12) * scale, x + (k - 1) * 0.12 * scale, y + (0.32 + k * 0.06) * scale, z + ((k * 7) % 3 - 1) * 0.08 * scale, k * 2.1 + x * 0.13, 0.9 + k * 0.15);
+    }
+    addBillboard(M.smoke, "smoke", 1.0 * scale, x, y + 0.7 * scale, z, x * 0.07 + z * 0.11, 0.16);
+    addBillboard(M.smoke, "smoke", 1.2 * scale, x, y + 0.7 * scale, z, x * 0.09 + z * 0.07 + 0.5, 0.14);
+    for (let k = 0; k < 6; k++) {
+      addBillboard(M.spark, "spark", 0.055 * scale, x, y + 0.45 * scale, z, k / 6 + x * 0.05, 0.4 + (k % 3) * 0.1);
+    }
+  }
+
   // ══════════════════════════════════════════════════════════════
   // 一、山顶寨
   // ══════════════════════════════════════════════════════════════
   const o = outpost;
+  if (scope === "summit") {
   const gatePost = o.radius * Math.sin(o.gateHalf + 0.02);
   const baseL = heightAt(o.x - gatePost, o.gateZ);
   const baseR = heightAt(o.x + gatePost, o.gateZ);
@@ -389,20 +394,20 @@ export function createArchitecture(
       const cx = s.x + sl * (s.h / 2);
       const cy = s.base + cl * (s.h / 2) - 0.05;
       // 圆木：八棱、下粗上细，带轻微倾斜。
-      const log = CreateCylinder("stake", { height: s.h, diameterTop: 0.17, diameterBottom: 0.25, tessellation: 8 }, scene);
+      const log = cylPart(s.h, 0.17, 0.25, 8);
       scaleUV(log, 1.2, s.h / 1.3);
       place(log, cx, cy, s.z, 0, s.rot, s.lean);
       B.keep(M.bark, log);
       // 削尖的浅色新木尖。
       const topX = s.x - sl * s.h;
       const topY = s.base + cl * s.h - 0.05;
-      const tip = CreateCylinder("stake-tip", { height: 0.4, diameterTop: 0.015, diameterBottom: 0.2, tessellation: 8 }, scene);
+      const tip = cylPart(0.4, 0.015, 0.2, 8);
       scaleUV(tip, 0.8, 0.6);
       place(tip, topX - sl * 0.17, topY + cl * 0.17, s.z, 0, s.rot, s.lean);
       B.keep(M.pale, tip);
       // 两道麻绳箍。
       for (const frac of [0.34, 0.72]) {
-        const ring = CreateTorus("stake-rope", { diameter: 0.24 - frac * 0.03, thickness: 0.038, tessellation: 8 }, scene);
+        const ring = torusPart(0.24 - frac * 0.03, 0.038, 8);
         place(ring, s.x - sl * s.h * frac * 1.02, s.base + cl * s.h * frac, s.z, 0, 0, s.lean);
         B.keep(M.rope, ring);
       }
@@ -447,16 +452,16 @@ export function createArchitecture(
       const h = s.h;
       const cx = s.x + Math.sin(s.lean) * (h / 2);
       const cy = s.base + Math.cos(s.lean) * (h / 2) - 0.05;
-      const log = CreateCylinder("inner-stake", { height: h, diameterTop: 0.14, diameterBottom: 0.2, tessellation: 8 }, scene);
+      const log = cylPart(h, 0.14, 0.2, 8);
       scaleUV(log, 1.0, h / 1.2);
       place(log, cx, cy, s.z, 0, s.rot, s.lean);
       B.keep(M.bark, log);
       const tipY = s.base + Math.cos(s.lean) * h - 0.05;
-      const tip = CreateCylinder("inner-stake-tip", { height: 0.3, diameterTop: 0.012, diameterBottom: 0.16, tessellation: 8 }, scene);
+      const tip = cylPart(0.3, 0.012, 0.16, 8);
       place(tip, s.x - Math.sin(s.lean) * (h + 0.13), tipY + 0.12, s.z, 0, s.rot, s.lean);
       B.keep(M.pale, tip);
       for (const frac of [0.38, 0.76]) {
-        const ring = CreateTorus("inner-rope", { diameter: 0.2, thickness: 0.03, tessellation: 8 }, scene);
+        const ring = torusPart(0.2, 0.03, 8);
         place(ring, s.x - Math.sin(s.lean) * h * frac, s.base + Math.cos(s.lean) * h * frac, s.z, 0, 0, s.lean);
         B.keep(M.rope, ring);
       }
@@ -479,6 +484,7 @@ export function createArchitecture(
     }
   }
 
+  mark("arch-walls");
   // 2) 寨门：石础大柱、三层横梁、翘角茅顶、匾额、门扇、竖幅、灯笼。
   {
     for (const side of [-1, 1]) {
@@ -489,7 +495,7 @@ export function createArchitecture(
       cylAt(M.stone, 1.0, 1.18, 0.5, px, base + 0.2, o.gateZ, 0, 0, 0, 12, 1.2);
       boxAt(M.stone, 1.25, 0.16, 1.25, px, base + 0.48, o.gateZ, 0, side * 0.06, 0, 1.2);
       // 大圆木柱。
-      const post = CreateCylinder("gate-post", { height: postH, diameterTop: 0.42, diameterBottom: 0.54, tessellation: 12 }, scene);
+      const post = cylPart(postH, 0.42, 0.54, 12);
       scaleUV(post, (Math.PI * 0.48) / 1.2, postH / 1.3);
       place(post, px, base + postH / 2, o.gateZ);
       B.keep(M.bark, post);
@@ -500,7 +506,7 @@ export function createArchitecture(
         [3.55, M.iron, 0.54, 0.065],
         [gateTop - 0.35, M.iron, 0.5, 0.07],
       ] as const) {
-        const ring = CreateTorus("post-ring", { diameter: dia, thickness: th, tessellation: 14 }, scene);
+        const ring = torusPart(dia, th, 14);
         place(ring, px, base + hy, o.gateZ);
         B.keep(mat, ring);
       }
@@ -543,7 +549,7 @@ export function createArchitecture(
       }
     }
     // 屋脊圆木 + 两端翘起。
-    const ridge = CreateCylinder("gate-ridge", { height: roofHalfW * 2 + 0.3, diameter: 0.34, tessellation: 8 }, scene);
+    const ridge = cylPart(roofHalfW * 2 + 0.3, 0.34, 0.34, 8);
     place(ridge, o.x, ridgeY + 0.06, o.gateZ, 0, 0, Math.PI / 2);
     B.keep(M.bark, ridge);
     for (const side of [-1, 1]) {
@@ -552,8 +558,9 @@ export function createArchitecture(
     }
     // 匾额：木托 + 金框 + 字面。
     boxAt(M.timber, 2.3, 0.86, 0.12, o.x, gateTop + 0.47, o.gateZ + 0.29, 0, 0, 0, 1.4);
-    const plaque = plaqueQuad(scene, "gate-plaque", 2.06, 0.74, M.plaque);
+    const plaque = plaqueQuad(2.06, 0.74, M.plaque);
     plaque.position.set(o.x, gateTop + 0.47, o.gateZ + 0.36);
+    B.keep(M.plaque, plaque);
     // 门扇：向寨内半开，每扇五块竖板 + 铁箍 + 门环 + 斜撑。
     const doorW = gatePost - 0.62;
     const doorH = gateTop - 0.65 - Math.min(baseL, baseR);
@@ -607,7 +614,7 @@ export function createArchitecture(
     const lx = o.x + 1.4;
     const ly = gateTop - 0.55;
     cylAt(M.rope, 0.03, 0.03, 0.55, lx, ly - 0.28, o.gateZ + 0.5, 0, 0, 0, 5);
-    const lamp = CreateSphere("gate-lamp", { diameterX: 0.36, diameterY: 0.44, diameterZ: 0.36, segments: 10 }, scene);
+    const lamp = spherePart(0.36, 0.44, 0.36, 10);
     scaleUV(lamp, 1, 1);
     place(lamp, lx, ly - 0.72, o.gateZ + 0.5);
     B.keep(M.paper, lamp);
@@ -633,11 +640,11 @@ export function createArchitecture(
       const base = side < 0 ? il : ir;
       cylAt(M.stone, 0.74, 0.88, 0.42, px, base + 0.18, iz, 0, 0, 0, 10, 1.1);
       const h = itop + 0.4 - base;
-      const post = CreateCylinder("inner-gate-post", { height: h, diameterTop: 0.34, diameterBottom: 0.44, tessellation: 10 }, scene);
+      const post = cylPart(h, 0.34, 0.44, 10);
       place(post, px, base + h / 2, iz);
       B.keep(M.bark, post);
       for (const hy of [1.1, 2.2]) {
-        const ring = CreateTorus("inner-gate-ring", { diameter: 0.46, thickness: 0.055, tessellation: 10 }, scene);
+        const ring = torusPart(0.46, 0.055, 10);
         place(ring, px, base + hy, iz);
         B.keep(M.rope, ring);
       }
@@ -651,7 +658,7 @@ export function createArchitecture(
         beam(M.pale, o.x + k * (ip / 2.1), itop + 0.9, iz + sz * 0.05, o.x + k * (ip / 2.1), itop - 0.2, iz + sz * 1.15, 0.06, 0.075);
       }
     }
-    const ridge = CreateCylinder("inner-gate-ridge", { height: iRoofHalf * 2 + 0.3, diameter: 0.24, tessellation: 8 }, scene);
+    const ridge = cylPart(iRoofHalf * 2 + 0.3, 0.24, 0.24, 8);
     place(ridge, o.x, itop + 0.92, iz, 0, 0, Math.PI / 2);
     B.keep(M.bark, ridge);
     const innerFlag = M.banner("summit-inner-gate", "#8c1f1a", "#e0b64e", "义", "flame", 256, 320);
@@ -659,6 +666,7 @@ export function createArchitecture(
     boxAt(M.stone, ip * 2 - 0.5, 0.08, 0.5, o.x, ibase + 0.01, iz + 0.2, 0, 0, 0, 1.2);
   }
 
+  mark("arch-gate");
   // 3) 三间茅屋。
   function buildHut(h: Hut, idx: number) {
     const f = frame(h.x, h.z, h.rot);
@@ -794,7 +802,7 @@ export function createArchitecture(
       }
     }
     // 圆草脊。
-    const ridge = CreateCylinder("hut-ridge", { height: overX + 0.1, diameter: 0.44, tessellation: 9 }, scene);
+    const ridge = cylPart(overX + 0.1, 0.44, 0.44, 9);
     scaleUV(ridge, 1.4, (overX + 0.1) / 1.3);
     putF(ridge, f, 0, ridgeY + 0.14, 0, 0, 0, Math.PI / 2);
     B.keep(M.thatch, ridge);
@@ -808,7 +816,7 @@ export function createArchitecture(
     }
     // 山墙三角（泥墙填充 + 木压条）。
     for (const sx of [-1, 1] as const) {
-      const gable = triPrism(scene, "gable", d / 2 + 0.02, rise, 0.13);
+      const gable = triPrism(d / 2 + 0.02, rise, 0.13);
       scaleUV(gable, (d / 2 + 0.02) / 0.9, rise / 0.9);
       putF(gable, f, sx * (w / 2 - 0.01), wallTop - 0.03, 0, 0, Math.PI / 2, 0);
       B.keep(M.plaster, gable);
@@ -819,7 +827,7 @@ export function createArchitecture(
     // 门口挂的小灯笼（暖色，不额外占点光源）。
     const lampP = fl(f, 0.92, d / 2 + 0.62);
     cylF(M.rope, f, 0.02, 0.02, 0.34, 0.92, wallTop - 0.06, d / 2 + 0.62, 0, 0, 0, 5);
-    const lamp = CreateSphere("hut-lamp", { diameterX: 0.25, diameterY: 0.32, diameterZ: 0.25, segments: 8 }, scene);
+    const lamp = spherePart(0.25, 0.32, 0.25, 8);
     place(lamp, lampP.x, wallTop - 0.4, lampP.z);
     B.keep(M.paper, lamp);
     cylF(M.timber, f, 0.18, 0.12, 0.05, 0.92, wallTop - 0.58, d / 2 + 0.62, 0, 0, 0, 6);
@@ -832,7 +840,7 @@ export function createArchitecture(
         for (let k = 0; k < 4 - row; k++) {
           const lx = -1.2 + row * 0.13 + k * 0.19;
           const ly = padTop + 0.56 + row * 0.17;
-          const log = CreateCylinder("firewood", { height: 0.72, diameter: 0.16, tessellation: 6 }, scene);
+          const log = cylPart(0.72, 0.16, 0.16, 6);
           scaleUV(log, 0.8, 0.6);
           putF(log, f, lx, ly, -d / 2 - 0.28, Math.PI / 2, 0.08, 0.08);
           B.keep(row === 1 ? M.pale : M.bark, log);
@@ -844,7 +852,7 @@ export function createArchitecture(
     } else if (idx === 1) {
       // 木桶 + 陶罐。
       const barrelShape = [new Vector3(0.22, 0, 0), new Vector3(0.29, 0.2, 0), new Vector3(0.32, 0.45, 0), new Vector3(0.29, 0.7, 0), new Vector3(0.22, 0.86, 0)];
-      const barrel = CreateLathe("barrel", { shape: barrelShape, tessellation: 10, cap: Mesh.CAP_ALL }, scene);
+      const barrel = lathePart(barrelShape, 10);
       const bp = fl(f, 1.25, -d / 2 - 0.35);
       putF(barrel, f, 1.25, heightAt(bp.x, bp.z), -d / 2 - 0.35);
       B.keep(M.planks, barrel);
@@ -852,7 +860,7 @@ export function createArchitecture(
       torusF(M.iron, f, 0.64, 0.045, 1.25, heightAt(bp.x, bp.z) + 0.64, -d / 2 - 0.35, 0, 0, 0, 12);
       const jarP = fl(f, 0.72, d / 2 + 0.4);
       const jy = heightAt(jarP.x, jarP.z);
-      const jar = CreateSphere("jar", { diameterX: 0.48, diameterY: 0.62, diameterZ: 0.48, segments: 10 }, scene);
+      const jar = spherePart(0.48, 0.62, 0.48, 10);
       place(jar, jarP.x, jy + 0.28, jarP.z);
       B.keep(M.plaster, jar);
       cylAt(M.plaster, 0.2, 0.26, 0.14, jarP.x, jy + 0.58, jarP.z, 0, 0, 0, 8);
@@ -993,7 +1001,7 @@ export function createArchitecture(
         beamF(M.pale, f, rx, ridgeY + 0.02, 0, rx, eaveY - 0.03, sz * (roofHalf + 0.12), 0.075, 0.085);
       }
     }
-    const ridge = CreateCylinder("annex-ridge", { height: overX + 0.12, diameter: isHall ? 0.5 : 0.4, tessellation: 9 }, scene);
+    const ridge = cylPart(overX + 0.12, isHall ? 0.5 : 0.4, isHall ? 0.5 : 0.4, 9);
     putF(ridge, f, 0, ridgeY + 0.15, 0, 0, 0, Math.PI / 2);
     B.keep(M.thatch, ridge);
     for (const sx of [-1, 1]) {
@@ -1004,9 +1012,10 @@ export function createArchitecture(
     if (isHall) {
       boxAt(M.timber, 2.5, 0.95, 0.12, a.x + Math.sin(a.rot) * (halfD + 0.15), wallTop - 0.5, a.z + Math.cos(a.rot) * (halfD + 0.15), 0, a.rot, 0, 1.4);
       const plaqueP = fl(f, 0, halfD + 0.28);
-      const hallPlaque = plaqueQuad(scene, "hall-plaque", 2.24, 0.78, M.plaque);
+      const hallPlaque = plaqueQuad(2.24, 0.78, M.plaque);
       hallPlaque.position.set(plaqueP.x, wallTop - 0.5, plaqueP.z);
       hallPlaque.rotation.y = a.rot;
+      B.keep(M.plaque, hallPlaque);
       const hallFlag = M.banner("summit-hall", "#8c1f1a", "#e0b64e", "聚义", "mountain", 320, 448);
       for (const sx of [-1, 1]) {
         const pp = fl(f, sx * (halfW + 0.5), halfD + 0.2);
@@ -1014,7 +1023,7 @@ export function createArchitecture(
       }
       for (const sx of [-1, 1]) {
         const pp = fl(f, sx * (halfW - 0.3), halfD + 0.85);
-        const lamp = CreateSphere("hall-lamp", { diameterX: 0.34, diameterY: 0.42, diameterZ: 0.34, segments: 9 }, scene);
+        const lamp = spherePart(0.34, 0.42, 0.34, 9);
         place(lamp, pp.x, wallTop - 0.65, pp.z);
         B.keep(M.paper, lamp);
       }
@@ -1049,7 +1058,7 @@ export function createArchitecture(
       for (let k = 0; k < 3; k++) {
         const p = prop(-1.4 + k * 1.4, halfD + 0.75);
         const gy = heightAt(p.x, p.z);
-        const barrel = CreateLathe("barrel", { shape: barrelShape, tessellation: 10, cap: Mesh.CAP_ALL }, scene);
+        const barrel = lathePart(barrelShape, 10);
         place(barrel, p.x, gy, p.z);
         B.keep(M.planks, barrel);
         torusAt(M.iron, 0.66, 0.045, p.x, gy + 0.24, p.z, 0, 0, 0, 12);
@@ -1061,6 +1070,7 @@ export function createArchitecture(
 
   o.huts.forEach(buildHut);
 
+  mark("arch-huts");
   // 4) 望楼。
   {
     const tw = o.tower;
@@ -1074,12 +1084,12 @@ export function createArchitecture(
         const gy = heightAt(x, z) - 0.4;
         cylAt(M.stone, 0.82, 0.95, 0.55, x, gy + 0.32, z, 0, 0, 0, 9, 1.1);
         const legH = roofTop - gy;
-        const leg = CreateCylinder("tower-leg", { height: legH, diameterTop: 0.24, diameterBottom: 0.34, tessellation: 9 }, scene);
+        const leg = cylPart(legH, 0.24, 0.34, 9);
         scaleUV(leg, 0.9, legH / 1.25);
         place(leg, x, gy + legH / 2, z);
         B.keep(M.bark, leg);
         for (const hy of [tw.base + 1.72, tw.deck - 0.45]) {
-          const ring = CreateTorus("tower-rope", { diameter: 0.36 - (hy - tw.base) * 0.02, thickness: 0.055, tessellation: 10 }, scene);
+          const ring = torusPart(0.36 - (hy - tw.base) * 0.02, 0.055, 10);
           place(ring, x, hy, z);
           B.keep(M.rope, ring);
         }
@@ -1186,16 +1196,7 @@ export function createArchitecture(
       const e = addVert(tw.x, apexY, tw.z, uRep * 0.3, 0.78);
       indices.push(a, b, d, a, d, c, c, d, e);
     }
-    const roof = new Mesh("tower-roof", scene);
-    const rdata = new VertexData();
-    rdata.positions = positions;
-    rdata.uvs = uvs;
-    rdata.indices = indices;
-    const nrm = new Float32Array(positions.length);
-    VertexData.ComputeNormals(positions, indices, nrm);
-    rdata.normals = Array.from(nrm);
-    rdata.applyToMesh(roof);
-    B.keep(M.thatch, roof);
+    B.keep(M.thatch, rawPart(positions, uvs, indices));
     // 檐口草穗与角梁。
     for (let k = 0; k < 4; k++) {
       const th = (k / 4) * Math.PI * 2;
@@ -1228,11 +1229,11 @@ export function createArchitecture(
     // 檐下铜锣。
     const gongP = fl(frame(tw.x, tw.z, 0), railHalf, -railHalf);
     cylAt(M.rope, 0.025, 0.025, 0.5, gongP.x, tw.deck + 1.85, gongP.z, 0, 0, 0, 5);
-    const gong = CreateCylinder("gong", { height: 0.07, diameter: 0.62, tessellation: 14 }, scene);
+    const gong = cylPart(0.07, 0.62, 0.62, 14);
     place(gong, gongP.x, tw.deck + 1.5, gongP.z, Math.PI / 2, 0.3, 0);
     B.keep(M.gold, gong);
     // 楼上一盏灯笼 + 院落的暖光。
-    const lamp = CreateSphere("tower-lamp", { diameterX: 0.3, diameterY: 0.38, diameterZ: 0.3, segments: 9 }, scene);
+    const lamp = spherePart(0.3, 0.38, 0.3, 9);
     place(lamp, tw.x + railHalf - 0.05, tw.deck + 1.72, tw.z + railHalf - 0.05);
     B.keep(M.paper, lamp);
     cylAt(M.timber, 0.2, 0.13, 0.05, tw.x + railHalf - 0.05, tw.deck + 1.47, tw.z + railHalf - 0.05, 0, 0, 0, 8);
@@ -1259,7 +1260,7 @@ export function createArchitecture(
       }
       torusAt(M.rope, 0.32, 0.05, fire.x, apexY - 0.12, fire.z, 0, 0, 0, 10);
       cylAt(M.rope, 0.025, 0.025, 0.52, fire.x, apexY - 0.42, fire.z, 0, 0, 0, 5);
-      const pot = CreateSphere("pot", { diameterX: 0.5, diameterY: 0.36, diameterZ: 0.5, segments: 10 }, scene);
+      const pot = spherePart(0.5, 0.36, 0.5, 10);
       place(pot, fire.x, apexY - 0.76, fire.z);
       B.keep(M.iron, pot);
       torusAt(M.iron, 0.48, 0.05, fire.x, apexY - 0.62, fire.z, 0, 0, 0, 12);
@@ -1267,7 +1268,7 @@ export function createArchitecture(
       for (let k = 0; k < 4; k++) {
         const lx = fire.x + 1.15 + (k % 2) * 0.2;
         const lz = fire.z - 0.3 + Math.floor(k / 2) * 0.2;
-        const log = CreateCylinder("logs", { height: 0.8, diameter: 0.16, tessellation: 6 }, scene);
+        const log = cylPart(0.8, 0.16, 0.16, 6);
         scaleUV(log, 0.8, 0.6);
         place(log, lx, heightAt(lx, lz) + 0.12 + (k > 1 ? 0.15 : 0), lz, Math.PI / 2, 0.4 + k * 0.15, 0);
         B.keep(M.bark, log);
@@ -1323,7 +1324,7 @@ export function createArchitecture(
       beam(M.pale, p0.x, baseY, p0.z, p1.x, topY, p1.z, 0.05, 0.05, 1.2);
       // 枪头。
       const tipBase = fl(rf, lx, -0.28 - 0.0);
-      const head = CreateCylinder("spear-head", { height: 0.32, diameterTop: 0.0, diameterBottom: 0.1, tessellation: 6 }, scene);
+      const head = cylPart(0.32, 0.0, 0.1, 6);
       place(head, tipBase.x, topY + 0.15, tipBase.z, 0.1, 0, 0);
       B.keep(M.iron, head);
       cylAt(M.ember, 0.11, 0.03, 0.18, tipBase.x, topY - 0.06, tipBase.z, 0.1, 0, 0, 7, 1.0);
@@ -1333,7 +1334,7 @@ export function createArchitecture(
     for (let k = 0; k < 2; k++) {
       const p = fl(rf, k === 0 ? -1.45 : 1.45, 0.2);
       const gy = heightAt(p.x, p.z);
-      const shield = CreateCylinder("shield", { height: 0.07, diameter: 0.72, tessellation: 16 }, scene);
+      const shield = cylPart(0.07, 0.72, 0.72, 16);
       place(shield, p.x, gy + 0.35, p.z, Math.PI / 2 - 0.22, rf.rot + (k === 0 ? -0.3 : 0.3), 0);
       B.keep(M.planks, shield);
       sphereAt(M.iron, 0.2, 0.12, 0.2, p.x, gy + 0.36, p.z + 0.04, 0, 0, 0, 8);
@@ -1342,7 +1343,7 @@ export function createArchitecture(
     const barrelShape = [new Vector3(0.24, 0, 0), new Vector3(0.32, 0.24, 0), new Vector3(0.35, 0.52, 0), new Vector3(0.31, 0.8, 0), new Vector3(0.24, 0.98, 0)];
     for (const spot of [{ x: o.x + 9.2, z: o.z + 5.6 }, { x: o.x - 9.6, z: o.z - 5.2 }]) {
       const gy = heightAt(spot.x, spot.z);
-      const barrel = CreateLathe("barrel", { shape: barrelShape, tessellation: 10, cap: Mesh.CAP_ALL }, scene);
+      const barrel = lathePart(barrelShape, 10);
       place(barrel, spot.x, gy, spot.z);
       B.keep(M.planks, barrel);
       torusAt(M.iron, 0.66, 0.045, spot.x, gy + 0.24, spot.z, 0, 0, 0, 12);
@@ -1391,16 +1392,10 @@ export function createArchitecture(
       const az = tw.z + Math.sin(a) * eave;
       const bx = tw.x + Math.cos(b) * eave;
       const bz = tw.z + Math.sin(b) * eave;
-      const roof = new Mesh("corner-roof", scene);
-      const vd = new VertexData();
-      vd.positions = [ax, roofTop, az, bx, roofTop, bz, tw.x, apex, tw.z];
-      vd.uvs = [0, 0, 1, 0, 0.5, 1];
-      vd.indices = [0, 1, 2];
-      const nn = new Float32Array(9);
-      VertexData.ComputeNormals(vd.positions, vd.indices, nn);
-      vd.normals = Array.from(nn);
-      vd.applyToMesh(roof);
-      B.keep(M.thatch, roof);
+      B.keep(
+        M.thatch,
+        rawPart([ax, roofTop, az, bx, roofTop, bz, tw.x, apex, tw.z], [0, 0, 1, 0, 0.5, 1], [0, 1, 2]),
+      );
       beam(M.pale, ax, roofTop + 0.05, az, bx, roofTop + 0.05, bz, 0.1, 0.1);
     }
     sphereAt(M.gold, 0.26, 0.32, 0.26, tw.x, apex + 0.14, tw.z, 0, 0, 0, 8);
@@ -1409,12 +1404,13 @@ export function createArchitecture(
   }
   o.cornerTowers.forEach(buildCornerTower);
 
+  mark("arch-cornertowers");
   // 7) 寨墙旗杆：石础、原木杆、铜顶、三角旗。
   {
     const flagMat = M.banner("summit-wall-flag", "#8c1f1a", "#e0b64e", "寨", "mountain", 256, 320);
     o.flagpoles.forEach((fp, i) => {
       cylAt(M.stone, 0.62, 0.78, 0.44, fp.x, fp.y + 0.18, fp.z, 0, 0, 0, 9, 1.1);
-      const pole = CreateCylinder("wall-flag-pole", { height: fp.h, diameterTop: 0.08, diameterBottom: 0.14, tessellation: 8 }, scene);
+      const pole = cylPart(fp.h, 0.08, 0.14, 8);
       place(pole, fp.x, fp.y + 0.3 + fp.h / 2, fp.z);
       B.keep(M.bark, pole);
       sphereAt(M.gold, 0.16, 0.2, 0.16, fp.x, fp.y + fp.h + 0.4, fp.z, 0, 0, 0, 8);
@@ -1423,6 +1419,7 @@ export function createArchitecture(
     });
   }
 
+  mark("arch-flagpoles");
   // 8) 石阶与校场：把外门、内门、聚义厅串成一条轴线。
   {
     const z0 = o.gateZ - 1.2;
@@ -1462,8 +1459,12 @@ export function createArchitecture(
     }
   }
 
+  mark("arch-merge1-in");
   casters.push(...B.merge("outpost-op"));
+  mark("arch-merge1-out");
+  }
 
+  if (scope === "camps") {
   // ══════════════════════════════════════════════════════════════
   // 二、其余五个据点：雕花旗杆 + 旗幡 + 铁火盆
   // ══════════════════════════════════════════════════════════════
@@ -1506,17 +1507,6 @@ export function createArchitecture(
     addCampfireFlamesOnly(bx, bg + 1.05, bz, 0.75);
   }
 
-  function addCampfireFlamesOnly(x: number, y: number, z: number, scale: number) {
-    for (let k = 0; k < 3; k++) {
-      addBillboard(M.flame, "flame", (0.55 + k * 0.12) * scale, x + (k - 1) * 0.12 * scale, y + (0.32 + k * 0.06) * scale, z + ((k * 7) % 3 - 1) * 0.08 * scale, k * 2.1 + x * 0.13, 0.9 + k * 0.15);
-    }
-    addBillboard(M.smoke, "smoke", 1.0 * scale, x, y + 0.7 * scale, z, x * 0.07 + z * 0.11, 0.16);
-    addBillboard(M.smoke, "smoke", 1.2 * scale, x, y + 0.7 * scale, z, x * 0.09 + z * 0.07 + 0.5, 0.14);
-    for (let k = 0; k < 6; k++) {
-      addBillboard(M.spark, "spark", 0.055 * scale, x, y + 0.45 * scale, z, k / 6 + x * 0.05, 0.4 + (k % 3) * 0.1);
-    }
-  }
-
   // 寨门据点（半山腰的栅寨）：大一些的木栅门楼 + 侧翼短栅 + 竖幅。
   {
     const gate = camps.find((c) => c.id === "stockade");
@@ -1553,7 +1543,7 @@ export function createArchitecture(
           beam(M.pale, rx, ridgeY - 0.02, gz + sz * 0.1, rx, ridgeY - 0.92, gz + sz * 1.05, 0.07, 0.08);
         }
       }
-      const ridge = CreateCylinder("stockade-ridge", { height: postX * 2 + 2.6, diameter: 0.26, tessellation: 8 }, scene);
+      const ridge = cylPart(postX * 2 + 2.6, 0.26, 0.26, 8);
       place(ridge, gate.x, ridgeY + 0.02, gz, 0, 0, Math.PI / 2);
       B.keep(M.bark, ridge);
       const style = FLAG_STYLE.stockade;
@@ -1566,7 +1556,54 @@ export function createArchitecture(
     }
   }
 
-  casters.push(...B.merge("camp-cg"));
+  mark("arch-merge2-in");
+  casters.push(...B.merge(`camp-cg-${camps.map((c) => c.id).join("-")}`));
+  mark("arch-merge2-out");
+  }
+
+  // 火苗/火星合批（在本次要建的营火摆完之后建，实例数一次定好）。
+  // 山顶寨与各据点分批懒建，网格名带上所属批次避免重名。
+  const batchTag = scope === "summit" ? "summit" : camps.map((c) => c.id).join("-");
+  const flameBatch = makeEmberBatch(`ember-flames-${batchTag}`, M.flame, flameItems);
+  const sparkBatch = makeEmberBatch(`ember-sparks-${batchTag}`, M.spark, sparkItems);
+  const emberScale = new Vector3();
+  const emberQuat = new Quaternion();
+  const emberPos = new Vector3();
+  const emberMat = new Matrix();
+
+  function updateEmberBatch(batch: EmberBatch, kind: "flame" | "spark", time: number, camX: number, camZ: number) {
+    const { items, data } = batch;
+    for (let i = 0; i < items.length; i++) {
+      const e = items[i];
+      let px = e.x;
+      let py = e.y;
+      let pz = e.z;
+      let sx = e.size;
+      let sy = e.size;
+      let sz = e.size;
+      if (kind === "flame") {
+        sx *= 0.92 + 0.14 * Math.sin(time * 9.4 * e.speed + e.phase);
+        sy *= 0.96 + 0.18 * Math.sin(time * 12.1 * e.speed + e.phase * 1.7) + 0.05 * Math.sin(time * 19 * e.speed + e.phase);
+        px += Math.sin(time * 5.1 + e.phase) * 0.03;
+        py += Math.sin(time * 7.3 + e.phase) * 0.045;
+        pz += Math.cos(time * 4.4 + e.phase) * 0.03;
+      } else {
+        const cyc = (time * e.speed + e.phase) % 1;
+        const drift = Math.sin(cyc * 6 + e.phase * 9) * 0.28;
+        px += drift * cyc;
+        py += cyc * 2.1;
+        pz += Math.cos(cyc * 5 + e.phase * 7) * 0.25 * cyc;
+        const s = cyc < 0.9 ? e.size * (1 - cyc * 0.75) * (0.6 + 0.4 * Math.sin(time * 20 + e.phase * 11)) : 0;
+        sx = sy = sz = s;
+      }
+      Quaternion.RotationAxisToRef(Y_AXIS, Math.atan2(camX - px, camZ - pz), emberQuat);
+      emberScale.set(sx, sy, sz);
+      emberPos.set(px, py, pz);
+      Matrix.ComposeToRef(emberScale, emberQuat, emberPos, emberMat);
+      emberMat.copyToArray(data, i * 16);
+    }
+    batch.mesh.thinInstanceBufferUpdated("matrix");
+  }
 
   // —— 每帧更新 ——
   function update(time: number, _dt: number) {
@@ -1597,28 +1634,19 @@ export function createArchitecture(
       VertexData.ComputeNormals(pos, c.indices, c.nrm);
       c.mesh.updateVerticesData(VertexBuffer.NormalKind, c.nrm);
     }
-    // 火苗、火星、烟。
-    for (const e of embers) {
-      if (e.kind === "flame") {
-        const sx = 0.92 + 0.14 * Math.sin(time * 9.4 * e.speed + e.phase);
-        const sy = 0.96 + 0.18 * Math.sin(time * 12.1 * e.speed + e.phase * 1.7) + 0.05 * Math.sin(time * 19 * e.speed + e.phase);
-        e.mesh.scaling.set(e.size * sx, e.size * sy, e.size);
-        e.mesh.position.set(e.base.x + Math.sin(time * 5.1 + e.phase) * 0.03, e.base.y + Math.sin(time * 7.3 + e.phase) * 0.045, e.base.z + Math.cos(time * 4.4 + e.phase) * 0.03);
-      } else if (e.kind === "spark") {
-        const cyc = (time * e.speed + e.phase) % 1;
-        const drift = Math.sin(cyc * 6 + e.phase * 9) * 0.28;
-        e.mesh.position.set(e.base.x + drift * cyc, e.base.y + cyc * 2.1, e.base.z + Math.cos(cyc * 5 + e.phase * 7) * 0.25 * cyc);
-        const s = e.size * (1 - cyc * 0.75) * (0.6 + 0.4 * Math.sin(time * 20 + e.phase * 11));
-        e.mesh.scaling.set(s, s, s);
-        e.mesh.setEnabled(cyc < 0.9);
-      } else {
-        const cyc = (time * e.speed + e.phase) % 1;
-        const s = e.size * (0.5 + cyc * 1.7);
-        e.mesh.position.set(e.base.x + Math.sin(cyc * 3.1 + e.phase * 5) * 0.55 * cyc + cyc * 0.4, e.base.y + cyc * 3.6, e.base.z + Math.cos(cyc * 2.4 + e.phase * 3) * 0.35 * cyc);
-        e.mesh.scaling.set(s, s, s);
-        e.mesh.rotation.y = time * 0.15 + e.phase * 6;
-        e.mesh.visibility = Math.sin(Math.PI * cyc) * 0.62;
-      }
+    // 火苗、火星（thin instance 矩阵）与烟柱。
+    const cam = scene.activeCamera;
+    const camX = cam ? cam.globalPosition.x : 0;
+    const camZ = cam ? cam.globalPosition.z : 0;
+    if (flameBatch) updateEmberBatch(flameBatch, "flame", time, camX, camZ);
+    if (sparkBatch) updateEmberBatch(sparkBatch, "spark", time, camX, camZ);
+    for (const s of smokes) {
+      const cyc = (time * s.speed + s.phase) % 1;
+      const scale = s.size * (0.5 + cyc * 1.7);
+      s.mesh.position.set(s.base.x + Math.sin(cyc * 3.1 + s.phase * 5) * 0.55 * cyc + cyc * 0.4, s.base.y + cyc * 3.6, s.base.z + Math.cos(cyc * 2.4 + s.phase * 3) * 0.35 * cyc);
+      s.mesh.scaling.set(scale, scale, scale);
+      s.mesh.rotation.y = time * 0.15 + s.phase * 6;
+      s.mesh.visibility = Math.sin(Math.PI * cyc) * 0.62;
     }
     // 灯笼与火光的明暗呼吸。
     for (const l of lights) {

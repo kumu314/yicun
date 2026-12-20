@@ -229,42 +229,49 @@ const path = buildPath();
 /** 上山路采样点（x, z, y），给巡逻、验收与调试共用。 */
 export const pathSamples = path;
 
-// 路径点进 16 m 网格：查最近路点只扫邻近桶，避免 66k × 1.3k 次全表比较。
+// 路径点进 16 m 网格；查最近路点只扫邻近桶，避免 66k × 1.3k 次全表比较。
+// 用扁平数组 + 链表（无字符串键、无 Map 查找）：冷启动 6.6 万格点各查一次要够快。
 const BUCKET = 16;
-const buckets = new Map<string, number[]>();
+const BUCKET_OFF = 3;
+const BUCKET_N = Math.ceil(WORLD_SIZE / BUCKET) + BUCKET_OFF * 2;
+const bucketHead = new Int32Array(BUCKET_N * BUCKET_N).fill(-1);
+const bucketNext = new Int32Array(path.length);
 for (let i = 0; i < path.length; i++) {
-  const key = `${Math.floor(path[i].x / BUCKET)},${Math.floor(path[i].z / BUCKET)}`;
-  const list = buckets.get(key);
-  if (list) list.push(i);
-  else buckets.set(key, [i]);
+  const bx = clamp(Math.floor(path[i].x / BUCKET) + BUCKET_OFF, 0, BUCKET_N - 1);
+  const bz = clamp(Math.floor(path[i].z / BUCKET) + BUCKET_OFF, 0, BUCKET_N - 1);
+  const key = bz * BUCKET_N + bx;
+  bucketNext[i] = bucketHead[key];
+  bucketHead[key] = i;
 }
 
 function nearestPath(x: number, z: number) {
-  const bx = Math.floor(x / BUCKET);
-  const bz = Math.floor(z / BUCKET);
+  const bx = clamp(Math.floor(x / BUCKET) + BUCKET_OFF, 0, BUCKET_N - 1);
+  const bz = clamp(Math.floor(z / BUCKET) + BUCKET_OFF, 0, BUCKET_N - 1);
   let best = Infinity;
   let bestIndex = -1;
-  // 只查 3×3 桶；16 m 桶 + 10 m 影响半径，足够覆盖。
+  // 只查 5×5 桶；16 m 桶 + 10 m 影响半径，足够覆盖。
   for (let ox = -2; ox <= 2; ox++) {
+    const nx = bx + ox;
+    if (nx < 0 || nx >= BUCKET_N) continue;
     for (let oz = -2; oz <= 2; oz++) {
-      const list = buckets.get(`${bx + ox},${bz + oz}`);
-      if (!list) continue;
-      for (const i of list) {
-        const d = Math.hypot(path[i].x - x, path[i].z - z);
-        if (d < best) {
-          best = d;
+      const nz = bz + oz;
+      if (nz < 0 || nz >= BUCKET_N) continue;
+      for (let i = bucketHead[nz * BUCKET_N + nx]; i >= 0; i = bucketNext[i]) {
+        const dx = path[i].x - x;
+        const dz = path[i].z - z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < best) {
+          best = d2;
           bestIndex = i;
         }
       }
     }
   }
-  // 超出 3×3 桶范围（>16 m）就当作不在路上，返回足够大的距离。
-  return bestIndex < 0 ? { distance: 999, y: 0 } : { distance: best, y: path[bestIndex].y };
+  // 超出桶范围就当作不在路上，返回足够大的距离。
+  return bestIndex < 0 ? { distance: 999, y: 0 } : { distance: Math.sqrt(best), y: path[bestIndex].y };
 }
 
-function terrainHeight(x: number, z: number) {
-  const raw = rawHeightAt(x, z);
-  const near = nearestPath(x, z);
+function shapeHeight(raw: number, near: { distance: number; y: number }) {
   if (near.distance >= PATH_BLEND) return raw;
   // 路基：中心 2.4 m 完全按路径高程；外侧按「上坡切方、下坡填方」收口。
   // 切坡 1:0.9（约 42°）、填坡 1:1.2（约 40°），比原始山坡陡，但仍是坡不是墙。
@@ -275,14 +282,17 @@ function terrainHeight(x: number, z: number) {
 }
 
 // —— 预计算高度场 ——
+// 每格只算一次原始高程、只查一次最近路点：之前 terrainHeight 与 pathDist 各查一次，冷启动白花一倍。
 const heights = new Float32Array(VERTS * VERTS);
 const pathDist = new Float32Array(VERTS * VERTS);
 for (let iz = 0; iz < VERTS; iz++) {
   const z = -WORLD_HALF + iz * GRID_STEP;
   for (let ix = 0; ix < VERTS; ix++) {
     const x = -WORLD_HALF + ix * GRID_STEP;
-    heights[iz * VERTS + ix] = terrainHeight(x, z);
-    pathDist[iz * VERTS + ix] = nearestPath(x, z).distance;
+    const near = nearestPath(x, z);
+    const i = iz * VERTS + ix;
+    heights[i] = shapeHeight(rawHeightAt(x, z), near);
+    pathDist[i] = near.distance;
   }
 }
 

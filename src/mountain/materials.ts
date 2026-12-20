@@ -22,6 +22,9 @@ function makeCanvas(w: number, h = w) {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
+  // 这些 canvas 只用于一次性生成贴图（draw + getImageData/putImageData）。
+  // 用 CPU 后备的 2D 上下文，避免每次 getImageData 触发 GPU→CPU 同步回读。
+  c.getContext("2d", { willReadFrequently: true });
   return c;
 }
 
@@ -38,44 +41,107 @@ function varyHex(hex: string, amount: number, r: () => number) {
 }
 
 /** 平铺值噪声：格点按 cells 取模，保证左右/上下无缝。 */
-function tileNoise(size: number, cells: number, seed: number) {
-  const out = new Float32Array(size * size);
+const noiseAxisCache = new Map<string, { i0: Int32Array; i1: Int32Array; t: Float32Array }>();
+function noiseAxis(size: number, cells: number) {
+  const key = `${size}:${cells}`;
+  let a = noiseAxisCache.get(key);
+  if (a) return a;
+  const i0 = new Int32Array(size);
+  const i1 = new Int32Array(size);
+  const t = new Float32Array(size);
+  for (let x = 0; x < size; x++) {
+    const fx = (x / size) * cells;
+    const x0 = Math.min(cells - 1, Math.floor(fx));
+    const tx = fx - x0;
+    i0[x] = x0;
+    i1[x] = (x0 + 1) % cells;
+    t[x] = tx * tx * (3 - 2 * tx);
+  }
+  a = { i0, i1, t };
+  noiseAxisCache.set(key, a);
+  return a;
+}
+
+/** 把一层值噪声累加进 out（out 已在外部按 octaves 归一并分配好）。 */
+function tileNoiseAdd(out: Float32Array, size: number, cells: number, seed: number, amp: number) {
   const lattice = new Float32Array(cells * cells);
   const r = rng(seed);
   for (let i = 0; i < lattice.length; i++) lattice[i] = r();
+  const ax = noiseAxis(size, cells);
+  const { i0, i1, t: sx } = ax;
+  const sy = ax.t;
   for (let y = 0; y < size; y++) {
     const fy = (y / size) * cells;
-    const y0 = Math.floor(fy);
-    const ty = fy - y0;
-    const sy = ty * ty * (3 - 2 * ty);
+    const y0 = Math.min(cells - 1, Math.floor(fy));
+    const syv = sy[y];
+    const rowA = y0 * cells;
+    const rowB = ((y0 + 1) % cells) * cells;
+    const base = y * size;
     for (let x = 0; x < size; x++) {
-      const fx = (x / size) * cells;
-      const x0 = Math.floor(fx);
-      const tx = fx - x0;
-      const sx = tx * tx * (3 - 2 * tx);
-      const a = lattice[(y0 % cells) * cells + (x0 % cells)];
-      const b = lattice[(y0 % cells) * cells + ((x0 + 1) % cells)];
-      const c = lattice[((y0 + 1) % cells) * cells + (x0 % cells)];
-      const d = lattice[((y0 + 1) % cells) * cells + ((x0 + 1) % cells)];
-      out[y * size + x] = (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
+      const sxv = sx[x];
+      const a = lattice[rowA + i0[x]];
+      const b = lattice[rowA + i1[x]];
+      const c = lattice[rowB + i0[x]];
+      const d = lattice[rowB + i1[x]];
+      out[base + x] += ((a + (b - a) * sxv) * (1 - syv) + (c + (d - c) * sxv) * syv) * amp;
     }
   }
-  return out;
 }
 
+const fbmX0 = new Int32Array(1024);
+const fbmX1 = new Int32Array(1024);
+const fbmXf = new Float32Array(1024);
+
+/**
+ * 多层平铺值噪声，返回 size×size 的 0..1 场。
+ * 噪声本身是平滑的：在约半分辨率上叠完各倍频再双线性放大，空间频率（像素/格）保持不变，
+ * 视觉与原全分辨率版本几乎一致，计算量降到约 1/4（冷启动大头）。
+ */
 function fbm(size: number, cells: number, octaves: number, seed: number) {
-  const out = new Float32Array(size * size);
+  const res = Math.max(16, size >> 1);
+  const field = new Float32Array(res * res);
   let amp = 0.5;
   let norm = 0;
-  let c = cells;
+  let c = Math.max(1, Math.round((cells * res) / size));
   for (let o = 0; o < octaves; o++) {
-    const n = tileNoise(size, Math.min(size, c), seed + o * 131);
-    for (let i = 0; i < out.length; i++) out[i] += n[i] * amp;
+    tileNoiseAdd(field, res, Math.min(res, c), seed + o * 131, amp);
     norm += amp;
     amp *= 0.5;
     c *= 2;
   }
-  for (let i = 0; i < out.length; i++) out[i] /= norm;
+  const inv = 1 / norm;
+  for (let i = 0; i < field.length; i++) field[i] *= inv;
+  if (res === size) return field;
+  const step = res / size;
+  for (let x = 0; x < size; x++) {
+    const gx = (x + 0.5) * step - 0.5;
+    const x0 = Math.floor(gx);
+    const xa = ((x0 % res) + res) % res;
+    fbmX0[x] = xa;
+    fbmX1[x] = (xa + 1) % res;
+    fbmXf[x] = gx - x0;
+  }
+  const out = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const gy = (y + 0.5) * step - 0.5;
+    const y0 = Math.floor(gy);
+    const fy = gy - y0;
+    const ya = ((y0 % res) + res) % res;
+    const ra = ya * res;
+    const rb = ((ya + 1) % res) * res;
+    const row = y * size;
+    const fy1 = 1 - fy;
+    for (let x = 0; x < size; x++) {
+      const xa = fbmX0[x];
+      const xb = fbmX1[x];
+      const fx = fbmXf[x];
+      const a = field[ra + xa];
+      const b = field[ra + xb];
+      const c0 = field[rb + xa];
+      const d = field[rb + xb];
+      out[row + x] = (a + (b - a) * fx) * fy1 + (c0 + (d - c0) * fx) * fy;
+    }
+  }
   return out;
 }
 
@@ -83,11 +149,17 @@ function fbm(size: number, cells: number, octaves: number, seed: number) {
 function grainOverlay(ctx: CanvasRenderingContext2D, size: number, field: Float32Array, amount: number, warm = 0) {
   const img = ctx.getImageData(0, 0, size, size);
   const d = img.data;
-  for (let i = 0, p = 0; i < field.length; i++, p += 4) {
-    const k = 1 + (field[i] - 0.5) * amount;
-    d[p] = Math.max(0, Math.min(255, d[p] * k + warm * (field[i] - 0.5) * 30));
-    d[p + 1] = Math.max(0, Math.min(255, d[p + 1] * k));
-    d[p + 2] = Math.max(0, Math.min(255, d[p + 2] * k - warm * (field[i] - 0.5) * 20));
+  const wR = warm * 30;
+  const wB = warm * 20;
+  const n = field.length;
+  // data 本身就是 Uint8ClampedArray：直接写入浮点即可自动四舍五入并夹到 0..255，
+  // 比每像素手写三次三元夹取快一截（冷启动主导项之一）。
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    const f = field[i] - 0.5;
+    const k = 1 + f * amount;
+    d[p] = d[p] * k + wR * f;
+    d[p + 1] = d[p + 1] * k;
+    d[p + 2] = d[p + 2] * k - wB * f;
   }
   ctx.putImageData(img, 0, 0);
 }
@@ -97,27 +169,48 @@ function normalCanvas(src: HTMLCanvasElement, strength: number) {
   const w = src.width;
   const h = src.height;
   const img = src.getContext("2d")!.getImageData(0, 0, w, h).data;
-  const lum = new Float32Array(w * h);
-  for (let i = 0, p = 0; i < lum.length; i++, p += 4) {
-    lum[i] = (img[p] * 0.299 + img[p + 1] * 0.587 + img[p + 2] * 0.114) / 255;
+  // 亮度场四周各外扩 1 格（环绕拷贝边界），内层循环就不再做取模与越界判断，
+  // 也不再通过闭包 at() 反复调用——这是冷启动里最大的一块同步开销。
+  const pw = w + 2;
+  const lum = new Float32Array(pw * (h + 2));
+  for (let y = 0; y < h; y++) {
+    const srcRow = y * w * 4;
+    const row = (y + 1) * pw;
+    for (let x = 0; x < w; x++) {
+      const p = srcRow + x * 4;
+      lum[row + 1 + x] = (img[p] * 0.299 + img[p + 1] * 0.587 + img[p + 2] * 0.114) / 255;
+    }
+    lum[row] = lum[row + w];
+    lum[row + w + 1] = lum[row + 1];
   }
+  lum.set(lum.subarray(pw, 2 * pw), 0);
+  lum.set(lum.subarray(h * pw, (h + 1) * pw), (h + 1) * pw);
+
   const out = makeCanvas(w, h);
   const octx = out.getContext("2d")!;
   const res = octx.createImageData(w, h);
   const rd = res.data;
-  const at = (x: number, y: number) => lum[((y + h) % h) * w + ((x + w) % w)];
   for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const dx = (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1) - at(x + 1, y - 1) - 2 * at(x + 1, y) - at(x + 1, y + 1)) * strength;
-      const dy = (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1) - at(x - 1, y + 1) - 2 * at(x, y + 1) - at(x + 1, y + 1)) * strength;
-      const nx = dx;
-      const ny = -dy;
-      const nz = 1;
-      const len = Math.hypot(nx, ny, nz);
-      const p = (y * w + x) * 4;
-      rd[p] = Math.round((nx / len * 0.5 + 0.5) * 255);
-      rd[p + 1] = Math.round((ny / len * 0.5 + 0.5) * 255);
-      rd[p + 2] = Math.round((nz / len * 0.5 + 0.5) * 255);
+    const r0 = y * pw;
+    const r1 = r0 + pw;
+    const r2 = r1 + pw;
+    let p = y * w * 4;
+    for (let x = 0; x < w; x++, p += 4) {
+      const tl = lum[r0 + x];
+      const tc = lum[r0 + x + 1];
+      const tr = lum[r0 + x + 2];
+      const ml = lum[r1 + x];
+      const mr = lum[r1 + x + 2];
+      const bl = lum[r2 + x];
+      const bc = lum[r2 + x + 1];
+      const br = lum[r2 + x + 2];
+      const nx = (tl + 2 * ml + bl - tr - 2 * mr - br) * strength;
+      const ny = -(tl + 2 * tc + tr - bl - 2 * bc - br) * strength;
+      const inv = 127.5 / Math.sqrt(nx * nx + ny * ny + 1);
+      // 写入 Uint8ClampedArray 自带取整与 0..255 夹取。
+      rd[p] = nx * inv + 127.5;
+      rd[p + 1] = ny * inv + 127.5;
+      rd[p + 2] = inv + 127.5;
       rd[p + 3] = 255;
     }
   }
@@ -137,14 +230,23 @@ function texFromCanvas(scene: Scene, name: string, canvas: HTMLCanvasElement, op
   return tex;
 }
 
-function normalTexFromCanvas(scene: Scene, name: string, canvas: HTMLCanvasElement, strength: number, outSize?: number) {
-  let nc = normalCanvas(canvas, strength);
-  if (outSize && outSize !== canvas.width) {
-    const scaled = makeCanvas(outSize, Math.round((outSize * canvas.height) / canvas.width));
-    scaled.getContext("2d")!.drawImage(nc, 0, 0, scaled.width, scaled.height);
-    nc = scaled;
+function normalTexFromCanvas(scene: Scene, name: string, canvas: HTMLCanvasElement, strength: number, maxSize = 256) {
+  const srcW = canvas.width;
+  const srcH = canvas.height;
+  const scale = Math.min(1, maxSize / Math.max(srcW, srcH));
+  let src = canvas;
+  let eff = strength;
+  if (scale < 1) {
+    // 先缩到法线贴图分辨率再算 Sobel：像素与上传都降到约 1/4；按倍率补回
+    // 坡度，宏观凹凸力度与全分辨率一致（高频颗粒本来也会被 mipmap 抹平）。
+    const tw = Math.max(2, Math.round(srcW * scale));
+    const th = Math.max(2, Math.round(srcH * scale));
+    const scaled = makeCanvas(tw, th);
+    scaled.getContext("2d")!.drawImage(canvas, 0, 0, tw, th);
+    src = scaled;
+    eff = strength * (srcW / tw);
   }
-  return texFromCanvas(scene, name, nc, { gamma: false });
+  return texFromCanvas(scene, name, normalCanvas(src, eff), { gamma: false });
 }
 
 // ——————————————————————————————————————————————————————————————
@@ -930,22 +1032,17 @@ function plaqueCanvas(text: string) {
 export type Materials = ReturnType<typeof createMaterials>;
 
 export function createMaterials(scene: Scene) {
-  const bark = barkCanvas();
-  const planks = plankCanvas(221, ["#6b553a", "#735c3f", "#5f4b33", "#7a6244"], "#221810", true);
-  const darkPlanks = plankCanvas(225, ["#4a3826", "#3f2f20", "#54412c", "#463424"], "#160f09", false);
-  const pale = plankCanvas(223, ["#a08861", "#ac946c", "#947c56", "#b39b74"], "#3a2c1c", true);
-  const needles = needleCanvas();
-  const stone = stoneCanvas();
-  const thatch = thatchCanvas();
-  const plaster = plasterCanvas();
-  const ironC = metalCanvas("#4a4e55", "#8d949c", "#1f2226", 601);
-  const goldC = metalCanvas("#b98d3a", "#f2d488", "#6c4c1a", 603);
-  const ropeC = ropeCanvas();
-  const dirtC = dirtCanvas();
-  const rockC = rockCanvas();
-  const groundC = groundCanvas();
-  const paperC = paperCanvas();
-  const waterC = waterCanvas();
+  // 材质按需生成：开局（山脚）只建环境与附近据点用到的材质（树皮/松针/岩石/地面/水/旗幡等），
+  // 山顶寨与远处据点的材质等真正要建它们的几何时再生成，不占冷启动关键路径。
+  const matCache = new Map<string, StandardMaterial>();
+  function lazyMat(key: string, make: () => StandardMaterial) {
+    let mat = matCache.get(key);
+    if (!mat) {
+      mat = make();
+      matCache.set(key, mat);
+    }
+    return mat;
+  }
 
   const std = (
     name: string,
@@ -953,6 +1050,7 @@ export function createMaterials(scene: Scene) {
       map?: HTMLCanvasElement;
       normal?: HTMLCanvasElement;
       normalStrength?: number;
+      normalSize?: number;
       color?: string;
       specular?: [number, number, number];
       power?: number;
@@ -969,9 +1067,11 @@ export function createMaterials(scene: Scene) {
     mat.specularColor = cfg.specular ? new Color3(...cfg.specular) : new Color3(0.03, 0.03, 0.03);
     mat.specularPower = cfg.power ?? 16;
     mat.ambientColor = new Color3(0.12, 0.12, 0.12);
-    mat.maxSimultaneousLights = cfg.maxLights ?? 5;
+    // 全库统一 4 盏：太阳 + 天光 + 至多两盏最近的点光（山顶灯笼/篝火）。
+    // 与环境/PBR 材质一致，避免同一着色器因 MAXLIGHTCOUNT=4/5 编出两份变体。
+    mat.maxSimultaneousLights = cfg.maxLights ?? 4;
     if (cfg.map) mat.diffuseTexture = texFromCanvas(scene, `${name}-map`, cfg.map, { alpha: cfg.alpha });
-    if (cfg.normal) mat.bumpTexture = normalTexFromCanvas(scene, `${name}-nrm`, cfg.normal, cfg.normalStrength ?? 1.5);
+    if (cfg.normal) mat.bumpTexture = normalTexFromCanvas(scene, `${name}-nrm`, cfg.normal, cfg.normalStrength ?? 1.5, cfg.normalSize ?? 256);
     if (cfg.emissive) {
       mat.emissiveColor = Color3.FromHexString(cfg.emissive).scale(cfg.emissiveScale ?? 1);
       mat.specularColor = Color3.Black();
@@ -987,96 +1087,194 @@ export function createMaterials(scene: Scene) {
   };
 
   const M = {
-    bark: std("bark", { map: bark, normal: bark, normalStrength: 1.5, specular: [0.06, 0.06, 0.05], power: 10 }),
-    timber: std("timber", {
-      map: darkPlanks,
-      normal: darkPlanks,
-      normalStrength: 1.3,
-      specular: [0.05, 0.05, 0.04],
-      power: 9,
-    }),
-    needles: std("needles", {
-      map: needles,
-      normal: needles,
-      normalStrength: 1.5,
-      specular: [0.035, 0.045, 0.035],
-      power: 8,
-      backFace: true,
-    }),
-    planks: std("planks", { map: planks, normal: planks, normalStrength: 1.4, specular: [0.07, 0.07, 0.06], power: 12 }),
-    pale: std("pale", { map: pale, normal: pale, normalStrength: 1.3, specular: [0.07, 0.07, 0.06], power: 12 }),
-    stone: std("stone", { map: stone, normal: stone, normalStrength: 2.0, specular: [0.05, 0.05, 0.05], power: 10 }),
-    thatch: std("thatch", { map: thatch, normal: thatch, normalStrength: 1.6, specular: [0.04, 0.04, 0.03], power: 8, backFace: true }),
-    plaster: std("plaster", { map: plaster, normal: plaster, normalStrength: 1.0, specular: [0.03, 0.03, 0.03], power: 8 }),
-    iron: std("iron", { map: ironC, normal: ironC, normalStrength: 0.6, specular: [0.55, 0.56, 0.6], power: 42 }),
-    gold: std("gold", { map: goldC, normal: goldC, normalStrength: 0.6, specular: [0.95, 0.78, 0.42], power: 54, emissive: "#2a1d08", emissiveScale: 1 }),
-    rope: std("rope", { map: ropeC, specular: [0.03, 0.03, 0.02], power: 6 }),
-    dirt: std("dirt", { map: dirtC, normal: dirtC, normalStrength: 1.2, specular: [0.02, 0.02, 0.02], power: 6 }),
-    rock: std("rock-cg", { map: rockC, normal: rockC, normalStrength: 2.2, specular: [0.06, 0.06, 0.06], power: 12 }),
-    ground: std("ground-cg", { map: groundC, normal: groundC, normalStrength: 0.9, specular: [0.03, 0.03, 0.03], power: 8 }),
-    ash: std("ash", { color: "#2a2622", specular: [0, 0, 0], power: 4 }),
-    ember: std("ember", { color: "#ff8a32", emissive: "#ff6a1a", emissiveScale: 1.5 }),
-    paper: std("paper", { map: paperC, color: "#ffffff", emissive: "#ffb35c", emissiveScale: 0.85 }),
-    water: std("water-cg", {
-      map: waterC.map,
-      normal: waterC.normal,
-      normalStrength: 2.0,
-      color: "#ffffff",
-      specular: [0.85, 0.92, 0.9],
-      power: 220,
-      backFace: true,
-      emissive: "#123c46",
-      emissiveScale: 1,
-    }),
-    flame: std("flame", { map: flameCanvas(), emissive: "#ffffff", emissiveScale: 2.4, backFace: true, alpha: true }),
-    smoke: std("smoke", { map: smokeCanvas(), color: "#8a8a86", emissive: "#6c6b66", emissiveScale: 0.5, backFace: true, alpha: true }),
-    spark: std("spark", { map: softDotCanvas(), emissive: "#ffffff", emissiveScale: 2.6, backFace: true, alpha: true }),
-  };
-  M.flame.disableLighting = true;
-  M.flame.alphaMode = 1; // ALPHA_ADD
-  M.flame.disableDepthWrite = true;
-  M.flame.needDepthPrePass = false;
-  M.spark.disableLighting = true;
-  M.spark.alphaMode = 1;
-  M.spark.disableDepthWrite = true;
-  M.smoke.disableDepthWrite = true;
-  M.smoke.alpha = 0.75;
-  M.water.alpha = 0.9;
-  M.water.needDepthPrePass = false;
-
-  // 旗与竖幅：按据点色生成，缓存复用。
-  const bannerCache = new Map<string, StandardMaterial>();
-  function banner(name: string, base: string, trim: string, glyph: string, motif: "mountain" | "flame" | "wave" | "blade" | "gate" | "seal", w = 320, h = 448) {
-    const key = `${name}:${base}:${glyph}:${w}x${h}`;
-    let mat = bannerCache.get(key);
-    if (!mat) {
-      const canvas = bannerCanvas(base, trim, glyph, motif, w, h);
-      mat = std(`banner-${name}`, {
-        map: canvas,
-        normal: canvas,
-        normalStrength: 0.5,
-        color: "#ffffff",
-        specular: [0.04, 0.04, 0.04],
-        power: 8,
-        backFace: true,
+    get bark() {
+      return lazyMat("bark", () => {
+        const c = barkCanvas();
+        return std("bark", { map: c, normal: c, normalStrength: 1.5, specular: [0.06, 0.06, 0.05], power: 10 });
       });
-      mat.emissiveColor = Color3.FromHexString(base).scale(0.16);
-      bannerCache.set(key, mat);
-    }
-    return mat;
-  }
+    },
+    get timber() {
+      return lazyMat("timber", () => {
+        const c = plankCanvas(225, ["#4a3826", "#3f2f20", "#54412c", "#463424"], "#160f09", false);
+        return std("timber", { map: c, normal: c, normalStrength: 1.3, specular: [0.05, 0.05, 0.04], power: 9 });
+      });
+    },
+    get needles() {
+      return lazyMat("needles", () => {
+        const c = needleCanvas();
+        return std("needles", {
+          map: c,
+          normal: c,
+          normalStrength: 1.5,
+          normalSize: 128,
+          specular: [0.035, 0.045, 0.035],
+          power: 8,
+          backFace: true,
+        });
+      });
+    },
+    get planks() {
+      return lazyMat("planks", () => {
+        const c = plankCanvas(221, ["#6b553a", "#735c3f", "#5f4b33", "#7a6244"], "#221810", true);
+        return std("planks", { map: c, normal: c, normalStrength: 1.4, specular: [0.07, 0.07, 0.06], power: 12 });
+      });
+    },
+    get pale() {
+      return lazyMat("pale", () => {
+        const c = plankCanvas(223, ["#a08861", "#ac946c", "#947c56", "#b39b74"], "#3a2c1c", true);
+        return std("pale", { map: c, normal: c, normalStrength: 1.3, specular: [0.07, 0.07, 0.06], power: 12 });
+      });
+    },
+    get stone() {
+      return lazyMat("stone", () => {
+        const c = stoneCanvas();
+        return std("stone", { map: c, normal: c, normalStrength: 2.0, specular: [0.05, 0.05, 0.05], power: 10 });
+      });
+    },
+    get thatch() {
+      return lazyMat("thatch", () => {
+        const c = thatchCanvas();
+        return std("thatch", { map: c, normal: c, normalStrength: 1.6, specular: [0.04, 0.04, 0.03], power: 8, backFace: true });
+      });
+    },
+    get plaster() {
+      return lazyMat("plaster", () => {
+        const c = plasterCanvas();
+        return std("plaster", { map: c, normal: c, normalStrength: 1.0, normalSize: 128, specular: [0.03, 0.03, 0.03], power: 8 });
+      });
+    },
+    get iron() {
+      return lazyMat("iron", () => {
+        const c = metalCanvas("#4a4e55", "#8d949c", "#1f2226", 601);
+        return std("iron", { map: c, normal: c, normalStrength: 0.6, normalSize: 128, specular: [0.55, 0.56, 0.6], power: 42 });
+      });
+    },
+    get gold() {
+      return lazyMat("gold", () => {
+        const c = metalCanvas("#b98d3a", "#f2d488", "#6c4c1a", 603);
+        return std("gold", { map: c, normal: c, normalStrength: 0.6, normalSize: 128, specular: [0.95, 0.78, 0.42], power: 54, emissive: "#2a1d08", emissiveScale: 1 });
+      });
+    },
+    get rope() {
+      return lazyMat("rope", () => {
+        const c = ropeCanvas();
+        return std("rope", { map: c, specular: [0.03, 0.03, 0.02], power: 6 });
+      });
+    },
+    get dirt() {
+      return lazyMat("dirt", () => {
+        const c = dirtCanvas();
+        return std("dirt", { map: c, normal: c, normalStrength: 1.2, normalSize: 128, specular: [0.02, 0.02, 0.02], power: 6 });
+      });
+    },
+    get rock() {
+      return lazyMat("rock-cg", () => {
+        const c = rockCanvas();
+        return std("rock-cg", { map: c, normal: c, normalStrength: 2.2, specular: [0.06, 0.06, 0.06], power: 12 });
+      });
+    },
+    get ground() {
+      return lazyMat("ground-cg", () => {
+        const c = groundCanvas();
+        return std("ground-cg", { map: c, normal: c, normalStrength: 0.9, specular: [0.03, 0.03, 0.03], power: 8 });
+      });
+    },
+    get ash() {
+      return lazyMat("ash", () => std("ash", { color: "#2a2622", specular: [0, 0, 0], power: 4 }));
+    },
+    get ember() {
+      return lazyMat("ember", () => std("ember", { color: "#ff8a32", emissive: "#ff6a1a", emissiveScale: 1.5 }));
+    },
+    get paper() {
+      return lazyMat("paper", () => {
+        const c = paperCanvas();
+        return std("paper", { map: c, color: "#ffffff", emissive: "#ffb35c", emissiveScale: 0.85 });
+      });
+    },
+    get water() {
+      return lazyMat("water-cg", () => {
+        const c = waterCanvas();
+        const mat = std("water-cg", {
+          map: c.map,
+          normal: c.normal,
+          normalStrength: 2.0,
+          color: "#ffffff",
+          specular: [0.85, 0.92, 0.9],
+          power: 220,
+          backFace: true,
+          emissive: "#123c46",
+          emissiveScale: 1,
+        });
+        mat.alpha = 0.9;
+        mat.needDepthPrePass = false;
+        return mat;
+      });
+    },
+    get flame() {
+      return lazyMat("flame", () => {
+        const mat = std("flame", { map: flameCanvas(), emissive: "#ffffff", emissiveScale: 2.4, backFace: true, alpha: true });
+        mat.disableLighting = true;
+        mat.alphaMode = 1; // ALPHA_ADD
+        mat.disableDepthWrite = true;
+        mat.needDepthPrePass = false;
+        return mat;
+      });
+    },
+    get smoke() {
+      return lazyMat("smoke", () => {
+        const mat = std("smoke", { map: smokeCanvas(), color: "#8a8a86", emissive: "#6c6b66", emissiveScale: 0.5, backFace: true, alpha: true });
+        mat.disableDepthWrite = true;
+        mat.alpha = 0.75;
+        return mat;
+      });
+    },
+    get spark() {
+      return lazyMat("spark", () => {
+        const mat = std("spark", { map: softDotCanvas(), emissive: "#ffffff", emissiveScale: 2.6, backFace: true, alpha: true });
+        mat.disableLighting = true;
+        mat.alphaMode = 1;
+        mat.disableDepthWrite = true;
+        return mat;
+      });
+    },
 
-  const plaqueCanvasC = plaqueCanvas("聚义寨");
-  const plaque = std("plaque", {
-    map: plaqueCanvasC,
-    color: "#ffffff",
-    specular: [0.4, 0.3, 0.1],
-    power: 30,
-    emissive: "#3a2a10",
-    emissiveScale: 0.5,
-    backFace: true,
-  });
-  plaque.emissiveColor = new Color3(0.12, 0.09, 0.04);
+    // 旗与竖幅：按据点色生成，缓存复用（只给真正建到的据点做旗面与贴图）。
+    banner(name: string, base: string, trim: string, glyph: string, motif: "mountain" | "flame" | "wave" | "blade" | "gate" | "seal", w = 320, h = 448) {
+      const cacheKey = `banner:${name}:${base}:${glyph}:${w}x${h}`;
+      return lazyMat(cacheKey, () => {
+        const canvas = bannerCanvas(base, trim, glyph, motif, w, h);
+        const mat = std(`banner-${name}`, {
+          map: canvas,
+          normal: canvas,
+          normalStrength: 0.5,
+          normalSize: 64,
+          color: "#ffffff",
+          specular: [0.04, 0.04, 0.04],
+          power: 8,
+          backFace: true,
+        });
+        mat.emissiveColor = Color3.FromHexString(base).scale(0.16);
+        return mat;
+      });
+    },
 
-  return { ...M, banner, plaque };
+    get plaque() {
+      return lazyMat("plaque", () => {
+        const c = plaqueCanvas("聚义寨");
+        const mat = std("plaque", {
+          map: c,
+          color: "#ffffff",
+          specular: [0.4, 0.3, 0.1],
+          power: 30,
+          emissive: "#3a2a10",
+          emissiveScale: 0.5,
+          backFace: true,
+        });
+        mat.emissiveColor = new Color3(0.12, 0.09, 0.04);
+        return mat;
+      });
+    },
+  };
+
+  return M;
 }

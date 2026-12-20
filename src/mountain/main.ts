@@ -8,6 +8,8 @@ import { createMapAtlas, drawFullMap, drawMinimap } from "./map.ts";
 import { createRenderer } from "./render.ts";
 import { LAKE, START, heightAt, pathSamples } from "./terrain.ts";
 import { createWorld, loadSave, type Camp, type World, type WorldEvent } from "./world.ts";
+import { mark } from "./perf.ts";
+import { CHOICE_LABEL, TIER_LABEL, readQualityChoice, writeQualityChoice, type QualityChoice } from "./quality.ts";
 
 const STEP = 1 / 60;
 const WEAPONS: readonly WeaponId[] = ["sword", "spear", "whip", "bow"];
@@ -43,6 +45,8 @@ const minimapCanvas = el<HTMLCanvasElement>("minimap");
 const mapOverlay = el("map-overlay");
 const mapCanvas = el<HTMLCanvasElement>("map-canvas");
 const mapClose = el<HTMLButtonElement>("map-close");
+const qualityOpts = el("quality-opts");
+const qualityNote = el("quality-note");
 
 const isTouch = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
 
@@ -54,6 +58,138 @@ let renderer: Awaited<ReturnType<typeof createRenderer>> | null = null;
 let running = false;
 let last = 0;
 let acc = 0;
+
+// —— 画质：选择在启动时生效，开始页手动换档就地重建渲染器 ——
+let choice: QualityChoice = readQualityChoice();
+let bootDone = false;
+let building = false;
+let buildSeq = 0;
+
+function updateQualityNote() {
+  if (!renderer) {
+    qualityNote.textContent = "正在识别显卡…";
+    return;
+  }
+  const q = renderer.quality;
+  const tail = `显卡：${q.rendererName}`;
+  if (choice !== "auto") qualityNote.textContent = `已锁定「${TIER_LABEL[q.tier]}」 · ${tail}`;
+  else if (q.tier === q.deviceTier) qualityNote.textContent = `按设备选「${TIER_LABEL[q.tier]}」 · ${tail}`;
+  else qualityNote.textContent = `帧率偏低，已降到「${TIER_LABEL[q.tier]}」 · ${tail}`;
+}
+
+function syncQualityUi() {
+  for (const btn of Array.from(qualityOpts.querySelectorAll<HTMLButtonElement>("button[data-quality]"))) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.quality === choice));
+    btn.disabled = building;
+  }
+  startButton.disabled = building || !bootDone;
+  continueButton.disabled = building || !bootDone;
+  updateQualityNote();
+}
+
+async function mountRenderer(loadingText: string): Promise<void> {
+  // 释放旧场景/引擎后按当前 choice 新建；重建只发生在开始页（尚未进入世界循环）。
+  building = true;
+  syncQualityUi();
+  if (loading.hidden) {
+    loading.hidden = false;
+    loading.textContent = loadingText;
+  }
+  const seq = ++buildSeq;
+  const old = renderer;
+  renderer = null;
+  if (old) {
+    try {
+      old.scene.dispose();
+      old.engine.dispose();
+    } catch {
+      /* 旧引擎释放异常不阻断重建 */
+    }
+  }
+  try {
+    mark("renderer-start");
+    const built = await createRenderer(canvas, tagLayer, choice);
+    if (seq !== buildSeq) {
+      built.scene.dispose();
+      built.engine.dispose();
+      return;
+    }
+    renderer = built;
+    mark(bootDone ? "renderer-rebuilt" : "renderer-done");
+  } catch (error) {
+    building = false;
+    loading.hidden = false;
+    loading.textContent = "渲染器启动失败：" + (error as Error).message;
+    syncQualityUi();
+    throw error;
+  }
+  building = false;
+  syncQualityUi();
+}
+
+async function switchQuality(next: QualityChoice): Promise<boolean> {
+  if (building || running) return false;
+  const changed = next !== choice;
+  choice = next;
+  writeQualityChoice(choice);
+  if (!changed && renderer) {
+    syncQualityUi();
+    return true;
+  }
+  if (!bootDone) {
+    syncQualityUi();
+    return false;
+  }
+  try {
+    await mountRenderer(`正在切换到「${next === "auto" ? "自动" : CHOICE_LABEL[next]}」画质…`);
+    loading.hidden = true;
+    updateQualityNote();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+qualityOpts.addEventListener("click", (event) => {
+  const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-quality]");
+  if (!btn || btn.disabled) return;
+  void switchQuality(btn.dataset.quality as QualityChoice);
+});
+
+// —— 自动档看帧率只降不升：连续 2.5 s 均值高于 ~42 fps 的预算就降一档 ——
+const autoQ = { warm: 2.2, last: 0, frames: [] as number[] };
+function watchAutoQuality(now: number) {
+  if (choice !== "auto" || !renderer || mapOpen) {
+    autoQ.frames.length = 0;
+    autoQ.last = now;
+    return;
+  }
+  const raw = now - autoQ.last;
+  autoQ.last = now;
+  if (raw <= 0 || raw > 1000) return;
+  if (autoQ.warm > 0) {
+    autoQ.warm -= raw / 1000;
+    autoQ.frames.length = 0;
+    return;
+  }
+  autoQ.frames.push(raw);
+  let total = 0;
+  for (const d of autoQ.frames) total += d;
+  if (total < 2500) return;
+  const n = autoQ.frames.length;
+  const mean = total / n;
+  let slow = 0;
+  for (const d of autoQ.frames) if (d > 24.5) slow++;
+  autoQ.frames.length = 0;
+  if (mean <= 23.5 && slow / n <= 0.3) return;
+  const q = renderer.quality;
+  const lower = q.tier === "high" ? "mid" : q.tier === "mid" ? "low" : null;
+  if (!lower) return;
+  q.applyTier(lower);
+  autoQ.warm = 1.5;
+  updateQualityNote();
+  showToast(`帧率偏低，已自动降到「${TIER_LABEL[lower]}」画质`, 3.2);
+}
 
 let yaw = 0;
 // 开放世界要看得见山：俯角 0.31 会把地平线顶出画面，只剩一片树冠。
@@ -74,6 +210,16 @@ let mapAtlas: HTMLCanvasElement | null = null;
 let mapOpen = false;
 let miniClock = 0;
 
+function ensureMapAtlas(): HTMLCanvasElement {
+  if (!mapAtlas) {
+    mark("map-start");
+    mapAtlas = createMapAtlas();
+    drawMinimap(minimapCanvas, mapAtlas, world);
+    mark("map-done");
+  }
+  return mapAtlas;
+}
+
 function toggleMap(open = !mapOpen) {
   if (!running || open === mapOpen) return;
   mapOpen = open;
@@ -88,7 +234,7 @@ function toggleMap(open = !mapOpen) {
     sprintHeld = false;
     dragging = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock?.();
-    if (mapAtlas) drawFullMap(mapCanvas, mapAtlas, world);
+    drawFullMap(mapCanvas, ensureMapAtlas(), world);
   } else if (mapAtlas) {
     drawMinimap(minimapCanvas, mapAtlas, world);
   }
@@ -414,14 +560,22 @@ function updateHud(dt: number) {
 
 // —— 主循环 ——
 let hudCached = 0;
+let firstFrameMarked = false;
+let firstFrameRendered = false;
 function frame(now: number) {
   if (!running || !renderer) return;
+  if (!firstFrameMarked) {
+    firstFrameMarked = true;
+    mark("frame-first");
+  }
+  watchAutoQuality(now);
   const dt = Math.min(0.05, (now - last) / 1000 || 0);
   last = now;
   if (mapOpen) {
-    // 地图打开时整座山暂停：不推进世界步，镜头与画面原地定住。
+    // 地图打开时整座山暂停：不推进世界步，也不重画 3D（画面定住的最后一帧保留在
+    // canvas 上，覆盖层自带半透明压暗与模糊）。暂停时每帧重画整座山只会在全屏
+    // backdrop blur 下面白白多付一遍 WebGL 绘制与合成，帧率反而掉到 40 多。
     acc = 0;
-    renderer.render(world, { yaw, pitch, distance, moving: false }, 0);
     requestAnimationFrame(frame);
     return;
   }
@@ -451,30 +605,41 @@ function frame(now: number) {
   if (acc > STEP * 5) acc = 0;
 
   renderer.render(world, { yaw, pitch, distance, moving: true }, dt);
+  if (firstFrameMarked && !firstFrameRendered) {
+    firstFrameRendered = true;
+    mark("frame-first-rendered");
+  }
   updateHud(dt);
   requestAnimationFrame(frame);
 }
 
 async function boot() {
+  mark("boot-start");
   world = createWorld(saved);
+  mark("world-done");
   weaponSlots();
   syncWeaponSlots();
+  loading.hidden = false;
   loading.textContent = "正在生成山体…";
-
+  syncQualityUi();
   try {
-    renderer = await createRenderer(canvas, tagLayer);
+    await mountRenderer("正在生成山体…");
   } catch (error) {
-    loading.textContent = "渲染器启动失败：" + (error as Error).message;
     throw error;
   }
   loading.hidden = true;
-  mapAtlas = createMapAtlas();
-  drawMinimap(minimapCanvas, mapAtlas, world);
-  startButton.disabled = false;
+  bootDone = true;
   startButton.textContent = saved ? "继续上山" : "上山";
   if (saved) continueButton.textContent = "继续上次";
   continueButton.hidden = !saved;
   startScreen.classList.add("ready");
+  syncQualityUi();
+  mark("ready");
+  // 山海图（地形底色烘焙）不是开局必需：开始页空闲时再生成，不占冷启动关键路径；
+  // 若玩家很快点开始，则由 begin() 的定时器在跑起来后补建（开图时也会按需补建）。
+  setTimeout(() => {
+    if (!mapAtlas && !running) ensureMapAtlas();
+  }, 2500);
   addEventListener("resize", () => renderer?.resize());
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && running) world.save();
@@ -485,6 +650,7 @@ async function boot() {
 }
 
 function begin(fresh: boolean) {
+  mark("begin");
   if (fresh) {
     world.reset();
     syncWeaponSlots();
@@ -494,6 +660,12 @@ function begin(fresh: boolean) {
   running = true;
   last = performance.now();
   requestAnimationFrame(frame);
+  if (!mapAtlas) {
+    // 若开始页停留极短（地图烘焙还没轮到），开局后再补，避免挡住最初的移动帧。
+    setTimeout(() => {
+      if (!mapAtlas) ensureMapAtlas();
+    }, 1200);
+  }
   yaw = world.player.yaw;
   showToast(isTouch ? "左摇杆行走 · 右下出手 · 守字挡" : "WASD 行走 · 空格跳 · 左键攻击 · 右键格挡", 4.5);
   lockPointer();
@@ -520,6 +692,16 @@ Object.assign(window, {
     /** 验收脚本用：全图开关与当前是否打开。 */
     get mapOpen() { return mapOpen; },
     toggleMap(open?: boolean) { toggleMap(open); },
+    /** 画质档位：只读当前状态；手册换档走开始页按钮或 quality.set（未开局时）。 */
+    quality: {
+      get choice() { return choice; },
+      get tier() { return renderer?.quality.tier ?? null; },
+      get deviceTier() { return renderer?.quality.deviceTier ?? null; },
+      get rendererName() { return renderer?.quality.rendererName ?? ""; },
+      get config() { return renderer?.quality.config ?? null; },
+      get rebuilding() { return building; },
+      set(next: QualityChoice) { return switchQuality(next); },
+    },
   },
 });
 

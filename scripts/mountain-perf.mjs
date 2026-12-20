@@ -220,6 +220,7 @@ async function pageSafely() {
         const b = document.getElementById("start-go");
         return b && !b.disabled;
       },
+      undefined,
       { timeout: 180000 },
     );
     const readyMs = Date.now() - t0;
@@ -261,7 +262,14 @@ async function pageSafely() {
       controllableMs = null;
     }
     await page.keyboard.up("w").catch(() => {});
-    report.coldStart.push({ run, readyMs, controllableMs, nav, errors: errs });
+    const marks = await page.evaluate(() =>
+      performance
+        .getEntriesByType("mark")
+        .filter((m) => m.name.startsWith("mountain:"))
+        .map((m) => ({ name: m.name.slice("mountain:".length), at: +m.startTime.toFixed(1) }))
+        .sort((a, b) => a.at - b.at),
+    );
+    report.coldStart.push({ run, readyMs, controllableMs, nav, marks, errors: errs });
     report.pageErrors.push(...errs.map((e) => `cold#${run}: ${e}`));
     await context.close();
   }
@@ -278,12 +286,13 @@ async function pageSafely() {
         const b = document.getElementById("start-go");
         return b && !b.disabled;
       },
+      undefined,
       { timeout: 180000 },
     );
     await page.bringToFront();
     if (!report.gpu) report.gpu = await readGpu(page);
     await page.click("#start-go");
-    await page.waitForFunction(() => window.__mountain?.running && window.__mountain.world.time > 0.2, {
+    await page.waitForFunction(() => window.__mountain?.running && window.__mountain.world.time > 0.2, undefined, {
       timeout: 60000,
       polling: 50,
     });
@@ -351,7 +360,7 @@ async function pageSafely() {
     if (spec.map) {
       await page.waitForTimeout(500);
       await page.evaluate(() => window.__mountain.toggleMap(true));
-      await page.waitForFunction(() => window.__mountain.mapOpen === true, { timeout: 10000 });
+      await page.waitForFunction(() => window.__mountain.mapOpen === true, undefined, { timeout: 15000 });
     }
 
     // 热身：让相机/材质/建筑就位。

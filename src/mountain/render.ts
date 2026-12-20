@@ -30,6 +30,8 @@ import { heightAt } from "./terrain.ts";
 import { createMaterials } from "./materials.ts";
 import { createEnvironment } from "./environment.ts";
 import { createArchitecture, type Architecture } from "./outpostModel.ts";
+import { mark } from "./perf.ts";
+import { configFor, pickDeviceTier, renderPixelRatio, resolveTier, shortRendererName, type QualityChoice, type QualityConfig, type Tier } from "./quality.ts";
 
 export type View = Readonly<{
   yaw: number;
@@ -48,6 +50,15 @@ export type Renderer = Readonly<{
   resize(): void;
   /** 调试用：设定后跳过跟随镜头，直接摆相机（截图验收/排查）。 */
   debugCamera(position: Readonly<{ x: number; y: number; z: number }> | null, target?: Readonly<{ x: number; y: number; z: number }>): void;
+  /** 画质档位：自动档的初判与运行中降档（只降不升）。 */
+  quality: Readonly<{
+    choice: QualityChoice;
+    tier: Tier;
+    deviceTier: Tier;
+    rendererName: string;
+    config: QualityConfig;
+    applyTier(tier: Tier): void;
+  }>;
 }>;
 
 function clamp(v: number, lo: number, hi: number) {
@@ -72,10 +83,24 @@ type Actor = {
   tag: HTMLDivElement | null;
 };
 
-export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLElement): Promise<Renderer> {
-  const engine = new Engine(canvas, true, { stencil: true, preserveDrawingBuffer: true, powerPreference: "high-performance" });
-  engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio, 1.5));
+export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLElement, choice: QualityChoice): Promise<Renderer> {
+  const engine = new Engine(canvas, true, { stencil: true, preserveDrawingBuffer: false, powerPreference: "high-performance" });
+  // ANGLE/D3D11 下首次 getUniformBlockIndex/uniformBlockBinding 会强迫着色器同步编译，
+  // 本机冷启动中占 100+ ms；关闭 UBO 走普通 uniform，效果相同且首帧更快。
+  engine.disableUniformBuffers = true;
+  mark("engine-ready");
+  const info = engine.getGlInfo();
+  const deviceInfo = { renderer: info.renderer, vendor: info.vendor };
+  const deviceTier = pickDeviceTier(deviceInfo);
+  const tier = resolveTier(choice, deviceInfo);
+  let currentConfig = configFor(tier);
+  const applyResolution = (config: QualityConfig) => {
+    // setHardwareScalingLevel 内部就会 resize()，不要再显式调一次（冷启动里白付一遍画布重建）。
+    engine.setHardwareScalingLevel(1 / renderPixelRatio(config, window.devicePixelRatio));
+  };
+  applyResolution(currentConfig);
   const scene = new Scene(engine);
+  mark("scene-ready");
 
   // —— 镜头（先建，后处理管线与级联阴影都要挂到它上面） ——
   const camera = new FreeCamera("mountain-cam", new Vector3(0, 40, 220), scene);
@@ -85,11 +110,31 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   scene.activeCamera = camera;
 
   // —— 程序化材质与环境（天空/远山/地形/湖/植被/阴影/后处理） ——
+  mark("materials-start");
   const M = createMaterials(scene);
-  const env = createEnvironment(scene, engine, camera, M);
+  mark("materials-done");
+  mark("env-start");
+  const env = createEnvironment(scene, engine, camera, M, currentConfig);
+  mark("env-done");
+
+  // —— 画质：点光源开关与运行中降档（手动切换由 main.ts 重建渲染器完成） ——
+  const setPointLights = (enabled: boolean) => {
+    for (const light of scene.lights) {
+      if (light.getClassName() === "PointLight") light.setEnabled(enabled);
+    }
+  };
+  function applyTier(nextTier: Tier) {
+    if (nextTier === currentConfig.tier) return;
+    currentConfig = configFor(nextTier);
+    applyResolution(currentConfig);
+    env.applyQuality(currentConfig);
+    setPointLights(currentConfig.pointLights);
+  }
 
   // —— 人物 ——
+  mark("actors-start");
   const art = await loadActors(scene);
+  mark("actors-done");
   const mkMat = (name: string, hex: string, glow = 0) => {
     const mat = new StandardMaterial(name, scene);
     const color = Color3.FromHexString(hex);
@@ -339,17 +384,50 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   }
 
   let planted = false;
-  let architecture: Architecture | null = null;
+  // 建筑分批懒建：开局只建玩家附近的据点（旗杆/旗幡/火盆）与看得见的山头寨；
+  // 其余据点与山顶寨等玩家走近（或调试相机对准）时再建，冷启动不再为 300 米外的建筑买单。
+  const architectures: Architecture[] = [];
+  const campsBuilt = new Set<string>();
+  let summitBuilt = false;
+  const CAMP_ARCH_RADIUS = 100;
+  const SUMMIT_ARCH_RADIUS = 140;
   let debug: { position: Vector3; target: Vector3 } | null = null;
+
+  function addArchPart(part: Architecture) {
+    architectures.push(part);
+    env.addCasters(part.casters);
+    setPointLights(currentConfig.pointLights);
+  }
+
+  function buildArchitectureNear(world: World, x: number, z: number) {
+    for (const camp of world.camps) {
+      if (campsBuilt.has(camp.id)) continue;
+      if (Math.hypot(camp.x - x, camp.z - z) > CAMP_ARCH_RADIUS) continue;
+      campsBuilt.add(camp.id);
+      addArchPart(createArchitecture(scene, M, [camp], SUMMIT_OUTPOST, "camps"));
+    }
+    if (!summitBuilt && Math.hypot(SUMMIT_OUTPOST.x - x, SUMMIT_OUTPOST.z - z) <= SUMMIT_ARCH_RADIUS) {
+      summitBuilt = true;
+      addArchPart(createArchitecture(scene, M, [], SUMMIT_OUTPOST, "summit"));
+    }
+  }
 
   function render(world: World, view: View, dt: number) {
     if (!planted) {
+      mark("plant-start");
       env.plant(world.scatter.props);
-      architecture = createArchitecture(scene, M, world.camps, SUMMIT_OUTPOST);
-      env.addCasters(architecture.casters);
+      mark("plant-done");
+      mark("architecture-start");
+      buildArchitectureNear(world, world.player.body.x, world.player.body.z);
+      mark("architecture-done");
       planted = true;
+    } else if (debug) {
+      buildArchitectureNear(world, debug.target.x, debug.target.z);
+      buildArchitectureNear(world, debug.position.x, debug.position.z);
+    } else {
+      buildArchitectureNear(world, world.player.body.x, world.player.body.z);
     }
-    if (architecture) architecture.update(world.time, dt);
+    for (const part of architectures) part.update(world.time, dt);
 
     const player = world.player;
     const seen = new Set<string>();
@@ -447,6 +525,18 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     resize: () => engine.resize(),
     debugCamera(position, target = { x: 0, y: 0, z: 0 }) {
       debug = position ? { position: new Vector3(position.x, position.y, position.z), target: new Vector3(target.x, target.y, target.z) } : null;
+    },
+    quality: {
+      choice,
+      get tier() {
+        return currentConfig.tier;
+      },
+      deviceTier,
+      rendererName: shortRendererName(deviceInfo),
+      get config() {
+        return currentConfig;
+      },
+      applyTier,
     },
   };
 }

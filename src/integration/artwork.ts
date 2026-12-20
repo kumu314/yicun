@@ -13,8 +13,26 @@ import stationUri from "../../public/assets/v2/station.glb?inline";
 import figureUri from "../../public/assets/v2/traveller.glb?inline";
 import weaponsUri from "../../public/assets/v2/arms.glb?inline";
 
+// 内联 GLB 以 base64 形式随单文件打包；解码是冷启动热点，优先走原生 fromBase64，
+// 不支持时用紧循环（比 Uint8Array.from(…, mapper) 逐字节回调快一个量级）。
+function decodeBase64(b64: string): Uint8Array {
+  const fromBase64 = (Uint8Array as unknown as { fromBase64?: (s: string) => Uint8Array }).fromBase64;
+  if (typeof fromBase64 === "function") {
+    try {
+      return fromBase64(b64);
+    } catch {
+      /* 非法字符等异常回退到 atob 路径 */
+    }
+  }
+  const bin = atob(b64);
+  const len = bin.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 async function readGlb(uri: string, name: string, scene: Scene) {
-  const bytes = Uint8Array.from(atob(uri.slice(uri.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+  const bytes = decodeBase64(uri.slice(uri.indexOf(",") + 1));
   const asset = await LoadAssetContainerAsync(bytes, scene, {
     name,
     pluginExtension: ".glb",
