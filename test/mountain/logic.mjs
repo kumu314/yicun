@@ -46,6 +46,7 @@ import {
 } from "../../src/mountain/combat.ts";
 import { WEAPON_MOVES, moveCount, moveSpec, sampleHand } from "../../src/mountain/moves.ts";
 import { CAMPS, SAVE_KEY, createWorld } from "../../src/mountain/world.ts";
+import { soundForWorldEvent } from "../../src/mountain/audio.ts";
 import { scatterProps } from "../../src/mountain/scatter.ts";
 import { SUMMIT_OUTPOST, outpostBlocksSegment } from "../../src/mountain/outpost.ts";
 import { ATLAS_SIZE, MINIMAP_SPAN, mapPoint } from "../../src/mountain/map.ts";
@@ -629,6 +630,15 @@ test("重击标记与输入缓冲：收招后兑现攻击", () => {
   const control = { forward: 0, right: 0, sprint: false, jump: false, climb: false, attack: false, guard: false, aimYaw: 0, weapon: null };
   for (let i = 0; i < 12; i++) world.update(1 / 60, control);
   assert.notEqual(p.phase, "idle", "缓冲的攻击应在收招后兑现");
+});
+
+test("战斗/世界事件映射到音效名", () => {
+  assert.equal(soundForWorldEvent({ kind: "parry", fighter: "p", target: "e", x: 0, y: 0, z: 0 }), "parry");
+  assert.equal(soundForWorldEvent({ kind: "hit", fighter: "e", target: "player", damage: 5, x: 0, y: 0, z: 0 }), "hurt");
+  assert.equal(soundForWorldEvent({ kind: "hit", fighter: "p", target: "e", damage: 5, x: 0, y: 0, z: 0 }), "hit");
+  assert.equal(soundForWorldEvent({ kind: "swing", fighter: "p", weapon: "sword", attackKind: "red" }), "telegraph");
+  assert.equal(soundForWorldEvent({ kind: "camp", camp: {}, state: "cleared" }), "campCleared");
+  assert.equal(soundForWorldEvent({ kind: "message", text: "x" }), null);
 });
 
 console.log("世界");

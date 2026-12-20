@@ -201,6 +201,13 @@ adb shell am start -a android.intent.action.VIEW `
 
 ---
 
+### 5.5 音频类
+
+- `AudioContext` 必须在用户手势里创建/恢复；把合成放在懒初始化里，页面加载阶段不建。
+- 事件→音效名做成纯函数（`soundForWorldEvent`），Node 逻辑测试直接断言，不需要浏览器。
+- 给探针暴露只读 `audio.state/muted`，才能机械验证“真实点击后 running”，而不是靠听。
+- 静音持久化用独立 key，切后台 `suspend`、回前台 `resume`，与存档逻辑分离。
+
 ## 六、可复用命令
 
 ### 桌面 G0

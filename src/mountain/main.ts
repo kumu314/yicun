@@ -5,6 +5,7 @@
 
 import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import { createMapAtlas, drawFullMap, drawMinimap } from "./map.ts";
+import { createAudio } from "./audio.ts";
 import { createRenderer } from "./render.ts";
 import { LAKE, START, heightAt, pathSamples } from "./terrain.ts";
 import { createWorld, loadSave, type Camp, type World, type WorldEvent } from "./world.ts";
@@ -48,6 +49,22 @@ const mapCanvas = el<HTMLCanvasElement>("map-canvas");
 const mapClose = el<HTMLButtonElement>("map-close");
 const qualityOpts = el("quality-opts");
 const qualityNote = el("quality-note");
+const soundToggle = el<HTMLButtonElement>("sound-toggle");
+const audio = createAudio();
+
+function syncSoundUi() {
+  soundToggle.textContent = audio.muted ? "声音：关" : "声音：开";
+  soundToggle.setAttribute("aria-pressed", String(!audio.muted));
+}
+syncSoundUi();
+soundToggle.addEventListener("click", () => {
+  audio.setMuted(!audio.muted);
+  syncSoundUi();
+  audio.resume();
+});
+// 浏览器要求用户手势后才能出声：第一次点击/按键时恢复 AudioContext。
+addEventListener("pointerdown", () => audio.resume(), { once: true });
+addEventListener("keydown", () => audio.resume(), { once: true });
 
 const isTouch = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
 
@@ -567,6 +584,7 @@ function manualSave() {
 }
 
 function handle(events: readonly WorldEvent[]) {
+  audio.handle(events);
   for (const event of events) {
     if (event.kind === "camp") showBanner(event.camp, event.state);
     if (event.kind === "message") showToast(event.text);
@@ -702,7 +720,12 @@ async function boot() {
   }, 2500);
   addEventListener("resize", () => renderer?.resize());
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && running) world.save();
+    if (document.hidden) {
+      audio.suspend();
+      if (running) world.save();
+    } else if (running) {
+      audio.resume();
+    }
   });
   addEventListener("beforeunload", () => {
     if (running) world.save();
@@ -761,6 +784,11 @@ Object.assign(window, {
       get config() { return renderer?.quality.config ?? null; },
       get rebuilding() { return building; },
       set(next: QualityChoice) { return switchQuality(next); },
+    },
+    /** 验收脚本用：只读音频状态，便于确认真实手势后 AudioContext 已 running。 */
+    audio: {
+      get state() { return audio.state; },
+      get muted() { return audio.muted; },
     },
   },
 });

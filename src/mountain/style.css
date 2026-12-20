@@ -381,6 +381,21 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   color: var(--muted);
 }
 
+#start #sound-toggle {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+#start #sound-toggle[aria-pressed="true"] {
+  color: var(--gold);
+  border-color: rgba(200, 162, 60, 0.55);
+}
+
 #start .keys kbd {
   display: inline-block;
   min-width: 20px;

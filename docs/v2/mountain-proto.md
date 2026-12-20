@@ -140,9 +140,9 @@
 
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
-| 纯逻辑 | `node test/mountain/logic.mjs` | 47 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲） |
+| 纯逻辑 | `node test/mountain/logic.mjs` | 48 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.34 MB（gzip-6 841.2 kB，1.2 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.34 MB（gzip-6 842.3 kB，1.1 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -252,6 +252,16 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 **停止规则决定（2026-12-20）**：用户确认没有苹果设备，iOS 真机门无法在可预见时间内补齐。按停止规则第 2 条把 iOS 门降级为「待补」：Android Chrome 真机作为 0.3 已验部分，iOS 门不作为进入第 1 层的前置阻塞；0.3 不标「整层通过」，后续有 iOS 设备时按同清单补测并回填。此决定写进文档并随 1.2 提交。
 
 **模拟器侧复核**：`MOUNTAIN_HEADED=1 node scripts/mountain-touch.mjs http://127.0.0.1:5392`（390 × 844、`hasTouch + isMobile`、DPR 2、真实 CDP `Input.dispatchTouchEvent`）全绿；这不是真机证据。
+
+### 1.1 声音系统（2026-12-20）
+
+**落点**：新 `src/mountain/audio.ts`，全部程序化 WebAudio，零音频文件。`soundForWorldEvent(event)` 是纯函数事件表：`swing → whoosh/telegraph/heavyWhoosh`、`hit → hit/hurt`（目标是玩家时 hurt）、`block/parry/guardBreak/execute/roll/kill/bow/arrow/arrowMiss`、`camp engaged/cleared → drum/清寨锣`、`died/respawn/weapon`。`createAudio()` 懒建 `AudioContext`（必须等用户手势），用一个噪声缓冲 + 振荡器/滤波器/增益包络合成，主增益 0.5；静音写 `localStorage["yicun.mountain.muted"]`，`visibilitychange` 时 `suspend/resume`。
+
+**接入**：`main.ts` 开始页加 `#sound-toggle`（声音：开/关，`aria-pressed` 与本地存储同步），首次 `pointerdown/keydown` 调 `AudioContext.resume()`，`handle(events)` 把世界事件送进音频层，`window.__mountain.audio` 暴露只读 `state/muted` 给探针。
+
+**验证**：`node test/mountain/logic.mjs` **48/48**（新增事件→音效名映射用例）；`tsc --noEmit` 0 错；`MOUNTAIN_HEADED=1 node scripts/mountain-audio.mjs http://127.0.0.1:5392` 通过：真实点击后 `AudioContext.state="running"`，两次点击声音开关得到 `muted=true/stored=1` → `muted=false/stored=0`，进游戏后仍 `running`，零报错。`dist/mountain.html` raw 3,341,264 B、gzip-6 842,340 B、SHA-256 `c026d9550885…`。
+
+**未验**：1.1 门还要求 3 名试玩者中至少 2 人不看屏幕能分辨「弹反成功 / 被击 / 清寨」；本轮只做了机械与浏览器状态验证，试玩听感测试待做。音乐/环境声也尚未接。
 
 ### 1.2 读招规则与防御体系（2026-12-20）
 
