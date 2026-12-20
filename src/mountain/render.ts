@@ -30,6 +30,7 @@ import { heightAt } from "./terrain.ts";
 import { createMaterials } from "./materials.ts";
 import { createEnvironment } from "./environment.ts";
 import { createArchitecture, type Architecture } from "./outpostModel.ts";
+import { createProp, type PropKind } from "./props.ts";
 import { mark } from "./perf.ts";
 import { configFor, pickDeviceTier, renderPixelRatio, resolveTier, shortRendererName, type QualityChoice, type QualityConfig, type Tier } from "./quality.ts";
 
@@ -61,6 +62,8 @@ export type Renderer = Readonly<{
   feedbackStep(dt: number): number;
   /** 镜头震动开关（手机端默认减幅，玩家可彻底关闭）。 */
   setShakeEnabled(enabled: boolean): void;
+  /** WP1 资产预览：在玩家周围摆一组新道具，只用于截图/预算核对。 */
+  previewProps(world: World): void;
   /** 画质档位：自动档的初判与运行中降档（只降不升）。 */
   quality: Readonly<{
     choice: QualityChoice;
@@ -331,6 +334,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
 
   // —— 练习木人：木桩 + 横臂 + 头，外加一块小木牌 ——
   let dummyRoot: TransformNode | null = null;
+  let propPreview: Mesh[] = [];
   function ensureDummy(world: World) {
     if (dummyRoot || !world.training) return;
     dummyRoot = new TransformNode("training-dummy-root", scene);
@@ -712,6 +716,19 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     setShakeEnabled(enabled: boolean) {
       fx.shakeEnabled = enabled;
       if (!enabled) fx.shake = 0;
+    },
+    previewProps(world: World) {
+      for (const mesh of propPreview) mesh.dispose();
+      propPreview = [];
+      const kinds: PropKind[] = ["signpost", "gong", "shrine", "stele", "gourd", "bones", "gate-flag"];
+      const p = world.player.body;
+      kinds.forEach((kind, i) => {
+        const a = (i / kinds.length) * Math.PI * 2;
+        const x = p.x + Math.cos(a) * 3.2;
+        const z = p.z + Math.sin(a) * 3.2;
+        const y = heightAt(x, z);
+        propPreview.push(...createProp(scene, M, kind, x, y, z));
+      });
     },
     resize: () => engine.resize(),
     debugCamera(position, target = { x: 0, y: 0, z: 0 }) {

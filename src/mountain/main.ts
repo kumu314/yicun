@@ -850,6 +850,10 @@ Object.assign(window, {
       get state() { return audio.state; },
       get muted() { return audio.muted; },
     },
+    /** WP1 验收用：在玩家周围摆一组新道具，仅用于截图/预算核对。 */
+    previewProps() {
+      if (renderer && world) renderer.previewProps(world);
+    },
   },
 });
 
