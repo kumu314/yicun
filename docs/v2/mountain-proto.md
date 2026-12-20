@@ -142,7 +142,7 @@
 | --- | --- | --- |
 | 纯逻辑 | `node test/mountain/logic.mjs` | 44 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 新增寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力耗尽/撞墙提示） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.33 MB（gzip-6 839.9 kB，0.2 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.33 MB（gzip-6 840.1 kB，0.3 横屏修复后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -205,7 +205,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 ### 0.1 性能达标（2026-12-20）
 
-**结论**：桌面四场景 30 s 门通过（`verdict.pass=true`）；冷启动 3 次全部 ≤ 2 s 可操作；gzip-6 仍在 1.0 MB 封顶内；零 `pageerror`。**手机中端真机门未验**（0.3 无真机，见下）。共享开发机负载波动很大：通过的这轮最高 76%，另一次同名标准运行在 97% 负载下 `camp-melee` 回落到 p95 33.2 ms / p99 33.5 ms（`D:/opencode_temp/accept2/`，`verdict.pass=false`），作为高负载反例留档，不冒充干净基线。
+**结论**：桌面四场景 30 s 门通过（`verdict.pass=true`）；冷启动 3 次全部 ≤ 2 s 可操作；gzip-6 仍在 1.0 MB 封顶内；零 `pageerror`。**手机中端真机 Android Chrome 已验并通过**（见 0.3）；iOS Safari 真机门仍阻塞。共享开发机负载波动很大：通过的这轮最高 76%，另一次同名标准运行在 97% 负载下 `camp-melee` 回落到 p95 33.2 ms / p99 33.5 ms（`D:/opencode_temp/accept2/`，`verdict.pass=false`），作为高负载反例留档，不冒充干净基线。
 
 **环境与构建**：2026-12-20 UTC；`proto/mountain` 提交 `ca3c8b4`（0.1）；系统 Chrome 159 headed，WebGL `ANGLE (Intel, Intel(R) UHD Graphics (0x00008A56) Direct3D11 vs_5_0, D3D11)`，i5-1035G1 / UHD 620 / 8 逻辑核 / 16 GB；视口 1280 × 720、DPR 1；`dist/mountain.html` raw **3,328,632 B**、gzip-6 **838,971 B**（zlib level 6，gzip-9 835,702 B），SHA-256 **`fa5be916e85f1b2b96fb0a7643209381e10d29dc45b925671024af6bc54392ad`**；距 gzip-6 1,048,576 B 封顶余量 209,605 B。`PERF_SECONDS=30 PERF_COLD_RUNS=3 PERF_OUT_DIR=D:/opencode_temp/accept1 node scripts/mountain-perf.mjs http://127.0.0.1:5392`（脚本只收 base URL，自己补 `/mountain.html`）；构建 SHA、负载、DPR、采样时长均由脚本写入 JSON。
 
@@ -234,18 +234,29 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **性能复测（0.2，30 s × 4 场景 + 冷启动 3 次，1280 × 720 DPR 1）**：分轮结果在 `D:/opencode_temp/accept-02{d,e,f,g,h,i}/`。`accept-02e` 四场景全过（山脚 p95 16.8/p99 17.0、寨门 16.8/33.4、山顶 16.9/33.3、全图 16.8/16.9），但冷启动受当时 100% 负载影响为 2199/3040/2742 ms；`accept-02h` 冷启动 1805/1678/1597 ms 且负载 ≤69% 的干净基线，但山顶 p95 32.2/p99 33.5；`accept-02d` 冷启动 1962/1434/1435 ms、山顶 p99 33.5；单独山顶 30 s（`summit-perf-02/`）在 57→47% 负载下 p95 16.8/p99 17.0、>33.4 ms 仅 0.12%。这些读数的差异与共享机负载（40–100%，含 `msedgewebview2`/`ChatGPT`/`ZCode` 等无关进程）同步变化，没有证据指向本轮代码回退；按证据纪律标为「0.2 性能门需低负载整轮复测」，不把高负载轮当通过，也不把孤立轮冒充整轮通过。
 
-### 0.3 真机与触屏基线（阻塞，未验）
+### 0.3 真机与触屏基线（Android 通过，iOS 阻塞）
 
-- **真机门未通过/未做**：本机没有 iOS Safari 或 Android Chrome 设备，无法完成「各跑一遍：安全区、横竖屏切换、按钮大小与防误触、镜头遮挡、切后台回来恢复；记录机型/系统/浏览器版本」的清单，也没有真机截图与问题清单。CDP 限速只算 CPU 回归，**不能**代替手机 GPU/整机 p95 ≤33.4 ms 的判据（质量计划 0.1/0.3 已写明）。
-- **已在模拟器侧验证**：`MOUNTAIN_HEADED=1 node scripts/mountain-touch.mjs http://127.0.0.1:5392`（390 × 844、`hasTouch + isMobile`、DPR 2、真实 CDP `Input.dispatchTouchEvent`）全绿：开始键可触摸开局、摇杆推行走、斩/守/跳/换/攀手势与山海图开关都成立，8 个 HUD/控件全在视口内且两两不重叠，零 `pageerror`。这不是真机证据。
-- **下一步**：需要有一台 iOS Safari 与一台 Android Chrome 真机时按清单补测并留档；在此之前 0.3 保持「阻塞/未验」，不宣布通过。
+**Android Chrome 真机通过**：OPPO PJV110（Reno12），Android 15 / SDK 35，Chrome 158.0.8127.107，USB adb 授权 + CDP 接管，视口 360 × 652、DPR 3，自动档识别为「均衡」、渲染 450 × 815；构建为 0.3 横屏修复后的 `dist/mountain.html`（raw 3,332,363 B、gzip-6 840,088 B、SHA-256 `9b67c5dcb073…`）。证据脚本 `scripts/mountain-device-touch.mjs` 与 `scripts/mountain-device-perf.mjs` 入仓，JSON 与截图在 `D:/opencode_temp/shots-device/`。
+
+| 0.3 真机项 | 结果 |
+| --- | --- |
+| 安全区/控件 | Android 四边 inset 均为 0；7 个控件全在视口内、两两不重叠，最小控件 46 px；竖屏与矮横屏（764 × 208）均无重叠。横屏原小地图 168 px 压住摇杆，已加 `(orientation: landscape) and (max-height: 480px)` 规则缩到 64 px 置左上并右移血条，重跑通过 |
+| 手势 | 摇杆推动真实位移、守按住期间 `guard=true`、斩进入出手相位、跳离地、换兵器、小地图开图并冻结世界（Δt < 0.03 s） |
+| 后台恢复 | HOME 切后台再回 Chrome，`running=true` 且世界时间继续、血量正常 |
+| 横竖屏 | 360 × 652 ↔ 764 × 208 ↔ 360 × 652，控件全在视口内且无重叠；截图 `01-device-start / 02-device-gameplay / 03-device-map / 04-device-landscape.png` |
+| 30 s × 4 场景 | 山脚 p95 16.8 / p99 16.8；寨门混战 p95 33.4 / p99 33.5；山顶 p95 16.8 / p99 16.8；打开全图 p95 16.8 / p99 16.8（ms）。**手机门 p95 ≤33.4 ms 全过**；寨门 p99 略超 33.4 但手机门只判 p95，且当时宿主机负载 59–100% |
+| 报错 | 全程零 `pageerror`、零 console error |
+
+**iOS Safari 真机仍阻塞/未验**：本机没有 iOS 设备，无法完成 iOS Safari 的安全区（刘海/动态岛）、横竖屏、按钮防误触、切后台恢复清单与截图。按质量计划，0.3 整体仍标「iOS 阻塞」，不宣布整层通过；需要 iOS 真机时按同一清单补测。首次触摸发声按计划推迟到 1.1（音频层）。
+
+**模拟器侧复核**：`MOUNTAIN_HEADED=1 node scripts/mountain-touch.mjs http://127.0.0.1:5392`（390 × 844、`hasTouch + isMobile`、DPR 2、真实 CDP `Input.dispatchTouchEvent`）全绿；这不是真机证据。
 
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
 - 一次攀爬在 46° 以上陡坡只能上约 4.6 m（体力 100、消耗 16/s），掉下崖必须沿山路绕回。
 - 没有音效、任务、对话；据点清除只有一行 HUD 文本。
-- 性能按四场景各 30 s 采样过（0.1 记录），但共享开发机负载波动 12–97%；97% 负载时 `camp-melee` 会回落到 p95 33.2 ms，手机真机未测。
+- 性能按四场景各 30 s 采样过（0.1 记录），但共享开发机负载波动 12–100%；97% 负载时 `camp-melee` 会回落到 p95 33.2 ms。Android Chrome 真机已测（0.3），iOS Safari 真机未测。
 - 树、岩石、灌木、草丛不投射阴影（只接收建筑/人物阴影），以免阴影通道被 thin instance 拖垮；湖面是单层平面 + 法线流动，没有真实反射与折射；远山是无雾的三层环形剪影，不是真几何。
 - 存档只写 `localStorage`（`yicun.mountain.save.v2`），不涉及后端与回放契约。
 - 望楼不能爬上去，只是地标；匪首和普通敌人在同一套走路/战斗 AI 里，只是更大更能打。

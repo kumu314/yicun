@@ -808,3 +808,20 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   .map-card { gap: 8px; padding: 12px; }
   .map-legend { gap: 4px 10px; font-size: 10.5px; }
 }
+
+/* 矮横屏（手机横过来，常见 764×208）：小地图与摇杆同在左侧，
+   默认 168px 会压住摇杆；缩到左上角，血条右移，控件各自留位。 */
+@media (orientation: landscape) and (max-height: 480px) {
+  #minimap-wrap { top: 8px; bottom: auto; left: 8px; width: 64px; height: 64px; }
+  #minimap-wrap kbd { display: none; }
+  .vitals { top: 8px; left: 80px; width: min(190px, 30vw); }
+  #stick { left: 10px; bottom: 8px; }
+  #touch .pad { right: 10px; bottom: 8px; }
+  #touch-weapon { right: 142px; bottom: 100%; margin-bottom: 6px; }
+  #weapons { top: 6px; bottom: auto; padding: 3px; }
+  #weapons .slot { padding: 3px 8px; font-size: 11px; }
+  #weapons .slot kbd { display: none; }
+  .readout div:nth-child(3) { display: none; }
+  #toast { bottom: calc(100% - 24px); max-width: 52vw; }
+  #banner { top: 76px; max-width: 52vw; }
+}
