@@ -142,7 +142,7 @@
 | --- | --- | --- |
 | 纯逻辑 | `node test/mountain/logic.mjs` | 50 项全绿（地形/物理/战斗/AI 绕行/存档/山顶寨碰撞与匪首/山海图坐标/四兵器招式轮换与手部轨闭合；0.2 寨墙挡刀挡箭、门洞放行、长崖放弃追击、体力/撞墙提示；1.2 弹反窗口/红招/破防招、翻滚无敌帧/体力/处决、重击与输入缓冲；1.1 事件→音效名映射；1.4 练习木人、轻松模式） |
 | 类型 | `npx tsc --noEmit` | 0 错 |
-| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.36 MB（gzip-6 846.7 kB，WP4 部分后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
+| 构建 | `npm run build` | 通过，`dist/mountain.html` 3.36 MB（gzip-6 846.8 kB，WP4 后）；驿站主构建不变。注：本机 npm 默认拦 esbuild postinstall，`package.json` 里加了 `allowScripts: { "esbuild@0.25.12": true }` 才能出包 |
 | 人物建模 | `probe-char.mjs`（**未入仓**） | **待复测**：原 7 机位近景脚本从未进 git，历史结论（「零页面报错；正面交领、袖口、护腕、腰带垂旒、开襟下摆与内裙清晰，无大腿穿模；半身像眼眉鼻唇、抹额、顶髻发簪可辨；背面信筒/皮囊/抹额垂带可见；游玩视角轮廓干净」，2026-12-19）无脚本可复跑，只作历史记录；人物模型已冻结（`D:/CodexOutputs/一寸/行者从头建模/`），待补探针后重测 |
 | 人物回归 | `scripts/mountain-moves.mjs`、`scripts/mountain-cg.mjs`、`scripts/mountain-outpost.mjs`（0.0 入仓；原 `probe-game-moves.mjs` / `probe-outpost.mjs` / `probe-cg.mjs` 未入仓） | 2026-12-20 headed 复跑全过：四兵器 `strike` 0→1→2→3、行走 8.115 m / 2.15 模拟秒、零 `pageerror`；9 个 CG 机位 + 山顶寨/匪首/山海图探针零报错（读数见下方 0.0 节）；旧 6.854 m 与 fps 38.9 单次读数标「待复测」 |
 | 山寨几何自检 | 临时 node 脚本（**未入仓**）；寨墙/门洞部分已由 `scripts/mountain-outpost.mjs` 覆盖 | 寨墙外环（r=22）/内环（r=10.78）南向门洞可通行、环墙 14/14 角度被挡（2026-12-20 实测）；其余历史几何读数（外墙 224 桩、内墙 107 桩、厅/营房/旗杆落位与不重叠）**待复测**，待 0.2 移入 `test/mountain/logic.mjs` |
@@ -309,13 +309,13 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **未做**：寨门“破门闩”与侧路潜入还没做；援兵实体、弓手上墙、锣手独立敌人也未做。目前是“破锣后过门”与“清光”两条路，WP3 仍未整项完成。
 
-### 2.3 清寨换旗与地图注脚（WP4 部分，2026-12-20）
+### 2.3 清寨三变化（WP4，2026-12-20）
 
-**落点**：`outpostModel.ts` 通过 `flagRefs` 记录五据点旗与山顶门楼竖幅，返回的 `setCleared(campId, cleared)` 把对应旗材质换成共享「义」字材质（`banner-cleared-camp` / `banner-summit-cleared-gate`），重复调用无副作用；`render.ts` 每帧同步 cleared 状态；`story.ts` 增 `CAMP_NOTES`，`map.ts` 在全图已清据点名下方画民生注脚。
+**落点**：`outpostModel.ts` 通过 `flagRefs` 记录五据点旗与山顶门楼竖幅，返回的 `setCleared(campId, cleared)` 把对应旗材质换成共享「义」字材质（`banner-cleared-camp` / `banner-summit-cleared-gate`），并关闭该批建筑的火苗/火星/烟柱、把灯火压到 12%，重复调用无副作用；`render.ts` 每帧同步 cleared 状态；`story.ts` 增 `CAMP_NOTES`，`map.ts` 在全图已清据点名下方画民生注脚。
 
-**验证**：`tsc --noEmit` 0 错，逻辑 52/52；`MOUNTAIN_HEADED=1 node scripts/mountain-clear.mjs http://127.0.0.1:5392` 通过：清寨前无 `banner-cleared-camp`，把山脚哨卡设为 cleared 后旗材质切换、全图打开且截图可见「哨卡已清：挑夫重新上路」注脚，零报错。`dist/mountain.html` raw 3,358,095 B、gzip-6 846,679 B、SHA-256 `b94bd678d682…`。
+**验证**：`tsc --noEmit` 0 错，逻辑 52/52；`MOUNTAIN_HEADED=1 node scripts/mountain-clear.mjs http://127.0.0.1:5392` 通过：清寨前无 `banner-cleared-camp`，把山脚哨卡设为 cleared 后旗材质切换、`ember-flames-foothill` 关闭、全图打开且截图可见「哨卡已清：挑夫重新上路」注脚，零报错。`dist/mountain.html` raw 3,358,181 B、gzip-6 846,796 B、SHA-256 `3ea268aff3d6…`。
 
-**未做**：火盆/望楼灯的清寨变化、寨门开/逃散敌减少尚未做；WP4 的“三处可见变化”目前只有两处，未整项完成。
+**未做**：寨门开/逃散敌减少、望楼灯单独熄灭还没做；WP4 的三处可见变化已落地（旗、火/灯、地图注脚）。
 
 ## 已知限制
 

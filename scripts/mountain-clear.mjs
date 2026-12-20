@@ -30,6 +30,7 @@ try {
   report.afterFlag = await page.evaluate(() => ({
     clearedFlag: window.__mountain.renderer.scene.meshes.some((m) => (m.material?.name ?? "").includes("cleared-camp")),
     materialNames: window.__mountain.renderer.scene.meshes.filter((m) => (m.material?.name ?? "").includes("cleared-camp")).map((m) => m.material.name).slice(0, 5),
+    flames: window.__mountain.renderer.scene.getMeshByName("ember-flames-foothill")?.isEnabled() ?? null,
   }));
   await page.evaluate(() => window.__mountain.toggleMap(true));
   await page.waitForFunction(() => window.__mountain.mapOpen === true, undefined, { timeout: 15000 });
@@ -39,6 +40,7 @@ try {
   report.ok = errors.length === 0
     && report.before.clearedFlag === false
     && report.afterFlag.clearedFlag === true
+    && report.afterFlag.flames === false
     && report.mapOpen === true;
 } catch (e) {
   report.error = String(e?.message ?? e);

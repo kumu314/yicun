@@ -144,6 +144,8 @@ export function createArchitecture(
   const casters: Mesh[] = [];
   const flagRefs = new Map<string, { mesh: Mesh; mat: StandardMaterial }[]>();
   const clearedState = new Map<string, boolean>();
+  const ownCampId = scope === "summit" ? outpost.id : camps[0]?.id;
+  let partCleared = false;
 
   // —— 通用摆放 ——
   function place(mesh: Part, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) {
@@ -1653,7 +1655,7 @@ export function createArchitecture(
     // 灯笼与火光的明暗呼吸。
     for (const l of lights) {
       const flicker = 0.86 + 0.1 * Math.sin(time * l.speed + l.phase) + 0.06 * Math.sin(time * l.speed * 2.7 + l.phase * 2.1);
-      l.light.intensity = l.base * flicker;
+      l.light.intensity = l.base * flicker * (partCleared ? 0.12 : 1);
     }
   }
 
@@ -1662,6 +1664,12 @@ export function createArchitecture(
   function setCleared(campId: string, cleared: boolean) {
     if (clearedState.get(campId) === cleared) return;
     clearedState.set(campId, cleared);
+    if (campId === ownCampId) {
+      partCleared = cleared;
+      if (flameBatch) flameBatch.mesh.setEnabled(!cleared);
+      if (sparkBatch) sparkBatch.mesh.setEnabled(!cleared);
+      for (const s of smokes) s.mesh.setEnabled(!cleared);
+    }
     const refKey = campId === "summit" ? "summit-gate" : campId;
     const refs = flagRefs.get(refKey);
     if (!refs) return;
