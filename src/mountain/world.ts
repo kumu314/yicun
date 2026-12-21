@@ -37,6 +37,7 @@ import {
 } from "./director.ts";
 import { makeBody, stepBody, MAX_STAMINA } from "./physics.ts";
 import { FRAGMENTS } from "./story.ts";
+import { diagnoseDeath, type DeathLessonId, type FatalEvidence } from "./lessons.ts";
 import { WEAPON_MOVES } from "./moves.ts";
 import { flags } from "./features.ts";
 import {
@@ -271,6 +272,7 @@ export type WorldEvent =
   | Readonly<{ kind: "bar"; campId: "stockade"; hp: number; maxHp: number }>
   | Readonly<{ kind: "reinforce"; campId: string; count: number }>
   | Readonly<{ kind: "sidepath" }>
+  | Readonly<{ kind: "deathLesson"; lessonId: DeathLessonId }>
   | Readonly<{ kind: "weapon"; weapon: WeaponId }>
   | Readonly<{ kind: "relic"; id: string; name: string; relicKind: RelicKind; lines: readonly string[] }>
   | Readonly<{ kind: "shrine"; id: string; name: string; first: boolean; pending: boolean }>;
@@ -735,6 +737,7 @@ export function createWorld(
     shrineInside: new Set<string>(),
     ringerChannel: 0,
     postedShots: 0,
+    fatal: null as FatalEvidence | null,
     reinforce,
     flee: new Map<string, FleeState>(),
     stealthHidden: false,
@@ -1028,7 +1031,11 @@ export function createWorld(
         const bodyEvents = stepBody(player.body, input, terrain, dt);
         for (const event of bodyEvents) {
           if (event.kind === "landed" && event.damage > 0) {
+            const beforeHp = player.hp;
             player.hp = Math.max(0, player.hp - event.damage);
+            if (state.learningEnabled && !state.died && !state.fatal && beforeHp > 0 && player.hp <= 0) {
+              state.fatal = { kind: "fall", attacker: null };
+            }
             events.push({ kind: "message", text: `坠落 ${event.drop.toFixed(1)} m，伤 ${Math.round(event.damage)}` });
           }
           if (event.kind === "entered-water") events.push({ kind: "message", text: "入水：WASD 游泳，空格可扒岸" });
@@ -1069,6 +1076,8 @@ export function createWorld(
         && stockadeGong.state === "silent"
         && state.engaged !== stockadeCamp
         && inCorridor(player.body.x, player.body.z);
+      // 致命证据：以本帧战斗开始前的气血为基准，逐条伤害事件回放，锁存把气血打到 ≤0 的那一条。
+      const hpBeforeCombat = player.hp;
       for (const enemy of enemies) {
         if (enemy.dead) continue;
         if (Math.hypot(enemy.body.x - player.body.x, enemy.body.z - player.body.z) > 70) continue;
@@ -1144,6 +1153,35 @@ export function createWorld(
       }
       stepFighter(player, fighters, terrain, dt, combat);
       stepArrows(state.arrows, fighters, terrain, dt, combat);
+
+      if (state.learningEnabled && !state.died && !state.fatal && hpBeforeCombat > 0 && player.hp <= 0) {
+        let hp = hpBeforeCombat;
+        let found: FatalEvidence | null = null;
+        for (const ev of combat) {
+          if (ev.kind !== "hit" && ev.kind !== "arrowHit" && ev.kind !== "block") continue;
+          if (ev.target !== player.id) continue;
+          if (ev.kind === "hit") {
+            hp -= ev.damage;
+            if (hp <= 0) {
+              found = { kind: "melee", unblockable: !!ev.unblockable, fromBack: !!ev.fromBack, attacker: ev.fighter };
+              break;
+            }
+          } else if (ev.kind === "arrowHit") {
+            hp -= ev.damage;
+            if (hp <= 0) {
+              found = { kind: "arrow", attacker: ev.owner };
+              break;
+            }
+          } else {
+            hp -= ev.damage ?? 0;
+            if (hp <= 0) {
+              found = { kind: "blocked", attacker: ev.fighter };
+              break;
+            }
+          }
+        }
+        state.fatal = found;
+      }
 
       // 脱战回血：上山一趟要几分钟，蹭伤不该一路背到峰顶。
       // 比敌人慢（3/s 对 4/s），也比敌人晚一刻（6 s），拉开距离再喘气才有意义。
@@ -1407,6 +1445,10 @@ export function createWorld(
       // —— 死亡与重生 ——
       if (player.hp <= 0 && !state.died) {
         state.died = true;
+        if (state.learningEnabled) {
+          const lessonId = diagnoseDeath(state.fatal);
+          if (lessonId) events.push({ kind: "deathLesson", lessonId });
+        }
         events.push({ kind: "died" });
       }
       if (state.died) {
@@ -1614,6 +1656,7 @@ export function createWorld(
       resetDirector(director);
       state.arrows.length = 0;
       state.engaged = null;
+      state.fatal = null;
       state.shrineInside.clear();
       state.quiver = quiverCap;
       if (state.siegeEnabled) {

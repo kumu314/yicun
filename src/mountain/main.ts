@@ -14,6 +14,7 @@ import { HEAVY_HOLD, PARRY_WINDOW_DESKTOP, PARRY_WINDOW_TOUCH } from "./combat.t
 import { mark } from "./perf.ts";
 import { CHOICE_LABEL, TIER_LABEL, readQualityChoice, writeQualityChoice, type QualityChoice } from "./quality.ts";
 import { flags, setFlag, type FeatureName } from "./features.ts";
+import { DEATH_LESSONS, type DeathLessonId } from "./lessons.ts";
 import { musicStateFor } from "./music.ts";
 import { RELIC_KIND_LABEL, SECRETS, SHRINE_STAT_LABEL, SHRINE_UPGRADE, secretY, type RelicKind, type ShrineStat } from "./secrets.ts";
 
@@ -60,6 +61,9 @@ const qualityNote = el("quality-note");
 const soundToggle = el<HTMLButtonElement>("sound-toggle");
 const shakeToggle = el<HTMLButtonElement>("shake-toggle");
 const easyToggle = el<HTMLButtonElement>("easy-toggle");
+const lessonsToggle = el<HTMLButtonElement>("lessons-toggle");
+const deathLessonEl = el("death-lesson");
+const afterthoughtEl = el("afterthought");
 const quiverRow = el("quiver-row");
 const quiverBar = el<HTMLMeterElement>("quiver-bar");
 const quiverText = el("quiver-text");
@@ -73,8 +77,19 @@ const shrineButtons = Array.from(shrinePanel.querySelectorAll<HTMLButtonElement>
 const audio = createAudio();
 const SHAKE_KEY = "yicun.mountain.shake";
 const EASY_KEY = "yicun.mountain.easy";
+const LESSONS_KEY = "yicun.mountain.lessons";
 let shakeEnabled = (() => { try { return localStorage.getItem(SHAKE_KEY) !== "0"; } catch { return true; } })();
 let easyEnabled = (() => { try { return localStorage.getItem(EASY_KEY) === "1"; } catch { return false; } })();
+// learning：死亡余韵复盘偏好（默认开；只影响显示，不写存档）。记忆内重复计数，不记死亡次数。
+let lessonsEnabled = (() => { try { return localStorage.getItem(LESSONS_KEY) !== "0"; } catch { return true; } })();
+let currentDeathLesson: DeathLessonId | null = null;
+let lastAfterthoughtId: DeathLessonId | null = null;
+let afterthoughtRepeat = 0;
+let afterthoughtShowTimer: number | null = null;
+let afterthoughtHideTimer: number | null = null;
+let pendingAfterthought: string | null = null;
+const AFTERTHOUGHT_DELAY_MS = 2600;
+const AFTERTHOUGHT_SHOW_MS = 5500;
 
 function syncSoundUi() {
   soundToggle.textContent = audio.muted ? "声音：关" : "声音：开";
@@ -121,6 +136,53 @@ easyToggle.addEventListener("click", () => {
   easyEnabled = !easyEnabled;
   try { localStorage.setItem(EASY_KEY, easyEnabled ? "1" : "0"); } catch {}
   applyEasy();
+});
+
+function syncLessonsUi() {
+  lessonsToggle.hidden = !flags.learning;
+  lessonsToggle.textContent = lessonsEnabled ? "复盘提示：开" : "复盘提示：关";
+  lessonsToggle.setAttribute("aria-pressed", String(lessonsEnabled));
+}
+function clearAfterthought(clearPending = true) {
+  if (afterthoughtShowTimer !== null) { clearTimeout(afterthoughtShowTimer); afterthoughtShowTimer = null; }
+  if (afterthoughtHideTimer !== null) { clearTimeout(afterthoughtHideTimer); afterthoughtHideTimer = null; }
+  afterthoughtEl.classList.remove("show");
+  afterthoughtEl.textContent = "";
+  if (clearPending) pendingAfterthought = null;
+}
+function clearDeathLessonText() {
+  deathLessonEl.textContent = "";
+}
+function scheduleAfterthought(id: DeathLessonId) {
+  const copy = DEATH_LESSONS[id];
+  if (!copy || !lessonsEnabled || !flags.learning) return;
+  if (id === lastAfterthoughtId) afterthoughtRepeat++;
+  else { lastAfterthoughtId = id; afterthoughtRepeat = 1; }
+  // 同句连续第 1、2 次显示完整余韵；第 3 次起只在死亡页留短句，不唠叨。
+  if (afterthoughtRepeat > 2) return;
+  pendingAfterthought = copy.text;
+  clearAfterthought(false);
+  pendingAfterthought = copy.text;
+  afterthoughtShowTimer = window.setTimeout(() => {
+    afterthoughtShowTimer = null;
+    if (!lessonsEnabled || !flags.learning || !pendingAfterthought) return;
+    afterthoughtEl.textContent = pendingAfterthought;
+    afterthoughtEl.classList.add("show");
+    afterthoughtHideTimer = window.setTimeout(() => {
+      afterthoughtHideTimer = null;
+      afterthoughtEl.classList.remove("show");
+      afterthoughtEl.textContent = "";
+    }, AFTERTHOUGHT_SHOW_MS);
+  }, AFTERTHOUGHT_DELAY_MS);
+}
+lessonsToggle.addEventListener("click", () => {
+  lessonsEnabled = !lessonsEnabled;
+  try { localStorage.setItem(LESSONS_KEY, lessonsEnabled ? "1" : "0"); } catch {}
+  syncLessonsUi();
+  if (!lessonsEnabled) {
+    clearAfterthought(true);
+    clearDeathLessonText();
+  }
 });
 let running = false;
 let last = 0;
@@ -305,6 +367,8 @@ function toggleMap(open = !mapOpen) {
   mapOverlay.classList.toggle("show", mapOpen);
   mapOverlay.setAttribute("aria-hidden", String(!mapOpen));
   if (mapOpen) {
+    // clearAfterthought... 看地图时收起余韵句，不挡图。
+    clearAfterthought(true);
     // 看地图时别让角色继续走：清掉按住的方向和出手状态，并放开指针锁。
     keys.clear();
     attackHeld = false;
@@ -835,12 +899,21 @@ function handle(events: readonly WorldEvent[]) {
     if (event.kind === "message") showToast(event.text);
     if (event.kind === "saved") saveFlash = 1.2;
     if (event.kind === "weapon") syncWeaponSlots();
+    if (event.kind === "deathLesson") {
+      currentDeathLesson = event.lessonId;
+      if (lessonsEnabled && flags.learning) deathLessonEl.textContent = DEATH_LESSONS[event.lessonId].short;
+      else clearDeathLessonText();
+    }
     if (event.kind === "died") {
+      clearAfterthought(true);
       deathScreen.classList.add("show");
       audio.music("defeat");
     }
     if (event.kind === "respawn") {
       deathScreen.classList.remove("show");
+      clearDeathLessonText();
+      if (lessonsEnabled && flags.learning && currentDeathLesson) scheduleAfterthought(currentDeathLesson);
+      currentDeathLesson = null;
       showToast("回到最近的检查点", 2.4);
     }
   }
@@ -1008,6 +1081,7 @@ async function boot() {
   world.setTempoEnabled(flags.tempo);
   world.setLearningEnabled(flags.learning);
   syncSecretsUi();
+  syncLessonsUi();
   applyEasy();
   mark("world-done");
   weaponSlots();
@@ -1055,6 +1129,11 @@ function begin(fresh: boolean) {
     hideRelic();
     refreshShrinePanel();
     syncSecretsUi();
+    clearAfterthought(true);
+    clearDeathLessonText();
+    currentDeathLesson = null;
+    lastAfterthoughtId = null;
+    afterthoughtRepeat = 0;
   }
   startScreen.classList.add("hidden");
   if (isTouch) touch.classList.add("show");
@@ -1130,6 +1209,12 @@ Object.assign(window, {
         }
         renderer?.setWeatherEnabled(flags.weather);
         syncSecretsUi();
+        syncLessonsUi();
+        if (!flags.learning) {
+          clearAfterthought(true);
+          clearDeathLessonText();
+          currentDeathLesson = null;
+        }
       },
     },
     /** WP6 验收用：敌人种类/存活/出手名额与群战导演快照。 */
@@ -1171,6 +1256,14 @@ Object.assign(window, {
     events: {
       get all() { return eventHistory.slice(); },
       clear() { eventHistory.length = 0; },
+    },
+    /** learning 验收用：复盘开关可见性与当前显示状态（只读）。 */
+    lessons: {
+      get enabled() { return !!world && world.learningEnabled && lessonsEnabled; },
+      get toggleVisible() { return !lessonsToggle.hidden; },
+      get shortText() { return deathLessonEl.textContent ?? ""; },
+      get afterthoughtText() { return afterthoughtEl.textContent ?? ""; },
+      get afterthoughtShown() { return afterthoughtEl.classList.contains("show"); },
     },
     /** WP8 验收用：手动触发一次水墨转场（与清寨/结局走同一个函数）。 */
     fx: {

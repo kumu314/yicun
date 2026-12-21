@@ -129,8 +129,8 @@ export type CombatWorld = TerrainWorld &
 
 export type CombatEvent =
   | Readonly<{ kind: "swing"; fighter: string; weapon: WeaponId; attackKind: AttackKind }>
-  | Readonly<{ kind: "hit"; fighter: string; target: string; damage: number; x: number; y: number; z: number; unblockable?: boolean }>
-  | Readonly<{ kind: "block"; fighter: string; target: string; x: number; y: number; z: number }>
+  | Readonly<{ kind: "hit"; fighter: string; target: string; damage: number; x: number; y: number; z: number; unblockable?: boolean; fromBack?: boolean }>
+  | Readonly<{ kind: "block"; fighter: string; target: string; x: number; y: number; z: number; damage?: number }>
   | Readonly<{ kind: "shieldBlock"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "shieldBreak"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "parry"; fighter: string; target: string; x: number; y: number; z: number }>
@@ -329,7 +329,10 @@ export function resolveMelee(
     let damage = spec.damage * attacker.damageScale * heightScale(attacker, target) * falloff * (attacker.heavy ? 1.35 : 1) * target.damageTaken;
     // 翻滚无敌帧：这一步攻击直接穿过。
     if (target.invulnerable > 0) continue;
-    const facing = angleGap(Math.atan2(-dx, -dz), target.yaw) < 1.25;
+    const toAttackerYaw = Math.atan2(-dx, -dz);
+    const facing = angleGap(toAttackerYaw, target.yaw) < 1.25;
+    // 真后锥（约背后 ±54°）：只用于死亡复盘证据；侧面不算背后。
+    const fromBack = angleGap(toAttackerYaw, target.yaw) > 2.2;
     // 盾匪（WP6）：盾还举着、且攻击者在其正面盾弧内时——
     //   轻击（非重击/非破防招/非鞭）被完全挡下，攻击者反震顿一下；
     //   重击（长按斩，heavy 或 attackKind=break）与鞭扫破防：盾落下 SHIELD_BREAK_TIME 秒，伤害照常结算；
@@ -380,14 +383,15 @@ export function resolveMelee(
         continue;
       }
       damage *= 0.2;
-      target.hp = Math.max(0, target.hp - Math.round(damage));
+      const blockedDamage = Math.round(damage);
+      target.hp = Math.max(0, target.hp - blockedDamage);
       target.stagger = Math.max(target.stagger, 0.28);
       target.posture = Math.min(target.postureMax, target.posture + (attacker.heavy ? 18 : 8));
       if (target.posture >= target.postureMax) {
         target.executable = 2.2;
         target.stagger = Math.max(target.stagger, 1.0);
       }
-      events.push({ kind: "block", fighter: attacker.id, target: target.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
+      events.push({ kind: "block", fighter: attacker.id, target: target.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z, damage: blockedDamage });
     } else {
       target.hp = Math.max(0, target.hp - Math.round(damage));
       target.lastHitAt = 0;
@@ -401,6 +405,7 @@ export function resolveMelee(
         kind: "hit", fighter: attacker.id, target: target.id, damage: Math.round(damage),
         x: target.body.x, y: target.body.y + CHEST, z: target.body.z,
         unblockable: attacker.attackKind === "red" ? true : undefined,
+        fromBack: fromBack ? true : undefined,
       });
     }
     if (target.hp <= 0) {

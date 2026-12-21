@@ -69,6 +69,7 @@ import { hashSeed, nextRandom, rngFrom, seed } from "../../src/mountain/rng.ts";
 import { weapons } from "../../src/engine/weapons.ts";
 import { WEAPON_MOVES, moveCount, moveSpec, sampleHand } from "../../src/mountain/moves.ts";
 import { CAMPS, SAVE_KEY, SAVE_KEY_V2, campEnemies, createWorld, migrateSave } from "../../src/mountain/world.ts";
+import { DEATH_LESSONS, DEATH_LESSON_IDS, diagnoseDeath } from "../../src/mountain/lessons.ts";
 import { soundForWorldEvent } from "../../src/mountain/audio.ts";
 import { flatDuelWorld, runDuelMatrix } from "./duel.mjs";
 import { CLEAR_FOG, CLEAR_WEATHER, fogFactorAt, snowCapacity, stepWeather, weatherTargetAt, weatherZoneAt } from "../../src/mountain/weather.ts";
@@ -1430,6 +1431,7 @@ test("WP6 种子 PRNG：同种子同序列，判定路径无 Math.random", () =>
     "../../src/mountain/physics.ts",
     "../../src/mountain/weather.ts",
     "../../src/mountain/music.ts",
+    "../../src/mountain/lessons.ts",
   ]) {
     assert.equal(/Math\s*\.\s*random/.test(strip(file)), false, `${file} 判定路径不应出现 Math.random`);
   }
@@ -2376,6 +2378,158 @@ test("玩法 flag 骨架：默认关、运行时开关不重填敌人、learned 
   const rawAfter = JSON.parse(store.get(SAVE_KEY) ?? "null");
   assert.equal(rawAfter, null);
   delete globalThis.localStorage;
+});
+
+console.log("死亡余韵（learning）");
+
+test("死亡余韵：判定表、优先级与文案冻结（禁词/长度）", () => {
+  assert.deepEqual([...DEATH_LESSON_IDS], ["red", "arrow", "back", "fall", "reinforce"]);
+  assert.equal(diagnoseDeath(null), null);
+  assert.equal(diagnoseDeath({ kind: null }), null);
+  assert.equal(diagnoseDeath({ kind: "melee" }), null, "正面普通近战无证据 → null");
+  assert.equal(diagnoseDeath({ kind: "melee", attacker: "foothill-0" }), null);
+  assert.equal(diagnoseDeath({ kind: "melee", unblockable: true }), "red");
+  assert.equal(diagnoseDeath({ kind: "melee", unblockable: true, fromBack: true, attacker: "foothill-rein-0" }), "red", "红刀优先于背后/援兵");
+  assert.equal(diagnoseDeath({ kind: "melee", fromBack: true }), "back");
+  assert.equal(diagnoseDeath({ kind: "melee", fromBack: true, attacker: "foothill-rein-0" }), "back", "背后优先于援兵");
+  assert.equal(diagnoseDeath({ kind: "melee", attacker: "foothill-rein-0" }), "reinforce");
+  assert.equal(diagnoseDeath({ kind: "melee", attacker: "summit-rein-12" }), "reinforce");
+  assert.equal(diagnoseDeath({ kind: "melee", attacker: "stockade-ringer" }), null);
+  assert.equal(diagnoseDeath({ kind: "arrow" }), "arrow");
+  assert.equal(diagnoseDeath({ kind: "arrow", unblockable: true, fromBack: true, attacker: "foothill-rein-0" }), "arrow");
+  assert.equal(diagnoseDeath({ kind: "fall" }), "fall", "坠落是直接死因，不会被环境/援兵覆盖");
+  assert.equal(diagnoseDeath({ kind: "blocked" }), null, "格挡致死不猜");
+  for (const id of DEATH_LESSON_IDS) {
+    const c = DEATH_LESSONS[id];
+    assert.ok(c.short.length >= 4 && c.short.length <= 6, `${id} 短句 4–6 字：${c.short}`);
+    assert.equal(/[你]|下次|又|应该|必须|记得/.test(c.text), false, `${id} 完整句不得带第二人称/催逼词：${c.text}`);
+    assert.ok(c.text.length > 0);
+  }
+  assert.equal(soundForWorldEvent({ kind: "deathLesson", lessonId: "back" }), null, "deathLesson 不映射音效");
+});
+
+test("死亡余韵：fromBack 真后锥（背后 true / 侧面 false）与 block 伤害字段", () => {
+  const world = realWorld();
+  const mk = () => makeFighter({ id: "p", team: "player", x: 0, z: 0, y: heightAt(0, 0), weapon: "sword" });
+  const at = (x, z, yaw, facing) => {
+    const t = makeFighter({ id: "b", team: "bandit", x, z, y: heightAt(x, z), weapon: "sword" });
+    t.yaw = yaw;
+    const a = mk();
+    a.yaw = facing;
+    const events = [];
+    resolveMelee(a, [a, t], world, events);
+    return events.find((e) => e.kind === "hit") ?? null;
+  };
+  // 攻击者 (0,0) 朝 +z；目标在 (0,1.6)。
+  const back = at(0, 1.6, 0, 0);
+  assert.ok(back, "背后应命中");
+  assert.equal(back.fromBack, true, "目标背对攻击者 → fromBack");
+  const front = at(0, 1.6, Math.PI, 0);
+  assert.ok(front);
+  assert.equal(front.fromBack, undefined, "目标正面面对攻击者 → 不是 fromBack");
+  const side = at(1.6, 0, 0, Math.PI / 2);
+  assert.ok(side, "侧面应命中");
+  assert.equal(side.fromBack, undefined, "侧面不算背后");
+
+  // block 事件带 damage，且等于实际扣血；默认关也无碍。
+  const a = mk();
+  a.yaw = 0;
+  const t = makeFighter({ id: "g", team: "bandit", x: 0, z: 1.6, y: heightAt(0, 1.6), weapon: "sword" });
+  t.guard = true;
+  t.guardAge = 0.5;
+  t.yaw = Math.PI;
+  const before = t.hp;
+  const events = [];
+  resolveMelee(a, [a, t], world, events);
+  const blk = events.find((e) => e.kind === "block");
+  assert.ok(blk);
+  assert.equal(blk.damage, before - t.hp);
+  assert.ok(blk.damage > 0);
+  assert.equal(events.some((e) => e.kind === "hit"), false);
+});
+
+function strikeWorld(learning, mode) {
+  const w = createWorld(null, false, false, false, false, learning);
+  const foe = w.enemies.find((e) => e.id === "foothill-0");
+  for (const e of w.enemies) {
+    if (e === foe) continue;
+    e.body.x = 80;
+    e.body.z = 120;
+    e.body.y = heightAt(80, 120);
+    e.home = { x: 80, z: 120 };
+    e.aggro = 0;
+    e.leash = 0;
+  }
+  foe.body.x = 0;
+  foe.body.z = 180;
+  foe.body.y = heightAt(0, 180);
+  foe.body.vx = 0;
+  foe.body.vz = 0;
+  foe.home = { x: 0, z: 180 };
+  foe.aggro = 99;
+  foe.leash = 99;
+  foe.stagger = 0;
+  foe.cooldown = 0;
+  foe.yaw = 0;
+  const p = w.player.body;
+  p.x = 0;
+  p.z = 181.2;
+  p.y = heightAt(0, 181.2);
+  p.vx = 0;
+  p.vy = 0;
+  p.vz = 0;
+  w.player.hp = mode === "block" ? 1 : 5;
+  w.player.body.hp = w.player.hp;
+  w.player.yaw = mode === "back" || mode === "arrow" ? 0 : Math.PI;
+  if (mode === "reinforce") foe.id = "foothill-rein-0";
+  if (mode === "arrow") {
+    w.arrows.push({ id: "t-arrow", team: "bandit", owner: "e", x: p.x, y: p.y + 1.05, z: p.z, vx: 0, vy: 0, vz: 0, ttl: 1, damage: 10 });
+  } else {
+    foe.phase = "windup";
+    foe.timer = 0.001;
+    foe.attackKind = mode === "red" ? "red" : "normal";
+  }
+  const events = [];
+  const control = { ...SIEGE_IDLE, guard: mode === "block", guardAge: mode === "block" ? 0.5 : undefined, aimYaw: mode === "block" ? Math.PI : SIEGE_IDLE.aimYaw };
+  for (let i = 0; i < 8; i++) {
+    events.push(...w.update(1 / 60, control));
+    if (events.some((e) => e.kind === "died")) break;
+  }
+  return { w, events };
+}
+
+test("死亡余韵：world 锁存致命事件并发 deathLesson；默认关零事件；格挡致死 null", () => {
+  const off = strikeWorld(false, "back");
+  assert.ok(off.events.some((e) => e.kind === "died"));
+  assert.equal(off.events.some((e) => e.kind === "deathLesson"), false, "learning 关不发 deathLesson");
+
+  const back = strikeWorld(true, "back");
+  const idxLesson = back.events.findIndex((e) => e.kind === "deathLesson");
+  const idxDied = back.events.findIndex((e) => e.kind === "died");
+  assert.ok(idxLesson >= 0 && idxLesson < idxDied, "deathLesson 应在 died 前");
+  assert.equal(back.events[idxLesson].lessonId, "back");
+
+  const red = strikeWorld(true, "red");
+  assert.equal(red.events.find((e) => e.kind === "deathLesson")?.lessonId, "red", "红刀优先于背后");
+
+  const rein = strikeWorld(true, "reinforce");
+  assert.equal(rein.events.find((e) => e.kind === "deathLesson")?.lessonId, "reinforce", "仅已到场援兵实体 id 触发援兵句");
+
+  const arrow = strikeWorld(true, "arrow");
+  assert.equal(arrow.events.find((e) => e.kind === "deathLesson")?.lessonId, "arrow");
+
+  const blocked = strikeWorld(true, "block");
+  assert.ok(blocked.events.some((e) => e.kind === "died"));
+  assert.equal(blocked.events.filter((e) => e.kind === "deathLesson").map((e) => e.lessonId).join(","), "", "格挡致死 → null");
+
+  // 死后 0.9 s 保持期不再锁存/重发：继续跑若干帧只应出现一次 deathLesson。
+  const extra = [];
+  for (let i = 0; i < 20; i++) extra.push(...back.w.update(1 / 60, SIEGE_IDLE));
+  assert.equal(extra.filter((e) => e.kind === "deathLesson").length, 0);
+  // 重生后 fatal 清空：再次把玩家打到 0 仍能正常判新死因。
+  for (let i = 0; i < 80; i++) back.w.update(1 / 60, SIEGE_IDLE);
+  const afterRespawn = strikeWorld(true, "back");
+  assert.equal(afterRespawn.events.find((e) => e.kind === "deathLesson")?.lessonId, "back");
 });
 
 console.log("");

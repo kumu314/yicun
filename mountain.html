@@ -178,6 +178,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </div>
 
     <p id="toast" role="status"></p>
+    <aside id="afterthought" aria-live="polite"></aside>
 
     <article id="relic-card" aria-live="polite" aria-hidden="true">
       <p class="overline" id="relic-overline">遗物 · 石碑</p>
@@ -228,6 +229,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <button type="button" id="sound-toggle" aria-pressed="false">声音：开</button>
           <button type="button" id="shake-toggle" aria-pressed="true">镜头震动：开</button>
           <button type="button" id="easy-toggle" aria-pressed="false">轻松模式：关</button>
+          <button type="button" id="lessons-toggle" aria-pressed="true" hidden>复盘提示：开</button>
         </div>
         <div class="actions">
           <button id="start-go" disabled>上山</button>
@@ -240,6 +242,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <section id="death" aria-live="assertive">
       <h2>倒下</h2>
       <p>回到最近的检查点。</p>
+      <p id="death-lesson"></p>
     </section>
 
     <section id="ending" aria-live="assertive">
