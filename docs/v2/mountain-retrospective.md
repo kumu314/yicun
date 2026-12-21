@@ -306,7 +306,7 @@ adb shell am start -a android.intent.action.VIEW `
 - **偷锣窗口按游戏时间算**：弓的完整射击周期（recover 0.8 + cooldown 0.22 + 下一箭 windup 0.6 + 飞行 0.34）≈ 2.6 s，读条 2.6 s 只剩 0.1 s 余量；把读条调到 3.2 s、挨打重置并暂停 0.45 s 后，两箭补刀有 ~0.7 s 余量，探针才稳定。数值手感不能按“理想 60 fps 墙钟”拍脑袋。
 - **静音可见高亮要按距离收起**：2 m 加性光晕贴脸会把整座门楼糊成一团橙色；7.5 m 内收起光柱/光晕，只留名牌与屏幕方位标，13 m 外光柱/光晕才是主角。方位标在画面内浮在锣上方 62 px，不压锣面。
 - **同机位清前/清后截图先把群演挪走**：山顶匪首会冲进镜头挡住望楼；只做视觉取证时把守军挪到后院并令其停住（保持存活，避免触发自动清寨），再用状态读数（`tower-light` 0.58→0、灯笼网格 enabled→false、`banner-summit-cleared-gate ×2`）与截图互证。
-- **默认关的回归也要真跑**：`mountain-gong`、`mountain-clear`、`mountain-check`、`mountain-outpost`、`mountain-cg`、`mountain-character` 全部重跑，确认 16 人/259 网格基线、默认关旧响锣与清寨视觉不变；`mountain-campaign` 若在高负载下偶发某据点超时，先看死亡/血量日志判断输入时序抖动，复跑再定性。
+- **默认关的回归也要真跑**：`mountain-gong`、`mountain-clear`、`mountain-check`、`mountain-outpost`、`mountain-cg`、`mountain-character` 全部重跑，确认 16 人/259 网格基线、默认关旧响锣与清寨视觉不变；`mountain-campaign 4 600` 前两轮在宿主 100% 负载下都卡在断崖隘口（各 4 死、零报错），只记受污染读数；负载回落后第三轮六据点全清（共 3 死、终点 `(-2.7,-157.3)`、零报错）。高负载下探针死亡先看 `foes=100` 是否意味守军重置、再复跑定性，别把宿主抖动当产品回归。
 
 ## 六、可复用命令
 

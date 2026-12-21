@@ -539,7 +539,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
   - D2 援兵到场：`alerted` 后 7 s 到场 2 名刀匪（`arrived=2`、存活 6、toast「援兵到了」）→ 射落铜锣 → 门开、6 人逃散、5 s 后 `despawned=6`、存活 0。
   - E WP4 望楼灯：清寨前 `tower-light=0.58`、灯笼网格启用、火苗启用；置 `summit.cleared=true` 后 `tower-light=0`、灯笼禁用、`banner-summit-cleared-gate ×2`、火苗禁用；同机位截图 `siege-summit-lamp-on/off.png`。
   - 截图（sha256 前 12）：`siege-corridor.png` `d696402514f9`、`siege-gate-open.png` `eae902913981`、`siege-map-open.png` `710bda8b8288`、`siege-front-channel.png` `fc6b5d2fdfac`、`siege-alerted.png` `3368d5ab4b85`、`siege-gate-closed.png` `435e245fd5b0`、`siege-summit-lamp-on.png` `2cbc202ba760`、`siege-summit-lamp-off.png` `40e8f26c9cb0`。
-- 默认关回归（headed，构建 `a0d1556a1bbc`）：`mountain-gong.mjs` ok、`mountain-clear.mjs` ok、`mountain-check.mjs` 通过、`mountain-outpost.mjs` pass、`mountain-cg.mjs` 9 机位 pass、`mountain-character.mjs` verdict ok（glb 801,912 B / buildGzip 958,569 B）；`mountain-campaign.mjs 4 600` 见下方回归记录。
+- 默认关回归（headed，构建 `a0d1556a1bbc`）：`mountain-gong.mjs` ok、`mountain-clear.mjs` ok、`mountain-check.mjs` 通过、`mountain-outpost.mjs` pass、`mountain-cg.mjs` 9 机位 pass、`mountain-character.mjs` verdict ok（glb 801,912 B / buildGzip 958,569 B）；`MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 600 http://127.0.0.1:5392`（日志 `D:/opencode_temp/reg-campaign3.log`，退出码 0）六据点依次全清：foothill 0 死、pine-ambush 1 死、creek-ford/cliff-pass/stockade 0 死、summit 2 死，共 3 死，终点 `(-2.7,-157.3,137.0)` 在聚义厅前台阶下，`errors []`——默认关未开 `siege`，基线未回退。同一脚本此前两轮在宿主 100% 负载下卡在断崖隘口（各 4 死、`errors []`），按 v3 停止规则记为受污染读数，不作失败轮；第三轮负载回落后的有效整轮通过。
 
 **边界/未做**：
 - WP3/WP4 的真人试玩门未做：3 名新玩家中 ≥2 人能说出清寨后多了什么、强攻/偷锣两条路线真人手感与难度、侧路提示是否足够显眼。
