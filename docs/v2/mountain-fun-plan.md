@@ -1,7 +1,7 @@
 # 山地玩法：「可读不确定性 × 表达性精通」完整方案 v2（评审后修订）
 
-日期：2026-12-22　状态：**评审 P0 已回填，待二轮无上下文复核后开工**
-范围：`src/mountain/` 山地模式；不改驿站/契约/回放。
+日期：2026-12-22　状态：**v3.1 = 二轮两路复核 P0 已在 §12 精确回填（§12.5 覆盖前文冲突）；待最终开工确认后进入 1a**
+范围：`src/mountain/` 山地模式；不改驿站/契约/回放。前文若与 §12 冲突，**以 §12（含 §12.5）为准**。
 
 > 用户澄清：「好玩 100 倍 / 上瘾 100 倍」不是营销指标，而是逼我们跳出既定框架的思考工具。本方案把它落成可证伪的设计目标与分期，不做操控性成瘾机制。
 >
@@ -138,6 +138,8 @@
 
 ### Wave 1（本次开工范围）：读枪·滑步 + 死亡余韵复盘
 
+> 精确参数、谓词、文案、时间窗与边界以 §12（含 §12.5）为准；本节只列子步与验收骨架。
+
 **子步（每步一个 commit，可独立回滚）**
 1. **1a 护栏/骨架（零行为）**：提交基线护栏、build guard、默认关基线 fixture；`features.ts` 加 `tempo`/`learning`；`World` getters/setters、`CombatWorld.tempo?`；`SaveData.learned` + migrate/save/reset；`__mountain.flags` 同步。验证：tsc、原 75 断言、基线 guard（savedHash 因 learned 更新并说明）、新 schema/flag 测试。
 2. **1b L2 证据层 + `lessons.ts` 纯函数**：`CombatEvent.hit` 加可选 `fromBack?: true`（仅真时写）；world 记录 `fatal` 证据（近战/箭/坠落；红刀/背后；援兵激活），`died` 前生成 `deathLesson`；`lessons.ts` 判定表+优先级+无证据 null；`main.ts` 死亡短句 + 回检查点余韵句 + `#lessons-toggle`；测试：夹具、优先级、删除证据反证、默认关零事件/空文本、读档/重置。
@@ -217,3 +219,134 @@
 - 基线护栏与产物对账护栏已落盘并通过（`mountain-baseline-guard.mjs`、`mountain-build-guard.mjs`；磁盘/HTTP sha 一致）。
 - Wave 1 范围（T1 + L2）、子步、验收、kill criteria 均在评审后保持成立，且不含已删除/暂缓项。
 - 满足后才改代码；按 1a→1b→1c→1d 顺序提交，每步后跑基线 guard 与相关测试；任一 kill criteria 命中即关 flag 回滚。
+
+---
+
+## 12. v3 精确规格（二轮工程复核 P0 回填，覆盖前文冲突）
+
+### 12.1 T1 读枪·滑步：逐条钉死
+
+**状态字段（`combat.ts` `Fighter`，`makeFighter` 必填初始化）**
+
+| 字段 | 初值 | 含义 |
+|---|---|---|
+| `attackSeq` | 0 | 每次 `startAttack` 通过全部前置检查真正进入 windup 时 `+1`（含 AI、陪练木人）；不碰 `rngState`/计时/返回 |
+| `slipSeen` | 0 | 已对该 `player.attackSeq` 评估过滑步 |
+| `slipSeq` | 0 | **哨兵 0**；`>0` 且等于 `attacker.attackSeq` 才在 `resolveMelee` 跳过该目标 |
+| `slipT` | 0 | 侧移剩余秒（18 tick = 0.30 s） |
+| `slipDir` | 1 | 本次侧移方向 +1/-1 |
+| `slipExposed` | 0 | 滑步结束后的 0.25 s（15 tick）露出，期间不能起手、不能再进入准备态 |
+| `slipReady` | false | 仅作读数/名牌：当前状态与侧后空间满足准备条件（每帧由 `updateAI` 刷新；`tempo` 关恒 false） |
+
+**规划位置与顺序**：`world.update` 敌人循环里，**只对即将进入 `updateAI` 的近战敌人**（已排除 `flee / posted / gong-ringer / skipAI 潜行 / 弓手 / training / dead`）在调用 `updateAI` 之前调用 `planSlip(enemy, player, enemies, terrain)`，同帧紧接着 `updateAI` 执行状态机。玩家起手（缓冲兑现或直接起手）在敌人循环之前，同帧可感知。`state.died` 或 `player.hp <= 0` 时不规划。
+
+**资格谓词 `slipReadiness(f, player, fighters, world) → { ready, dirs }`（纯函数，`tempo` 由调用方保证）**
+1. 状态：`f.phase === "idle" && f.stagger <= 0 && f.cooldown <= 0 && f.slipT <= 0 && f.slipExposed <= 0 && !f.posted && f.warp !== "bow" && !f.kind.startsWith("training") && f.kind !== "gong-ringer"`。
+2. 威胁关系（仅用于实际触发与名牌显示，不用于 `slipReady` 本身）：玩家持枪、`f` 在玩家前方 `angleGap(atan2(dx,dz), player.yaw) <= 0.9 rad`、水平距离 `0.9..3.6 m`、玩家 `hp > 0 && phase === "windup"` 时评估触发；名牌显示条件 = `slipReady && 玩家持枪 && 距离 <= 16 m`。
+3. 侧后空间（斜后侧扫掠）：设 `away = normalize(f - player)`，`left = (away.z, -away.x)`；方向 `dir∈{+1,-1}` 的落脚向量 `v = normalize(left*dir*0.88 + away*0.47) * 1.9 m`。对 `f.pos + v*0.5` 与 `f.pos + v*1.0` 两点检查：
+   - 在 `WORLD_HALF-6` 界内；`walkableAt` 且 `!inWater`；`slopeAt <= 0.35 rad`；`!blockedAt(x,z,0.42)`（含散点、山顶寨墙、寨门/短栅翼）；`heightAt` 与敌脚高差：中点 `<=0.35 m`、落点 `<=0.45 m`；落点/中点 0.7 m 内无其他存活 Fighter（不含自己）。
+   - 两点都过才算该 `dir` 可用。`dirs` 为空 → `ready=false`；单侧空 → `dirs=[该侧]`；双侧空 → `dirs=[+1,-1]`。
+4. `dir` 选择：单侧空强制该侧；双侧空 `hashSeed(f.id, "slip", attackSeq) & 1 ? +1 : -1`（无状态派生，不消费 `rngState`，与横移抽签历史/帧数无关）。
+
+**触发与状态机**
+- `planSlip`：玩家 `phase==="windup" && weapon==="spear"`，目标在威胁关系内，`f.slipSeen !== player.attackSeq`；先置 `f.slipSeen = player.attackSeq`；若 `slipReadiness` 有可用 `dir` → 置 `f.slipSeq = player.attackSeq`、`f.slipT = 0.30`、`f.slipDir = 选边`，推 `CombatEvent {kind:"sidestep", fighter:f.id, dir:f.slipDir, attackSeq:player.attackSeq}`。**第一帧即给横向初速**：`f.body.vx/vz = vHat * 6.8`（绕过 34 m/s² 加速，平地 18 tick ≈ 2.04 m；合格地形坡度 ≤0.35，最慢约 1.8 m）；随后每 tick 直接 `stepBody(f.body, {forward:1, right:0, yaw: moveYaw, sprint:true, jump:false, climb:false}, world, dt)`，不走 `walkFighter`、不触发 detour/stall。
+- `updateAI` **最前部**（`if (f.dead) return` 之后、`giveUp/无进展/脱战/弓手` 全部早退之前）：
+  - `slipT > 0`：`slipT -= dt`；`slipReady=false`；按上式横向移动并 `turnTo(f, 面向玩家, dt, 8)`；归零时 `slipT=0; slipExposed=0.25`；`return`。
+  - `slipExposed > 0`：`slipExposed -= dt`；`slipReady=false`；`return`（不起手、不逼近；可 minor 面向玩家）。
+  - 否则每帧刷新 `slipReady`（`tempo` 开时算，关时 false），再进入原 AI。
+- `resolveMelee`：在 `target === attacker || dead || 同队` 之后、`hits++` 之前：`if (target.slipSeq > 0 && target.slipSeq === attacker.attackSeq) continue;`（不污染多目标衰减、不影响 `tryExecute`、默认直调测试 `attackSeq=0` 不误伤）。多敌同帧各自独立评估；被滑目标跳过，同次挥击的其他未滑目标照常命中。
+- 反制与真相：起手内切兵器会取消本次枪击（`world.ts` 既有 `phase="idle", cooldown=0.2`），敌人仍付 18 tick + 0.25 s 露出——这是正当的反制/诱滑；不锁 `aimYaw`；不写战场指令文案。滑步期间若玩家死亡/切图/`respawn` 自然结束。
+- 运行时 `setTempoEnabled(false)`：对所有 Fighter 清 `slipT/slipExposed/slipReady/slipSeq/slipSeen`（保留 `attackSeq` 单调）；`setTempoEnabled(true)` 不消费随机、不重填敌人。
+- 名牌：`addActor` 的 `tag.innerHTML` 追加独立节点 `<s class="slip-word"></s>`（默认空文本，CSS `.enemy-tag s.slip-word { text-decoration:none; ... } .enemy-tag s.slip-word:empty { display:none; }`）；每帧 `render` 只在 `f.slipReady` 且玩家持枪且距离 ≤16 m（或 `f.slipT>0` 显示本次滑步）时写「滑步」，否则清空；不碰 `<u>` 及既有状态字；`tempo` 关不显示。
+- 事件 `sidestep` 加入 `CombatEvent` 联合；`soundForWorldEvent` 测试断言返回 `null`。
+
+**验收读数**：平地合格地形 18 tick 横向位移断言 `1.8..2.3 m`（探针只断言 ≥1.5 m 状态可见）；背靠障碍夹具：在真实地形/寨墙上冻结至少一组坐标，使两侧 `dirs` 为空（`slipReady=false`），同一位置枪刺必中；两侧空时同 `(id, attackSeq)` 方向恒定；同一次挥击只滑一次；`slipExposed` 内 `startAttack` 返回 false、结束后可起手；剑/鞭/弓不产生 `sidestep`；默认关 `rngState/strafe/事件/位置` 与基线逐位一致。
+
+### 12.2 L2 死亡余韵复盘：证据、优先级、文案、载体
+
+**致命证据锁存（`world.update`）**：每 tick 在玩家移动/战斗/箭矢全部结算后、`died` 检测前，若 `prevHp > 0 && player.hp <= 0 && !state.died`，锁存一次 `state.fatal`（之后 0.9 s 死亡保持期冻结，不因补刀覆盖；`respawn/reset` 清空）：
+- 本 tick `combat` 中最后一条 `target === player.id` 的伤害事件：
+  - `arrowHit` → `{kind:"arrow"}`；
+  - `hit` → `{kind:"melee", unblockable: !!e.unblockable, fromBack: !!e.fromBack}`；
+  - `block`（格挡仍被打死）→ `{kind:"blocked"}`（无对应 lesson，`diagnoseDeath` 返回 null，测试锁死）；
+  - 无战斗事件且本 tick `landed` 事件伤害把 hp 打到 ≤0 → `{kind:"fall"}`；
+  - 其余 → `null`。
+- 环境标志：`reinforceActive = siegeEnabled && (reinforce 中任一 camp 的 state 为 "pending" 或 "arrived")`。
+- `fromBack` 只在 `combat.ts` `resolveMelee` 未格挡 `hit` 分支写出：复用既有 `facing`，`fromBack: !facing ? true : undefined`；`block/parry/shieldBlock/execute` 不写。
+- `deathLesson` 事件载荷：`{kind:"deathLesson", lessonId: DeathLessonId}`；**文案表只在 `lessons.ts`**；`world.ts` 只调 `diagnoseDeath(fatal)` 拿 id，main 查表渲染。无证据不发事件、不显示。
+
+**判定表与优先级（`lessons.ts` 纯函数，`DeathLessonId` 白名单）**
+
+| 优先级 | 条件 | id | 短句（死亡页，≤6 字） | 完整句（回检查点后余韵，禁第二人称/下次/又/应该/必须/记得） |
+|---:|---|---|---|---|
+| 1 | `fatal.kind==="melee" && unblockable` | `red` | 红刀难挡 | 红刀不能格挡。翻滚可穿过，或退出刀圈。 |
+| 2 | `fatal.kind==="arrow"` | `arrow` | 远处冷箭 | 这一箭来自弓手。掩体可挡，也可先射弓手。 |
+| 3 | `fatal.kind==="melee" && fromBack` | `back` | 背后受敌 | 这一刀来自背后。 |
+| 4 | `fatal.kind==="fall"` | `fall` | 失足坠落 | 摔落会受伤。下坡可走缓坡或石阶。 |
+| 5 | `fatal.kind==="melee" && reinforceActive`（直接死因优先于环境；坠落不会误判为援兵） | `reinforce` | 援兵合围 | 锣响七秒后援兵到场。可先射锣或杀锣手。 |
+| — | 其它（含 `blocked`、正面普通近战、无事件） | `null` | — | — |
+
+**载体与生命周期**
+- `#death` 内新增 `<p id="death-lesson"></p>`；默认空且 CSS `:empty{display:none}`；`deathLesson` 事件到达时写短句；`died` 正常显示 0.9 s（不改时长、不加按钮/计数）；`respawn` 清空；下次 `died` 先清再填。
+- 新增独立容器 `<aside id="afterthought" aria-live="polite"></aside>`（非模态、不挡输入、不占 `#toast`）；`respawn` 时若存在待显示完整句且开关开：`400 ms` 后填入并加 `.show`，`5500 ms` 后移除；由 main 的 `setTimeout` 管（保存 timer id）；下次 `died`/`respawn` 早到/切 flag/关开关时清 timer、清文本并移除 `.show`。
+- **重复抑制**：只用会话内存 `lastLessonId`/`repeatCount`；同 id 连续第 1、2 次显示余韵完整句，第 3 次起只保留死亡页短句（短句仍显示）；换 id 重置；刷新页面重置；不写存档、不计死亡次数。
+- **总开关** `#lessons-toggle`（开始页 `.quality` 组，样式同 `#easy-toggle`）：**仅当 `flags.learning` 开时可见**（默认关隐藏，不改变默认画面）；localStorage key `yicun.mountain.lessons`，默认开（`!== "0"`）；关闭时：`learning` 仍可发事件（`__mountain.events` 可验）但 main 不显示短句/余韵并立即清空/清 timer；重开立即生效；`reset` 不清该偏好。
+- `learning` 关：world 不生成 `deathLesson` 事件；两节点空且不可见；`#lessons-toggle` `hidden`。
+- `learned: string[]`：Wave 1 **仅建字段与迁移/保存/重置通路，不写入任何 id**（L1 在 Wave 2 才写）；`migrateSave` 缺省 `[]`、白名单清洗去重（白名单暂为空表以外的 L1 id 预留；`[]` 合法）。
+- 文案机械测试：短句长度 4–6 字；完整句不含 `/你|下次|又|应该|必须|记得/`；每 id 文案与表逐字相等；删除证据反证（去掉 unblockable/fromBack/arrow/fall/reinforce 任一条件后必须落到下一优先级或 null）；同 tick 多次命中以最后一条为准、补刀不覆盖。
+
+### 12.3 基线护栏更新协议与事件可观测
+
+- `mountain-baseline-guard.mjs` 已加 `--update-schema`：只有当 `trajectoryHash`、`rosterHash` 与 fixture 逐位相同才允许更新 `savedKeys/savedHash/migratedHash`，否则拒绝；普通校验同时检查这 5 项，并输出 `buildDrift`（构建读数变化只报告不判红）。**1a 改 `learned` 后必须用 `--update-schema` 并贴输出**；1b/1c/1d 不得再动 schema 哈希（除非显式评审）。
+- `main.ts` 增加只读事件历史 `__mountain.events`（`handle` 里 push，保留最近 120 条，返回浅拷贝/摘要），供探针断言 `sidestep/deathLesson` 是否发出、默认关是否零发出；不改世界行为。
+- 新探针 `mountain-flow.mjs` 全合取：
+  - 启动先 `checkBuild(base)` + `assertBuild`，报告写 `diskSha256/httpSha256/match/raw/gzip6`；
+  - 默认关：`__mountain.flags.all.tempo===false && learning===false`、所有 `.slip-word` 空且不可见、`#death-lesson/#afterthought` 空且不可见、`#lessons-toggle` 隐藏、`events` 中无 `sidestep/deathLesson`、零 pageerror/console error；
+  - `tempo` act（`?tempo=1` 或 `?flags=tempo`）：真实持枪起手，准备态敌人 `.slip-word` 显示「滑步」且位置横向位移 ≥1.5 m、`events` 含对应 `sidestep` 且 `attackSeq` 匹配、该次 `swing` 后目标 hp 不变且无 `hit`；对照（同一敌人被逼到空间不足的固定夹具/或同场景另一未滑敌人）枪命中掉血；剑不产生 `sidestep`；逻辑测试另断言背靠障碍 `slipReady=false` 必中（headed 不做墙后复杂摆位）；
+  - `learning` act（`?lessons=1`）：把玩家放到单个近战敌人背后（玩家背对、hp 置 1 的固定夹具），真实被命中致死 → 0.9 s 内 `#death-lesson` 文本等于 `back` 短句且可见；`respawn` 后 0.4–5.9 s 内 `#afterthought` 文本等于 `back` 完整句且 `.show`；5.5 s 后隐藏；`#toast` 未被该文案占用；`#lessons-toggle` 可见，点击关闭后同样死亡不出现短句/余韵且 localStorage 持久化；`events` 含 `deathLesson{lessonId:"back"}`；
+  - 运行时 `flags.set("tempo"/"learning", on/off)`：生效、不重填敌人（id 列表不变）、关闭 `tempo` 清滑步状态；
+  - 报告记录视口/DPR/档位/渲染器/帧数/可见性/负载/截图 sha256。
+
+### 12.4 二轮工程复核处置表
+
+| 二轮工程 P0 | 处置 |
+|---|---|
+| P0-1 18 tick 位移 <1.5 m | §12.1 首帧给 6.8 m/s 横向初速；合格地形坡度 ≤0.35；逻辑断言 1.8–2.3 m、探针 ≥1.5 m |
+| P0-2 资格/空间谓词未定义、平墙后不堵 | §12.1 钉死状态/威胁关系/斜后侧扫掠向量与三点检查/单双侧选边/hash 映射；背靠障碍 = 斜后侧落点/中点被 `blockedAt` 等挡住 |
+| P0-3 基线更新协议 | §12.3 `--update-schema` 仅允许 schema 字段变、stable 变即拒绝；fixture 已用新协议重冻结；buildDrift 只报告 |
+| P0-4 L2 fatal 锁存/证据/优先级/文案/开关 | §12.2 首次 `>0→≤0` 锁存冻结；`block` 致死→null；优先级 red>arrow>back>fall>reinforce>null；载荷只发 `lessonId`；文案表+禁词测试；toggle 仅 learning 开时可见；afterthought timer/重复计数规则写死 |
+| P1 事件观测/探针弱判定 | §12.3 `__mountain.events`；探针全合取（无「或」）；head 只做状态可观测，精确 tick 归逻辑测试；红刀致命放逻辑夹具，探针用背对近战夹具 |
+
+### 12.5 二轮玩法与体验复核 P0 回填（覆盖 §12.1/12.2 冲突处）
+
+**A. T1 的落空以「实际滑开」为条件，不再规则级无条件跳过**
+- `resolveMelee` 跳过条件改为：`target.slipSeq > 0 && target.slipSeq === attacker.attackSeq && target.slipMoved >= 1.2`。`slipMoved` 在滑步状态机每帧记录「相对触发点 `slipStartX/Z` 的位移」，实际被挡/被占住导致走不动时 `<1.2` → **不跳过，枪命中**（不会出现“没滑走却穿模落空”）。
+- 空间模型改称「**侧后有路**」：`dir` 可用 = 斜后侧扫掠的三点（0.25 / 0.5 / 1.0 倍落脚向量，落脚长度 1.9 m；向量 `normalize(left*dir*0.88 + away*0.47) * 1.9`）都满足 §12.1 的界内/可走/不水/不陡/不撞/高差；不再宣称“背靠一棵树/浅栅栏必中”，只有斜后侧落脚路径被岩壁/崖边/陡坡/深水/栅栏/角落/窄道/其他战斗者封死时才不能滑。Plan/文案统一用「侧后没有落脚处」。
+- 时间单位统一为 **60 Hz 主循环帧**（`STEP = 1/60`）；枪 windup 22 帧（0.367 s，对应武器表 30 Hz 的 11 tick 是另一套口径，不混写）。滑步 18 帧（0.30 s），结束 `slipExposed = 0.30 s`（18 帧）。首帧把横向速度设为 `6.8`（`body.vx/vz`）后按 `stepBody` 走，平地 18 帧约 2.0 m；资格要求坡度 ≤0.35 rad（缓坡速度系数 ≥0.88）→ 位移 ≥1.8 m；逻辑断言平地 1.8–2.2 m，探针只断言 ≥1.5 m。
+- 多敌同时滑步：按 `enemies` 数组顺序**顺序规划并预留**；每名先按 hash 选首选侧（单侧空强制），若该侧路径/落点被已规划者预留或静态障碍占用则试另一侧，两侧都不行则不滑（不置 `slipSeq`）；`slipReadiness` 接受 `reserved` 列表并把其他存活 Fighter 计入占用（中点/落点 0.75 m 内）；预留落点与中点；不允许穿过玩家（落脚向量恒含远离分量）。
+
+**B. T1 的可读前兆 + 换兵器取消的定位**
+- 前兆三通道：① **姿态**：`pose()` 在 `f.slipReady || f.slipT>0` 时让该敌人**上身前倾约 0.12 rad + 兵器尖压低**（视觉用平滑插值，不改判定）；② **醒目牌**：`.enemy-tag .slip-word` 为 11.5 px 蓝白描边药丸（不是 9.5 px 裸字），仅持枪且距离 ≤16 m / 滑步中显示；③ **真实位移**（滑步本身）。首次遭遇不弹长教程；`__mountain.events`/截图作为可读性证据。
+- 换兵器取消起手是**正式反制之一**（诱滑）：枪起手第一帧就能切短兵（0.2 s 冷却）；但滑步是**斜后侧 1.9 m**，剑（1.55 m）必须随步跟近才够得着，鞭（3.0 m）可在贴近距离直接惩罚；0.30 s 露出窗口只奖励预判者，不构成无脑连按。`slipExposed` 内不能起手、不能再进入准备态。验收：逻辑断言切兵器取消后敌人仍完成滑步并进入露出；露出内 `startAttack` 返回 false；0.30 s 后恢复；不锁 `aimYaw`。
+- 档位/尺寸：`.slip-word` 在移动端同样可读（不应小于 10.5 px）；不与 `<u>` 状态字共用节点/样式。
+
+**C. L2 的因果顺序、背后锥角与援兵定义**
+- **先定致命事件，再定文案**：world 按事件顺序累计伤害，找到把玩家 hp 从 `>0` 打到 `≤0` 的**那一条** `hit/arrowHit`；格挡致死（`block`）→ `blocked` → `diagnoseDeath` 返回 `null`；坠落在本帧 `landed` 扣血直接到 0 → `fall`。同一帧后续事件/补刀不覆盖已锁存的 `state.fatal`。
+- **背后用真后锥**：`hit.fromBack` 仅在未格挡 `hit` 中写；`fromBack = angleGap(atan2(-dx,-dz), target.yaw) > 2.2`（约朝向背后 ±54° 内），侧面不再算背后；`block/parry/shieldBlock/execute` 不写。
+- **援兵合围只认已到场援兵造成的致命一击**：`fatal.kind==="melee" && fatal.attacker 匹配 /-rein-\d+$/`（`stockade-rein-*` / `summit-rein-*` 已到场实体）才满足；`pending` 永不计数；普通守军正面砍死 → `null`；坠落不会出援兵句。
+- 优先级表更新（§12.2 表）：1 red（unblockable）→ 2 arrow → 3 back（真后锥）→ 4 fall → 5 reinforce（仅到场援兵致命一击）→ `null`；`blocked`、正面普通近战、无证据均 `null`，死亡页/余韵均不显示。文案表沿用 §12.2 五句（已冻结），机械禁词测试 `/你|下次|又|应该|必须|记得/` 照跑。
+- **余韵句与重生 toast 错开**：`respawn` 后 **2600 ms** 才在 `#afterthought` 显示完整句（此时 `回到最近的检查点` 2.4 s toast 已结束），显示 5500 ms；`died` 早到 / 打开地图 / 结局 / 关开关 / 关 flag / `reset` 时立即清 timer 与文本；`#afterthought` 固定在上方安全区（top 约 64–76 px，居中，不占底部摇杆/攻击键区，不设 assertive aria-live）。探针时间窗改为 `respawn+2.6s..+8.1s` 内可见，`+8.2s` 后隐藏。
+- 总开关 `#lessons-toggle` 仅 `flags.learning` 开时显示；关闭时清空当前短句/余韵并取消 timer；`learning` 关不显示；默认关零可见变化。
+
+**D. 巡山网（Wave 2，非 Wave 1 阻断，但开工前写死）**
+- 出发锚点：**清掉山脚哨卡（或玩家首次进入松林边缘）** 时信使才从松林下方出发；主路径上至少 15 m / 5 s 可见决策窗口；小地图画路线+终点+剩余距离；首次遭遇横幅写明「截杀 → 溪谷少 1 名刀匪；放行 → 溪谷多 1 名刀匪」；结果发生时 toast/横幅确认一次，并在到达溪谷进场时说明「守军已有防备（+1）」或「信使被截（-1）」。
+- 取舍：截杀不严格优于放行——信使被攻击后**只向溪谷逃跑**（不还手、不反方向消失），必须在到达前击杀才算 `intercepted`，否则仍 `arrived`；放行保留气血/时间并在地图上标出溪谷入口与巡逻路线（侦察收益）。只有 `intercepted` 与 `arrived` 两个终局，没有“打一下赶走”的第三种。
+- 结果持久化：`patrol` 结果写入存档 v3 加法字段（走 `--update-schema` 协议）或在 `respawn/fillEnemies` 中确定性重放；要求「截杀→死亡→重生仍少 1 人；到达→死亡→重生仍多 1 人；重复读档不重复加人/漏人」。
+- 试玩 kill criteria：3 名新玩家 ≥2 人能说出「松林到溪谷之间会发生什么、为什么截/放」；若放行在所有有效轮次里都不是经过思考的选择，或 >1/3 玩家到溪谷前根本没看见信使 → 切片失败回滚。
+
+**E. 其余二轮 P1（Wave 1 同步落地）**
+- 探针与 `__mountain.events` 观测：默认关断言所有 `.slip-word` 空且不可见、`#death-lesson/#afterthought` 空且不可见、`#lessons-toggle` 隐藏、无 `sidestep/deathLesson` 事件、console/pageerror 均零。
+- 状态字优先级/总量：本 Wave 1 只新增 `.slip-word` 独立节点，不占 `<u>`；全局提示总量与 toast 优先级队列延后到 Wave 2，但 L2 文案不复用 `#toast`。
+- 坡地（Wave 3）必须按 §12 的 0.42–0.68 连续、对称、兵器栏小标重做，不给敌人挂字，不写「站低处」。
+- 删除项：L4 敌人记招彻底删除，不回填；任何「按玩家胜率/死亡次数调难度」不进入任何 Wave。
+

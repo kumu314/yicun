@@ -80,6 +80,8 @@ function buildInfo() {
 }
 
 const current = { ...runTrajectory(), build: buildInfo() };
+const STABLE = ["trajectoryHash", "rosterHash"];
+const SCHEMA = ["savedKeys", "savedHash", "migratedHash"];
 if (process.argv.includes("--write")) {
   writeFileSync(FIXTURE, JSON.stringify(current, null, 2) + "\n", "utf8");
   console.log(JSON.stringify({ written: FIXTURE, trajectoryHash: current.trajectoryHash, rosterHash: current.rosterHash, savedHash: current.savedHash, migratedHash: current.migratedHash }, null, 1));
@@ -90,10 +92,21 @@ if (!existsSync(FIXTURE)) {
   process.exit(2);
 }
 const expected = JSON.parse(readFileSync(FIXTURE, "utf8"));
-const checks = {};
-for (const k of ["trajectoryHash", "rosterHash", "savedKeys", "savedHash", "migratedHash"]) {
-  checks[k] = JSON.stringify(current[k]) === JSON.stringify(expected[k]);
+if (process.argv.includes("--update-schema")) {
+  // 只允许存档 schema 字段变化（如新增 learned:[]）；玩法轨迹/敌编组必须逐位不变，否则拒绝写入。
+  const stableOk = STABLE.every((k) => JSON.stringify(current[k]) === JSON.stringify(expected[k]));
+  if (!stableOk) {
+    console.error(JSON.stringify({ ok: false, error: "refuse --update-schema: stable gameplay hashes changed", stable: Object.fromEntries(STABLE.map((k) => [k, JSON.stringify(current[k]) === JSON.stringify(expected[k])])) }, null, 1));
+    process.exit(1);
+  }
+  const next = { ...expected, ...Object.fromEntries(SCHEMA.map((k) => [k, current[k]])), schemaUpdatedAt: new Date().toISOString() };
+  writeFileSync(FIXTURE, JSON.stringify(next, null, 2) + "\n", "utf8");
+  console.log(JSON.stringify({ ok: true, updatedSchemaOnly: SCHEMA, stableUnchanged: STABLE, savedKeys: current.savedKeys }, null, 1));
+  process.exit(0);
 }
+const checks = {};
+for (const k of [...STABLE, ...SCHEMA]) checks[k] = JSON.stringify(current[k]) === JSON.stringify(expected[k]);
 const ok = Object.values(checks).every(Boolean);
-console.log(JSON.stringify({ ok, checks, current: { trajectoryHash: current.trajectoryHash, rosterHash: current.rosterHash, savedKeys: current.savedKeys, savedHash: current.savedHash, migratedHash: current.migratedHash }, expected: { trajectoryHash: expected.trajectoryHash, rosterHash: expected.rosterHash, savedKeys: expected.savedKeys, savedHash: expected.savedHash, migratedHash: expected.migratedHash } }, null, 1));
+const buildDrift = current.build && expected.build ? (current.build.sha256 !== expected.build.sha256 || current.build.gzip6 !== expected.build.gzip6) : true;
+console.log(JSON.stringify({ ok, checks, buildDrift, build: { current: current.build, fixture: expected.build }, current: { trajectoryHash: current.trajectoryHash, rosterHash: current.rosterHash, savedKeys: current.savedKeys, savedHash: current.savedHash, migratedHash: current.migratedHash }, expected: { trajectoryHash: expected.trajectoryHash, rosterHash: expected.rosterHash, savedKeys: expected.savedKeys, savedHash: expected.savedHash, migratedHash: expected.migratedHash } }, null, 1));
 process.exit(ok ? 0 : 1);
