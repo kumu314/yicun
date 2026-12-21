@@ -1185,6 +1185,25 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 .enemy-tag.posted span { color: #cfe4ff; letter-spacing: 0.12em; }
 .enemy-tag.posted u { color: #bcd8ff; border-bottom: 1px solid rgba(156, 196, 255, 0.5); }
 
+/* —— tempo：读枪·滑步准备态（独立药丸，不占 <u> 状态字；默认关空且不可见） —— */
+.enemy-tag s.slip-word {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid rgba(160, 205, 255, 0.82);
+  border-radius: 99px;
+  background: rgba(16, 28, 44, 0.88);
+  color: #d6e9ff;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.12em;
+  text-decoration: none;
+  text-shadow: 0 1px 4px #000;
+  white-space: nowrap;
+  box-shadow: 0 0 10px rgba(120, 175, 255, 0.35);
+}
+.enemy-tag s.slip-word:empty { display: none; }
+
 /* —— WP3 屏幕铜锣方位标：静音也可见；不在画面内时贴屏幕边缘，朝向环指向锣 —— */
 #gong-edge {
   position: fixed;

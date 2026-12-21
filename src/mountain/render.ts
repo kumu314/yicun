@@ -460,7 +460,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
               : f.kind === "posted-archer"
                 ? "enemy-tag posted"
                 : "enemy-tag";
-      tag.innerHTML = `<span>${f.name}</span><u></u><i><b></b></i><em><b></b></em>`;
+      tag.innerHTML = `<span>${f.name}</span><s class="slip-word"></s><u></u><i><b></b></i><em><b></b></em>`;
       tagLayer.appendChild(tag);
       actor.tag = tag;
     }
@@ -509,6 +509,11 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       else actor.hand.rotation.set(-0.19, 0, 0);
       Quaternion.RotationYawPitchRollToRef(0, 0, 0.42, actor.handL.rotationQuaternion!);
     }
+    // tempo：滑步准备/滑步中——上身前倾 + 兵器尖压低（非文字前兆；不影响判定）。
+    const slipStance = f.slipReady || f.slipT > 0;
+    const stanceK = Math.min(1, dt * 12);
+    actor.root.rotation.x += ((slipStance ? 0.12 : 0) - actor.root.rotation.x) * stanceK;
+    if (slipStance && f.weapon !== "bow") actor.hand.rotation.x += 0.45;
     if (f.hp < actor.lastHp) {
       actor.hitFlash = 0.35;
       floatText(f.body.x, f.body.y + 1.7, f.body.z, String(Math.round(actor.lastHp - f.hp)), "damage");
@@ -1043,6 +1048,14 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
           const state = actor.tag.querySelector("u");
           if (state) state.textContent = "墙上";
           actor.tag.classList.add("posted");
+        }
+        // tempo：读枪·滑步准备态/滑步中显示独立药丸；不占用状态字 <u>，默认关恒空。
+        const slipEl = actor.tag.querySelector("s.slip-word") as HTMLElement | null;
+        if (slipEl) {
+          const showSlip = world.tempoEnabled && f.team === "bandit"
+            && (f.slipT > 0 || (f.slipReady && world.player.weapon === "spear" && dist <= 16));
+          const slipText = showSlip ? "滑步" : "";
+          if (slipEl.textContent !== slipText) slipEl.textContent = slipText;
         }
       }
     }

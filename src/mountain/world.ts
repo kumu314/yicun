@@ -12,6 +12,16 @@ import {
   meleeReach,
   pickTarget,
   launchArrow,
+  SLIP_ARC,
+  SLIP_EXPOSED_SEC,
+  SLIP_LEN,
+  SLIP_MOVE_MIN,
+  SLIP_MOVE_SEC,
+  SLIP_RANGE_MAX,
+  SLIP_RANGE_MIN,
+  SLIP_SPEED,
+  slipOffset,
+  slipReadiness,
   stepArrows,
   stepFighter,
   startAttack,
@@ -22,7 +32,9 @@ import {
   type CombatEvent,
   type CombatWorld,
   type Fighter,
+  type ReservedSpot,
 } from "./combat.ts";
+import { hashSeed } from "./rng.ts";
 import { weapons } from "../engine/weapons.ts";
 import {
   beginAttack,
@@ -828,6 +840,43 @@ export function createWorld(
     api.save();
   }
 
+  /** tempo：玩家持枪起手时，对即将走 updateAI 的近战敌人做一次滑步规划（同一次起手只评估一次）。 */
+  function planSlipFor(
+    enemy: Fighter,
+    player: Fighter,
+    enemies: readonly Fighter[],
+    terrain: CombatWorld,
+    reserved: ReservedSpot[],
+    combat: CombatEvent[],
+  ) {
+    if (!state.tempoEnabled || state.died || player.dead || player.hp <= 0) return;
+    if (player.phase !== "windup" || player.weapon !== "spear") return;
+    const dx = enemy.body.x - player.body.x;
+    const dz = enemy.body.z - player.body.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < SLIP_RANGE_MIN || dist > SLIP_RANGE_MAX) return;
+    if (angleGap(Math.atan2(dx, dz), player.yaw) > SLIP_ARC) return;
+    if (enemy.slipSeen === player.attackSeq) return;
+    enemy.slipSeen = player.attackSeq;
+    const read = slipReadiness(enemy, player, [player, ...enemies], terrain, reserved);
+    if (!read.ready) return;
+    const dir: 1 | -1 = read.dirs.length === 1 ? read.dirs[0] : (hashSeed(enemy.id, "slip", player.attackSeq) & 1) === 0 ? 1 : -1;
+    const off = slipOffset(enemy.body.x, enemy.body.z, player.body.x, player.body.z, dir);
+    enemy.slipSeq = player.attackSeq;
+    enemy.slipStartX = enemy.body.x;
+    enemy.slipStartZ = enemy.body.z;
+    enemy.slipMoved = 0;
+    enemy.slipT = SLIP_MOVE_SEC;
+    enemy.slipDir = dir;
+    enemy.slipDirX = off.ux;
+    enemy.slipDirZ = off.uz;
+    enemy.body.vx = off.ux * SLIP_SPEED;
+    enemy.body.vz = off.uz * SLIP_SPEED;
+    // 顺序预留：后面的敌人不能落进同一格/中点。
+    reserved.push({ x: enemy.body.x + off.x * 0.5, z: enemy.body.z + off.z * 0.5 }, { x: enemy.body.x + off.x, z: enemy.body.z + off.z });
+    combat.push({ kind: "sidestep", fighter: enemy.id, dir, attackSeq: player.attackSeq });
+  }
+
   const api: World = {
     get player() {
       return player;
@@ -1078,6 +1127,7 @@ export function createWorld(
         && inCorridor(player.body.x, player.body.z);
       // 致命证据：以本帧战斗开始前的气血为基准，逐条伤害事件回放，锁存把气血打到 ≤0 的那一条。
       const hpBeforeCombat = player.hp;
+      const slipReserved: ReservedSpot[] = [];
       for (const enemy of enemies) {
         if (enemy.dead) continue;
         if (Math.hypot(enemy.body.x - player.body.x, enemy.body.z - player.body.z) > 70) continue;
@@ -1149,7 +1199,11 @@ export function createWorld(
         stepFighter(enemy, fighters, terrain, dt, combat);
         // 潜行中寨门守军不追不看；被看见/打出声响后 engaged 置位，立刻恢复追击。
         const skipAI = state.siegeEnabled && state.stealthHidden && enemy.id.startsWith("stockade-");
-        if (!skipAI) updateAI(enemy, player, fighters, terrain, dt, combat, state.enemiesEnabled ? director : undefined);
+        if (!skipAI) {
+          // tempo：只对即将走 updateAI 的近战敌人规划滑步；状态机在 updateAI 最前部。
+          planSlipFor(enemy, player, enemies, terrain, slipReserved, combat);
+          updateAI(enemy, player, fighters, terrain, dt, combat, state.enemiesEnabled ? director : undefined, state.tempoEnabled);
+        }
       }
       stepFighter(player, fighters, terrain, dt, combat);
       stepArrows(state.arrows, fighters, terrain, dt, combat);
@@ -1531,6 +1585,17 @@ export function createWorld(
       state.tempoEnabled = on;
       // 运行时切换只改判定开关；不重填敌人、不清 learned、不消费随机。
       (terrain as { tempo?: boolean }).tempo = on;
+      if (!on) {
+        // 关掉时清掉进行中的滑步/露出/准备态（含旧 slipSeq，避免残留落空）。
+        for (const f of [player, ...enemies]) {
+          f.slipT = 0;
+          f.slipExposed = 0;
+          f.slipReady = false;
+          f.slipSeq = 0;
+          f.slipSeen = 0;
+          f.slipMoved = 0;
+        }
+      }
     },
     setLearningEnabled(on) {
       state.learningEnabled = on;

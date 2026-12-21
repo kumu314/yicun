@@ -101,6 +101,19 @@ export type Fighter = {
   comboLeft: number;
   /** 寨门 PROBE：固定在门楼高处只放冷箭、不追不退（siege 开关）。 */
   posted: boolean;
+  /** tempo：每次真正起手 +1；滑步/滑步准备状态（默认全零，关时无行为）。 */
+  attackSeq: number;
+  slipSeen: number;
+  slipSeq: number;
+  slipStartX: number;
+  slipStartZ: number;
+  slipMoved: number;
+  slipT: number;
+  slipDir: 1 | -1;
+  slipDirX: number;
+  slipDirZ: number;
+  slipExposed: number;
+  slipReady: boolean;
 };
 
 export type Arrow = {
@@ -141,7 +154,8 @@ export type CombatEvent =
   | Readonly<{ kind: "shot"; owner: string; weapon: WeaponId }>
   | Readonly<{ kind: "arrowHit"; owner: string; target: string; damage: number }>
   | Readonly<{ kind: "arrowMiss"; x: number; y: number; z: number }>
-  | Readonly<{ kind: "gongHit"; campId: string }>;
+  | Readonly<{ kind: "gongHit"; campId: string }>
+  | Readonly<{ kind: "sidestep"; fighter: string; dir: 1 | -1; attackSeq: number }>;
 
 const TICKS_PER_SECOND = 30;
 const CHEST = 1.05;
@@ -163,6 +177,93 @@ export const SWIFT_CHAIN_GAP = 0.06;
 export const SWIFT_COOLDOWN = 1.15;
 /** 盾匪举盾时的转身速度（rad/s）：低于玩家冲刺绕圈的角速度，绕后才有窗口。 */
 export const SHIELD_TURN = 2.6;
+
+// —— tempo：读枪·滑步（Wave 1；默认关不进入任何分支） ——
+export const SLIP_RANGE_MIN = 0.9;
+export const SLIP_RANGE_MAX = 3.6;
+export const SLIP_ARC = 0.9;
+export const SLIP_LEN = 1.9;
+export const SLIP_MOVE_SEC = 0.30;
+export const SLIP_EXPOSED_SEC = 0.30;
+export const SLIP_MOVE_MIN = 1.2;
+export const SLIP_MAX_SLOPE = 0.35;
+export const SLIP_SPEED = 6.8;
+
+export type ReservedSpot = Readonly<{ x: number; z: number }>;
+
+function slipVector(awayX: number, awayZ: number, dir: 1 | -1) {
+  // 斜后侧：横向 0.88 + 远离 0.47（约 62°），所以「侧后有没有落脚路径」才决定能否滑。
+  const leftX = awayZ;
+  const leftZ = -awayX;
+  const vx = leftX * dir * 0.88 + awayX * 0.47;
+  const vz = leftZ * dir * 0.88 + awayZ * 0.47;
+  const len = Math.hypot(vx, vz) || 1;
+  return { x: vx / len, z: vz / len };
+}
+
+/** 滑步落脚位移（单位向量 × SLIP_LEN）。 */
+export function slipOffset(enemyX: number, enemyZ: number, playerX: number, playerZ: number, dir: 1 | -1) {
+  const dx = enemyX - playerX;
+  const dz = enemyZ - playerZ;
+  const dist = Math.hypot(dx, dz) || 1;
+  const v = slipVector(dx / dist, dz / dist, dir);
+  return { x: v.x * SLIP_LEN, z: v.z * SLIP_LEN, ux: v.x, uz: v.z };
+}
+
+/**
+ * 滑步准备态判定（纯函数）：敌人自身状态 + 斜后侧扫掠三点是否有落脚路径。
+ * 不含「玩家是否持枪/在正面 3.6 m」——那是实际触发与名牌显示的条件。
+ */
+export function slipReadiness(
+  f: Fighter,
+  player: Fighter,
+  fighters: readonly Fighter[],
+  world: CombatWorld,
+  reserved: readonly ReservedSpot[] = [],
+): { ready: boolean; dirs: (1 | -1)[] } {
+  if (f.phase !== "idle" || f.stagger > 0 || f.cooldown > 0 || f.slipT > 0 || f.slipExposed > 0) return { ready: false, dirs: [] };
+  if (f.posted || f.weapon === "bow" || f.team === player.team || f.kind.startsWith("training") || f.kind === "gong-ringer") return { ready: false, dirs: [] };
+  const dx = f.body.x - player.body.x;
+  const dz = f.body.z - player.body.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return { ready: false, dirs: [] };
+  const awayX = dx / dist;
+  const awayZ = dz / dist;
+  const baseY = f.body.y;
+  const bounds = world.bounds ?? { minX: -250, maxX: 250, minZ: -250, maxZ: 250 };
+  const free = (x: number, z: number, maxRise: number) => {
+    if (x < bounds.minX + 0.5 || x > bounds.maxX - 0.5 || z < bounds.minZ + 0.5 || z > bounds.maxZ - 0.5) return false;
+    if (!world.walkableAt(x, z)) return false;
+    if ((world.waterDepthAt?.(x, z) ?? 0) > 0.05) return false;
+    if (world.slopeAt(x, z) > SLIP_MAX_SLOPE) return false;
+    if (world.blockedAt?.(x, z, 0.42)) return false;
+    if (Math.abs(world.heightAt(x, z) - baseY) > maxRise) return false;
+    for (const o of fighters) {
+      if (o === f || o.dead) continue;
+      const ddx = o.body.x - x;
+      const ddz = o.body.z - z;
+      if (ddx * ddx + ddz * ddz <= 0.75 * 0.75) return false;
+    }
+    for (const r of reserved) {
+      const ddx = r.x - x;
+      const ddz = r.z - z;
+      if (ddx * ddx + ddz * ddz <= 0.75 * 0.75) return false;
+    }
+    return true;
+  };
+  const dirs: (1 | -1)[] = [];
+  for (const dir of [1, -1] as const) {
+    const v = slipVector(awayX, awayZ, dir);
+    const p1x = f.body.x + v.x * SLIP_LEN * 0.25;
+    const p1z = f.body.z + v.z * SLIP_LEN * 0.25;
+    const p2x = f.body.x + v.x * SLIP_LEN * 0.5;
+    const p2z = f.body.z + v.z * SLIP_LEN * 0.5;
+    const p3x = f.body.x + v.x * SLIP_LEN;
+    const p3z = f.body.z + v.z * SLIP_LEN;
+    if (free(p1x, p1z, 0.35) && free(p2x, p2z, 0.35) && free(p3x, p3z, 0.45)) dirs.push(dir);
+  }
+  return { ready: dirs.length > 0, dirs };
+}
 
 export function phaseSeconds(weapon: WeaponId) {
   const spec = weapons[weapon];
@@ -247,11 +348,25 @@ export function makeFighter(input: {
     shieldBroken: 0,
     comboLeft: 0,
     posted: input.posted ?? false,
+    attackSeq: 0,
+    slipSeen: 0,
+    slipSeq: 0,
+    slipStartX: input.x,
+    slipStartZ: input.z,
+    slipMoved: 0,
+    slipT: 0,
+    slipDir: 1,
+    slipDirX: 0,
+    slipDirZ: 0,
+    slipExposed: 0,
+    slipReady: false,
   };
 }
 
 export function startAttack(fighter: Fighter, yaw: number, kind: AttackKind = "normal", heavy = false): boolean {
   if (fighter.dead || fighter.stagger > 0 || fighter.rollTimer > 0) return false;
+  // tempo：滑步中/露出期不能起手（默认值恒 0，不影响旧行为）。
+  if (fighter.slipT > 0 || fighter.slipExposed > 0) return false;
   if (fighter.phase !== "idle" || fighter.cooldown > 0) return false;
   const spec = weapons[fighter.weapon];
   fighter.phase = "windup";
@@ -262,6 +377,8 @@ export function startAttack(fighter: Fighter, yaw: number, kind: AttackKind = "n
   // 四兵器各自在招式表里轮换（剑：横扫/下劈/横砍/突刺，枪/鞭/弓同理）；
   // 伤害、射程与计时仍由武器表决定，招式只改变出手动作与兵器指向。
   fighter.strike = (fighter.strike + 1) % WEAPON_MOVES[fighter.weapon].length;
+  // tempo：真正进入起手才自增；不碰 rngState/计时/返回（默认关零副作用）。
+  fighter.attackSeq += 1;
   return true;
 }
 
@@ -312,6 +429,8 @@ export function resolveMelee(
   let hits = 0;
   for (const target of fighters) {
     if (target === attacker || target.dead || target.team === attacker.team) continue;
+    // tempo：只对触发它的那一次枪击生效，且必须真的侧移够远（被挡/没滑走则照常命中）。
+    if (target.slipSeq > 0 && target.slipSeq === attacker.attackSeq && target.slipMoved >= SLIP_MOVE_MIN) continue;
     const dy = (target.body.y + CHEST) - (attacker.body.y + CHEST);
     const dx = target.body.x - ax;
     const dz = target.body.z - az;
@@ -690,8 +809,34 @@ export function updateAI(
   dt: number,
   events: CombatEvent[],
   director?: Director,
+  tempo = false,
 ) {
   if (f.dead || f.team === player.team) return;
+  if (tempo) {
+    // 滑步状态机放在最前部：giveUp/无进展/脱战/弓手等早退分支都打断不了它。
+    if (f.slipT > 0) {
+      stepBody(f.body, { forward: 1, right: 0, yaw: Math.atan2(f.slipDirX, f.slipDirZ), jump: false, climb: false, sprint: true }, world, dt);
+      f.slipMoved = Math.max(f.slipMoved, Math.hypot(f.body.x - f.slipStartX, f.body.z - f.slipStartZ));
+      turnTo(f, Math.atan2(player.body.x - f.body.x, player.body.z - f.body.z), dt, 8);
+      f.slipT = Math.max(0, f.slipT - dt);
+      f.slipReady = false;
+      f.guard = false;
+      if (f.slipT <= 1e-9) {
+        f.slipT = 0;
+        f.slipExposed = SLIP_EXPOSED_SEC;
+      }
+      return;
+    }
+    if (f.slipExposed > 0) {
+      f.slipExposed = Math.max(0, f.slipExposed - dt);
+      f.slipReady = false;
+      f.guard = false;
+      return;
+    }
+    f.slipReady = slipReadiness(f, player, fighters, world).ready;
+  } else if (f.slipReady) {
+    f.slipReady = false;
+  }
   const dx = player.body.x - f.body.x;
   const dz = player.body.z - f.body.z;
   const distance = Math.hypot(dx, dz);

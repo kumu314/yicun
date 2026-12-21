@@ -41,6 +41,12 @@ import {
   ROLL_STAMINA,
   SHIELD_ARC,
   SHIELD_BREAK_TIME,
+  SLIP_EXPOSED_SEC,
+  SLIP_LEN,
+  SLIP_MOVE_MIN,
+  SLIP_MOVE_SEC,
+  slipOffset,
+  slipReadiness,
   SWIFT_CHAIN_GAP,
   SWIFT_COMBO,
   SWIFT_COOLDOWN,
@@ -2530,6 +2536,281 @@ test("死亡余韵：world 锁存致命事件并发 deathLesson；默认关零�
   for (let i = 0; i < 80; i++) back.w.update(1 / 60, SIEGE_IDLE);
   const afterRespawn = strikeWorld(true, "back");
   assert.equal(afterRespawn.events.find((e) => e.kind === "deathLesson")?.lessonId, "back");
+});
+
+console.log("读枪·滑步（tempo）");
+
+test("滑步准备态：侧后斜向路径、状态门槛、预留/占位与单双侧选择", () => {
+  const world = flatDuelWorld();
+  const player = makeFighter({ id: "p", team: "player", x: 0, z: 2, y: 0, weapon: "spear" });
+  player.yaw = Math.PI;
+  const foe = makeFighter({ id: "foe", team: "bandit", x: 0, z: 0, y: 0, weapon: "sword", hp: 100 });
+  foe.yaw = 0;
+
+  let r = slipReadiness(foe, player, [player, foe], world);
+  assert.equal(r.ready, true);
+  assert.deepEqual(r.dirs, [1, -1]);
+
+  // 正后方一堵墙（z < -0.2）：斜后侧落脚/中点都过不去 → 不能滑（这就是“背靠岩壁”的真实几何）。
+  const wallBehind = { ...world, blockedAt: (x, z) => z < -0.2 };
+  r = slipReadiness(foe, player, [player, foe], wallBehind);
+  assert.equal(r.ready, false, "侧后路径被墙封死 → 不能滑");
+  // 单侧墙（x < -0.2）：只剩另一侧。
+  const wallLeft = { ...world, blockedAt: (x) => x < -0.2 };
+  r = slipReadiness(foe, player, [player, foe], wallLeft);
+  assert.equal(r.ready, true);
+  assert.deepEqual(r.dirs, [-1], "单侧封死只留可用侧");
+  // 陡坡/深水封死同样不可用。
+  const steepLeft = { ...world, slopeAt: (x) => (x < -0.2 ? 0.6 : 0), heightAt: () => 0 };
+  assert.deepEqual(slipReadiness(foe, player, [player, foe], steepLeft).dirs, [-1]);
+  assert.equal(slipReadiness(foe, player, [player, foe], { ...world, blockedAt: () => true }).ready, false);
+
+  // 预留落点 / 其他战斗者占位：顺序规划时不会叠在同一格。
+  const offPlus = slipOffset(foe.body.x, foe.body.z, player.body.x, player.body.z, 1);
+  const offMinus = slipOffset(foe.body.x, foe.body.z, player.body.x, player.body.z, -1);
+  assert.ok(Math.abs(Math.hypot(offPlus.x, offPlus.z) - SLIP_LEN) < 1e-9);
+  assert.ok(offPlus.z < 0 && offMinus.z < 0, "落脚点恒含远离玩家的分量");
+  assert.ok(offPlus.x < 0 && offMinus.x > 0);
+  assert.deepEqual(slipReadiness(foe, player, [player, foe], world, [{ x: foe.body.x + offPlus.x, z: foe.body.z + offPlus.z }]).dirs, [-1], "落点被预留 → 只能走另一侧");
+  const blocker = makeFighter({ id: "blk", team: "bandit", x: foe.body.x + offMinus.x, z: foe.body.z + offMinus.z, y: 0, weapon: "sword" });
+  assert.deepEqual(slipReadiness(foe, player, [player, foe, blocker], world).dirs, [1], "另一侧被其他战斗者占住 → 只剩一侧");
+  assert.deepEqual(slipReadiness(foe, player, [player, foe], world, [{ x: foe.body.x + offPlus.x, z: foe.body.z + offPlus.z }, { x: foe.body.x + offMinus.x, z: foe.body.z + offMinus.z }]).dirs, [], "两侧都占 → 不能滑");
+
+  // 状态门槛：硬直 / 出招 / 冷却 / 弓手 / 墙上弓手 / 露出期 / 锣手 都不能滑。
+  const variants = [
+    ["stagger", (f) => { f.stagger = 0.05; }],
+    ["phase", (f) => { f.phase = "windup"; }],
+    ["cooldown", (f) => { f.cooldown = 0.05; }],
+    ["bow", (f) => { f.weapon = "bow"; }],
+    ["posted", (f) => { f.posted = true; }],
+    ["exposed", (f) => { f.slipExposed = 0.1; }],
+    ["ringer", (f) => { f.kind = "gong-ringer"; }],
+    ["sliping", (f) => { f.slipT = 0.1; }],
+  ];
+  for (const [name, mutate] of variants) {
+    const f = makeFighter({ id: "v", team: "bandit", x: 0, z: 0, y: 0, weapon: "sword" });
+    mutate(f);
+    assert.equal(slipReadiness(f, player, [player, f], world).ready, false, `${name} 不应 ready`);
+  }
+});
+
+test("resolveMelee：只让触发它的那次枪击按实际位移跳过；不影响其他目标与哨兵", () => {
+  const world = flatDuelWorld();
+  const attacker = makeFighter({ id: "p", team: "player", x: 0, z: 0, y: 0, weapon: "spear" });
+  attacker.yaw = 0;
+  attacker.attackSeq = 1;
+  const mkTarget = (id, x, z) => {
+    const t = makeFighter({ id, team: "bandit", x, z, y: 0, weapon: "sword", hp: 100 });
+    t.yaw = Math.PI;
+    return t;
+  };
+  // 位移不足（被挡/没滑走）→ 照常命中。
+  let a = mkTarget("a", 0, 2.4);
+  a.slipSeq = 1;
+  a.slipMoved = SLIP_MOVE_MIN - 0.01;
+  let events = [];
+  resolveMelee(attacker, [attacker, a], world, events);
+  assert.ok(events.some((e) => e.kind === "hit" && e.target === "a"), "位移不够 → 命中");
+  // 位移足够 → 该目标本次枪击被跳过。
+  a = mkTarget("b", 0, 2.4);
+  a.slipSeq = 1;
+  a.slipMoved = SLIP_MOVE_MIN;
+  events = [];
+  resolveMelee(attacker, [attacker, a], world, events);
+  assert.equal(events.some((e) => e.kind === "hit"), false, "位移够 → 本次枪击落空");
+  assert.equal(a.hp, 100);
+  // 同一次挥击里其他没滑的目标照常命中，且不因落空目标污染 hits 衰减（B 吃满 52，而不是减半 26）。
+  a = mkTarget("c", 0, 2.4);
+  a.slipSeq = 1;
+  a.slipMoved = 1.5;
+  const b = mkTarget("d", 0.5, 2.4);
+  events = [];
+  resolveMelee(attacker, [attacker, a, b], world, events);
+  assert.equal(a.hp, 100, "滑走的目标不受伤");
+  assert.equal(b.hp, 48, `未滑目标吃满 52 伤害（不被落空计数衰减），实际 hp=${b.hp}`);
+  // 哨兵：attackSeq=0 / slipSeq=0 的直调测试不被误跳。
+  const t0 = mkTarget("e", 0, 2.4);
+  const attacker0 = makeFighter({ id: "p0", team: "player", x: 0, z: 0, y: 0, weapon: "spear" });
+  attacker0.yaw = 0;
+  events = [];
+  resolveMelee(attacker0, [attacker0, t0], world, events);
+  assert.ok(events.some((e) => e.kind === "hit" && e.target === "e"), "0===0 不得误跳");
+  // 不同 attackSeq 不匹配。
+  a = mkTarget("f", 0, 2.4);
+  a.slipSeq = 2;
+  a.slipMoved = 1.5;
+  attacker.attackSeq = 3;
+  events = [];
+  resolveMelee(attacker, [attacker, a], world, events);
+  assert.ok(events.some((e) => e.kind === "hit" && e.target === "f"), "旧 slipSeq 不影响新一击");
+});
+
+function makeSlipWorld(tempo, blocked = false, weapon = "spear", seedRng = null) {
+  const w = createWorld(null, false, false, false, tempo, false);
+  const foe = w.enemies.find((e) => e.id === "foothill-0");
+  for (const e of w.enemies) {
+    if (e === foe) continue;
+    e.body.x = 60;
+    e.body.z = 100;
+    e.body.y = heightAt(60, 100);
+    e.home = { x: 60, z: 100 };
+    e.aggro = 0;
+    e.leash = 0;
+  }
+  const p = w.player.body;
+  p.x = 0;
+  p.z = 182;
+  p.y = heightAt(0, 182);
+  p.vx = 0; p.vy = 0; p.vz = 0;
+  foe.body.x = 0;
+  foe.body.z = 180;
+  foe.body.y = heightAt(0, 180);
+  foe.body.vx = 0; foe.body.vz = 0;
+  foe.home = { x: 0, z: 180 };
+  foe.aggro = 0;
+  foe.leash = 0;
+  foe.phase = "idle";
+  foe.stagger = 0;
+  foe.cooldown = 0;
+  foe.yaw = Math.PI;
+  if (seedRng !== null) { foe.rngState = seedRng; foe.strafe = seedRng % 2 === 0 ? 1 : -1; }
+  w.setWeapon(weapon);
+  w.player.yaw = Math.PI;
+  if (blocked) w.world.blockedAt = () => true;
+  return { w, foe, aim: Math.PI };
+}
+
+function runSlipAttack(ctx, frames = 80) {
+  const events = [];
+  let maxMoved = 0;
+  const { w, foe, aim, weapon } = ctx;
+  for (let i = 0; i < frames; i++) {
+    const ev = w.update(1 / 60, { ...SIEGE_IDLE, attack: i < 2, aimYaw: aim, weapon });
+    events.push(...ev);
+    maxMoved = Math.max(maxMoved, foe.slipMoved);
+  }
+  return { events, maxMoved };
+}
+
+test("读枪滑步：枪起手→敌人首帧斜后侧滑约 2 m→本次枪击落空；默认关/无空间/非枪照常命中", () => {
+  const ctx = makeSlipWorld(true);
+  ctx.weapon = "spear";
+  const { events, maxMoved } = runSlipAttack(ctx);
+  const slipEvents = events.filter((e) => e.kind === "sidestep");
+  assert.equal(slipEvents.length, 1, "一次枪击只滑一次");
+  assert.equal(slipEvents[0].fighter, ctx.foe.id);
+  assert.equal(slipEvents[0].attackSeq, ctx.w.player.attackSeq);
+  assert.equal(ctx.foe.slipSeq, ctx.w.player.attackSeq);
+  assert.ok(maxMoved >= 1.8 && maxMoved <= 2.3, `平地 18 帧位移应约 2 m，实际 ${maxMoved.toFixed(3)}`);
+  assert.equal(events.some((e) => e.kind === "hit" && e.target === ctx.foe.id), false, "本次枪击落空");
+  assert.equal(ctx.foe.hp, 100);
+  assert.deepEqual([...new Set(events.map((e) => e.kind))].sort(), ["sidestep", "swing"]);
+  assert.equal(soundForWorldEvent({ kind: "sidestep", fighter: "x", dir: 1, attackSeq: 1 }), null, "sidestep 不映射音效");
+
+  // 无侧后空间：不能滑，枪命中。
+  const blocked = makeSlipWorld(true, true);
+  blocked.weapon = "spear";
+  const b = runSlipAttack(blocked);
+  assert.equal(b.events.some((e) => e.kind === "sidestep"), false);
+  assert.equal(blocked.foe.slipSeq, 0);
+  assert.ok(b.events.some((e) => e.kind === "hit" && e.target === blocked.foe.id), "没有侧后路径 → 枪必中");
+  assert.ok(blocked.foe.hp < 100);
+
+  // 默认关：无 sidestep，枪命中；起手后敌人 rngState/strafe 与不起手对照一致。
+  const off = makeSlipWorld(false);
+  off.weapon = "spear";
+  const o = runSlipAttack(off);
+  assert.equal(o.events.some((e) => e.kind === "sidestep"), false);
+  assert.equal(off.foe.slipSeq, 0);
+  assert.ok(o.events.some((e) => e.kind === "hit" && e.target === off.foe.id));
+  const offCtrl = makeSlipWorld(false);
+  offCtrl.weapon = "spear";
+  for (let i = 0; i < 10; i++) {
+    off.w.update(1 / 60, { ...SIEGE_IDLE, attack: i < 2, aimYaw: off.aim, weapon: "spear" });
+    offCtrl.w.update(1 / 60, { ...SIEGE_IDLE, aimYaw: offCtrl.aim, weapon: "spear" });
+  }
+  // 对照世界没有攻击，但 updateAI 相同位置/时间；rngState 只受横移抽签影响，前 10 帧均未进横移 → 相等。
+  assert.equal(off.foe.rngState, offCtrl.foe.rngState);
+  assert.equal(off.foe.strafe, offCtrl.foe.strafe);
+
+  // 非枪武器：剑/鞭不触发滑步。
+  for (const wpn of ["sword", "whip"]) {
+    const c = makeSlipWorld(true, false, wpn);
+    c.weapon = wpn;
+    if (wpn === "sword") {
+      // 剑够得着 1.6 m 内的目标（2.0 m 超出剑 1.55 m + 0.42 的半径）。
+      c.foe.body.z = 180.4;
+      c.foe.body.y = heightAt(0, 180.4);
+    }
+    const r = runSlipAttack(c);
+    assert.equal(r.events.some((e) => e.kind === "sidestep"), false, `${wpn} 不应触发滑步`);
+    assert.ok(r.events.some((e) => e.kind === "hit" && e.target === c.foe.id), `${wpn} 照常命中`);
+  }
+});
+
+test("读枪滑步：同种子/不同 rng 历史方向一致；滑步后 0.30s 露出不能起手；运行时关 tempo 清状态", () => {
+  const dirOf = (rngSeed) => {
+    const c = makeSlipWorld(true, false, "spear", rngSeed);
+    c.weapon = "spear";
+    runSlipAttack(c, 2);
+    const f = c.foe;
+    return { dir: f.slipDir, x: f.body.x, z: f.body.z };
+  };
+  const d1 = dirOf(1);
+  const d2 = dirOf(99991);
+  assert.equal(d1.dir, d2.dir, "方向由 hashSeed(id, slip, attackSeq) 派生，不依赖 rngState 历史");
+  assert.equal(d1.x, d2.x);
+  assert.equal(d1.z, d2.z);
+
+  // 双世界全量重放：事件与最终位置逐位一致。
+  const runCopy = () => {
+    const c = makeSlipWorld(true, false, "spear", 7);
+    c.weapon = "spear";
+    const r = runSlipAttack(c, 80);
+    return {
+      events: r.events.filter((e) => e.kind === "sidestep" || e.kind === "swing" || e.kind === "hit"),
+      hp: c.foe.hp,
+      x: c.foe.body.x,
+      z: c.foe.body.z,
+      moved: c.foe.slipMoved,
+    };
+  };
+  assert.deepEqual(runCopy(), runCopy());
+
+  // 露出：滑步结束后 0.30s 内 updateAI 不起手、slipReady=false；结束后可起手。
+  const c = makeSlipWorld(true);
+  c.weapon = "spear";
+  runSlipAttack(c, 18);
+  assert.equal(c.foe.slipT, 0);
+  assert.ok(c.foe.slipExposed > 0, "滑步结束应进入露出");
+  const yawToPlayer = Math.atan2(c.w.player.body.x - c.foe.body.x, c.w.player.body.z - c.foe.body.z);
+  assert.equal(startAttack(c.foe, yawToPlayer), false, "露出期不能起手");
+  updateAI(c.foe, c.w.player, [c.w.player, c.foe], c.w.world, 1 / 60, [], undefined, true);
+  assert.equal(c.foe.phase, "idle", "updateAI 在露出期也不起手");
+  for (let i = 0; i < 20; i++) updateAI(c.foe, c.w.player, [c.w.player, c.foe], c.w.world, 1 / 60, [], undefined, true);
+  assert.equal(c.foe.slipExposed, 0);
+  c.foe.body.x = c.w.player.body.x;
+  c.foe.body.z = c.w.player.body.z - 1.2;
+  c.foe.cooldown = 0;
+  assert.equal(startAttack(c.foe, Math.atan2(c.w.player.body.x - c.foe.body.x, c.w.player.body.z - c.foe.body.z)), true, "露出结束可恢复起手");
+
+  // 运行时关 tempo：清滑步计时/序号/位移，正在进行的枪击照常命中。
+  const m = makeSlipWorld(true);
+  m.weapon = "spear";
+  for (let i = 0; i < 3; i++) m.w.update(1 / 60, { ...SIEGE_IDLE, attack: i < 2, aimYaw: m.aim, weapon: "spear" });
+  assert.ok(m.foe.slipT > 0);
+  m.w.setTempoEnabled(false);
+  assert.equal(m.foe.slipT, 0);
+  assert.equal(m.foe.slipExposed, 0);
+  assert.equal(m.foe.slipReady, false);
+  assert.equal(m.foe.slipSeq, 0);
+  assert.equal(m.foe.slipMoved, 0);
+  let hitAfterOff = false;
+  for (let i = 0; i < 40; i++) {
+    const ev = m.w.update(1 / 60, { ...SIEGE_IDLE, aimYaw: m.aim, weapon: "spear" });
+    if (ev.some((e) => e.kind === "hit" && e.target === m.foe.id)) hitAfterOff = true;
+  }
+  assert.equal(hitAfterOff, true, "关掉 tempo 后当前枪击不应再按旧 slipSeq 落空");
 });
 
 console.log("");
