@@ -2095,7 +2095,7 @@ test("siege：援兵到场 2 人；随后破锣/开门，残敌逃散且 5 s 内
   w.strikeGong("stockade");
   runIdle(w, 0.1);
   assert.equal(w.camps.find((c) => c.id === "stockade").cleared, true);
-  assert.equal(w.siege.flee.fleeing, 6);
+  assert.equal(w.siege.flee.fleeing, 7);
   assert.equal(w.siege.flee.despawned, 0);
   // 逃散期间不再出手：记录清寨后 1 s 内寨门系敌人的 swing/shot 事件数应为 0。
   const after = runIdle(w, 1.0);
@@ -2104,7 +2104,7 @@ test("siege：援兵到场 2 人；随后破锣/开门，残敌逃散且 5 s 内
   assert.ok(w.siege.flee.fleeing > 0, "1 s 时还在逃");
   runIdle(w, 4.4);
   assert.equal(w.siege.flee.fleeing, 0);
-  assert.equal(w.siege.flee.despawned, 6, "5 s 后逃散敌全部消失");
+  assert.equal(w.siege.flee.despawned, 7, "5 s 后逃散敌全部消失（含墙上弓手）");
   assert.equal(w.enemies.filter((e) => e.id.startsWith("stockade-") && !e.dead).length, 0);
 });
 
@@ -2137,9 +2137,9 @@ test("siege：侧路潜行——走廊里守军不追不看，绕到寨后从里
   assert.deepEqual(w.checkpoint, { x: camp.x, z: camp.z });
   assert.ok(ev.some((e) => e.kind === "gate" && e.reason === "stealth"));
   assert.ok(ev.some((e) => e.kind === "camp" && e.state === "cleared"));
-  assert.equal(w.siege.flee.fleeing, 4, "4 名守军逃散");
+  assert.equal(w.siege.flee.fleeing, 5, "5 名守军逃散（含墙上弓手）");
   runIdle(w, 5.3);
-  assert.equal(w.siege.flee.despawned, 4);
+  assert.equal(w.siege.flee.despawned, 5);
   assert.equal(w.enemies.filter((e) => e.id.startsWith("stockade-") && !e.dead).length, 0);
 });
 
@@ -2252,6 +2252,66 @@ test("siege：运行时开关切换补/撤锣手且不改默认关状态；新�
   assert.equal(soundForWorldEvent({ kind: "bar", campId: "stockade", hp: 60, maxHp: 80 }), null);
   assert.equal(soundForWorldEvent({ kind: "sidepath" }), null);
   assert.equal(soundForWorldEvent({ kind: "gong", campId: "stockade", state: "alerted" }), "gong");
+});
+
+test("siege PROBE：墙上弓手固定高处放冷箭，潜行中不反应，默认关不存在", () => {
+  const off = createWorld(null);
+  assert.equal(off.enemies.some((e) => e.kind === "posted-archer"), false);
+  assert.equal(off.siege.posted, null);
+
+  const w = siegeWorld();
+  const posted = w.enemies.find((e) => e.kind === "posted-archer");
+  assert.ok(posted && posted.posted === true);
+  assert.equal(posted.name, "墙上弓手");
+  assert.equal(posted.weapon, "bow");
+  const ground = heightAt(posted.body.x, posted.body.z);
+  assert.ok(posted.body.y > ground + 3.5, `应站在门楼高处，实际 y=${posted.body.y.toFixed(2)} / 地面 ${ground.toFixed(2)}`);
+  // 其它守军挪远（仍存活，避免自动清寨），隔离墙上弓手读数。
+  for (const e of w.enemies) {
+    if (!e.id.startsWith("stockade-") || e === posted) continue;
+    e.body.x = 50;
+    e.body.z = -60;
+    e.body.y = heightAt(50, -60);
+    e.home = { x: 50, z: -60 };
+    e.aggro = 0;
+    e.leash = 0;
+  }
+  // 潜行走廊里：不追、不放箭、位置不动。
+  placePlayer(w, 31, -82.5);
+  const p0 = [posted.body.x, posted.body.y, posted.body.z];
+  runIdle(w, 1.5);
+  assert.equal(w.siege.stealth.hidden, true);
+  assert.equal(w.siege.posted.shots, 0, "潜行中不放冷箭");
+  assert.deepEqual([posted.body.x, posted.body.y, posted.body.z], p0, "固定站位不动");
+
+  // 正面进入射界：从高处放冷箭，站位仍不动。
+  placePlayer(w, 18, -80.4);
+  const shots = runIdle(w, 3.0).filter((e) => e.kind === "shot" && e.owner === posted.id).length;
+  assert.ok(shots >= 1, `3 s 内至少放一箭，实际 ${shots}`);
+  assert.ok(w.siege.posted.shots >= 1);
+  assert.deepEqual([posted.body.x, posted.body.y, posted.body.z], p0, "放箭也不离开门楼");
+
+  // 玩家可主动射落：高处目标进入 pickTarget，弓箭伤害足够。
+  w.setWeapon("bow");
+  const yaw = Math.atan2(posted.body.x - w.player.body.x, posted.body.z - w.player.body.z);
+  w.player.yaw = yaw;
+  // 玩家主动射落：每次等攻击就绪再按一下，不用固定节奏（弓的收招+冷却会吞掉固定短按）。
+  for (let n = 0; n < 5 && !posted.dead; n++) {
+    for (let k = 0; k < 360 && !(w.player.phase === "idle" && w.player.cooldown <= 0 && w.player.stagger <= 0); k++) {
+      w.update(1 / 60, { ...SIEGE_IDLE, aimYaw: yaw, weapon: "bow" });
+    }
+    w.update(1 / 60, { ...SIEGE_IDLE, attack: true, aimYaw: yaw, weapon: "bow" });
+    for (let k = 0; k < 150 && !posted.dead; k++) {
+      w.update(1 / 60, { ...SIEGE_IDLE, aimYaw: yaw, weapon: "bow" });
+    }
+  }
+  assert.equal(posted.dead, true, "三箭内应能射落墙上弓手");
+  assert.equal(w.siege.posted.alive, false);
+
+  // 重生后重新站岗、射击计数归零。
+  w.respawn();
+  assert.equal(w.siege.posted.alive, true);
+  assert.equal(w.siege.posted.shots, 0);
 });
 
 console.log("");

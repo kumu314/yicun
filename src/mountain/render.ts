@@ -457,7 +457,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
             ? "enemy-tag swift"
             : f.kind === "gong-ringer"
               ? "enemy-tag ringer"
-              : "enemy-tag";
+              : f.kind === "posted-archer"
+                ? "enemy-tag posted"
+                : "enemy-tag";
       tag.innerHTML = `<span>${f.name}</span><u></u><i><b></b></i><em><b></b></em>`;
       tagLayer.appendChild(tag);
       actor.tag = tag;
@@ -1035,6 +1037,12 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
             state.textContent = broken ? "锣破" : channeling ? `敲锣 ${info.channel.toFixed(1)}` : "守锣";
             actor.tag.classList.toggle("ringing", channeling);
           }
+        }
+        // 寨门 PROBE：墙上弓手头顶标记，和普通弓手可区分（文字 + 蓝白色）。
+        if (f.posted) {
+          const state = actor.tag.querySelector("u");
+          if (state) state.textContent = "墙上";
+          actor.tag.classList.add("posted");
         }
       }
     }

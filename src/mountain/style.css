@@ -1150,6 +1150,10 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 }
 @keyframes ringer-pulse { from { transform: scale(1); } to { transform: scale(1.1); } }
 
+/* —— 寨门 PROBE：墙上弓手（文字 + 冷蓝白，区别于地面弓手） —— */
+.enemy-tag.posted span { color: #cfe4ff; letter-spacing: 0.12em; }
+.enemy-tag.posted u { color: #bcd8ff; border-bottom: 1px solid rgba(156, 196, 255, 0.5); }
+
 /* —— WP3 屏幕铜锣方位标：静音也可见；不在画面内时贴屏幕边缘，朝向环指向锣 —— */
 #gong-edge {
   position: fixed;

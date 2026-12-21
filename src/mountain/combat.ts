@@ -99,6 +99,8 @@ export type Fighter = {
   shieldBroken: number;
   /** WP6 快刀手：连招还剩几次续斩；0 = 当前不是连招中。 */
   comboLeft: number;
+  /** 寨门 PROBE：固定在门楼高处只放冷箭、不追不退（siege 开关）。 */
+  posted: boolean;
 };
 
 export type Arrow = {
@@ -185,6 +187,7 @@ export function makeFighter(input: {
   leash?: number;
   yaw?: number;
   shield?: boolean;
+  posted?: boolean;
 }): Fighter {
   const body = makeBody(input.x, input.y, input.z, input.hp ?? 100);
   body.radius = BODY_RADIUS;
@@ -241,6 +244,7 @@ export function makeFighter(input: {
     shield: input.shield ?? input.kind === "shield-bandit",
     shieldBroken: 0,
     comboLeft: 0,
+    posted: input.posted ?? false,
   };
 }
 

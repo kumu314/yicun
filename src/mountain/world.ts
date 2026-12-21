@@ -25,6 +25,8 @@ import {
 } from "./combat.ts";
 import { weapons } from "../engine/weapons.ts";
 import {
+  beginAttack,
+  canStartAttack,
   createDirector,
   resetDirector,
   snapshotDirector,
@@ -70,7 +72,7 @@ const SAVE_VERSION = 3;
 export const ENDINGS = ["give", "burn", "read"] as const;
 export type Ending = (typeof ENDINGS)[number];
 
-export type EnemyKind = "spear-guard" | "saber-bandit" | "archer" | "shield-bandit" | "swift-bandit" | "gong-ringer";
+export type EnemyKind = "spear-guard" | "saber-bandit" | "archer" | "shield-bandit" | "swift-bandit" | "gong-ringer" | "posted-archer";
 
 /** WP3：寨门打开的方式——破门闩 / 破锣 / 侧路潜入 / 清光守军后自行开门。 */
 export type GateReason = "bar" | "gong" | "stealth" | "cleared";
@@ -114,6 +116,8 @@ export type SiegeView = Readonly<{
     hintShown: boolean;
   }>;
   flee: Readonly<{ fleeing: number; despawned: number }>;
+  /** 寨门 PROBE：门楼高处弓手的只读快照（默认关为 null）。 */
+  posted: Readonly<{ id: string; alive: boolean; hp: number; x: number; y: number; z: number; shots: number }> | null;
 }>;
 
 /** 寨门门闩耐久与伤害：轻击 4 下、重击 2 下破闩。 */
@@ -393,7 +397,7 @@ function spawnPoint(camp: Omit<Camp, "cleared">, spec: EnemySpec, outpost: Outpo
 
 function weaponOf(kind: EnemySpec["kind"]): WeaponId {
   if (kind === "spear-guard") return "spear";
-  if (kind === "archer") return "bow";
+  if (kind === "archer" || kind === "posted-archer") return "bow";
   return "sword";
 }
 
@@ -405,11 +409,22 @@ function enemyName(spec: EnemySpec) {
   if (spec.kind === "shield-bandit") return "盾匪";
   if (spec.kind === "swift-bandit") return "快刀手";
   if (spec.kind === "gong-ringer") return "锣手";
+  if (spec.kind === "posted-archer") return "墙上弓手";
   return "刀匪";
 }
 
 /** WP3 锣手站位（相对寨门据点中心）：在门内一侧、铜锣正下方附近；出生前仍走 spawnPoint 的可走校验。 */
 const RINGER_SPEC: EnemySpec = { kind: "gong-ringer", dx: 1.0, dz: 4.3, hp: 40 };
+
+/** 寨门 PROBE：门楼高处弓手（PROBE 固定位，不追不退，只放冷箭）。 */
+const POSTED_SPEC: EnemySpec = { kind: "posted-archer", dx: -1.45, dz: 5.85, hp: 60 };
+
+function postedArcherPoint(camp: Pick<Camp, "x" | "z">) {
+  const gx = camp.x;
+  const gz = camp.z + 6.2;
+  const top = Math.max(heightAt(gx - 2.1, gz), heightAt(gx + 2.1, gz)) + 3.55;
+  return { x: camp.x + POSTED_SPEC.dx, z: camp.z + POSTED_SPEC.dz, y: top + 0.15 };
+}
 
 /** WP3 援兵到场位置（相对据点中心）与兵种：从上山方向赶到，锣破即取消。 */
 const REINFORCE_SPOTS: Readonly<Record<"stockade" | "summit", readonly { dx: number; dz: number; kind: EnemyKind; hp: number }[]>> = {
@@ -431,9 +446,10 @@ function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, e
     if (camp.cleared) continue;
     const specs: EnemySpec[] = [...campEnemies(camp, enemiesEnabled)];
     // WP3：寨门多一名锣手；默认关时编组保持原样。
-    if (siegeEnabled && camp.id === "stockade") specs.push(RINGER_SPEC);
+    if (siegeEnabled && camp.id === "stockade") specs.push(RINGER_SPEC, POSTED_SPEC);
     for (const spec of specs) {
-      const point = spawnPoint(camp, spec, outpost);
+      const posted = spec.kind === "posted-archer";
+      const point = posted ? postedArcherPoint(camp) : spawnPoint(camp, spec, outpost);
       const ringer = spec.kind === "gong-ringer";
       const enemy = makeFighter({
         id: `${camp.id}-${seq++}`,
@@ -444,14 +460,11 @@ function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, e
         weapon: weaponOf(spec.kind),
         hp: spec.hp ?? 100,
         boss: spec.boss,
-        // 驿站原版的敌人一下 18-20 伤：匪首比杂兵重一点，但不能两下打死满血玩家。
-        // 快刀手是「攻高血薄」的连斩型：一套三刀（前两刀可弹反/格挡，第三刀红刀收尾）约 96 伤，
-        // 站着对砍或拿慢兵器硬拼会死；弹反/翻滚零伤，长兵器（枪）或远程（弓）能抢死它。
-        // 锣手血薄、不追人，只负责读条敲锣：打断/击杀他就是「偷锣」路线。
         damageScale: spec.boss ? 0.4 : spec.kind === "swift-bandit" ? 1.1 : ringer ? 0.2 : 0.34,
         aggro: camp.radius + 10,
         // 追出据点 2 m 就回头：玩家退到圈外能脱战回血，而不是被一路追杀到山脚。
         leash: camp.radius + 2,
+        posted,
       });
       enemy.home = { x: camp.x, z: camp.z };
       out.push(enemy);
@@ -693,6 +706,7 @@ export function createWorld(
     quiver: quiverCap,
     shrineInside: new Set<string>(),
     ringerChannel: 0,
+    postedShots: 0,
     reinforce,
     flee: new Map<string, FleeState>(),
     stealthHidden: false,
@@ -727,6 +741,7 @@ export function createWorld(
 
   function resetSiegeRuntime(keepOpen: boolean) {
     state.ringerChannel = 0;
+    state.postedShots = 0;
     state.flee.clear();
     state.stealthHidden = false;
     state.stealthHintShown = false;
@@ -874,6 +889,10 @@ export function createWorld(
         ringer: ringer
           ? { id: ringer.id, alive: !ringer.dead, channel: state.ringerChannel, ringDelay: SIEGE_RING_DELAY }
           : null,
+        posted: (() => {
+          const p = enemies.find((e) => e.kind === "posted-archer" && e.id.startsWith("stockade-"));
+          return p ? { id: p.id, alive: !p.dead, hp: p.hp, x: p.body.x, y: p.body.y, z: p.body.z, shots: state.postedShots } : null;
+        })(),
         reinforcements: reinforce.map((r) => ({
           campId: r.campId,
           state: r.state,
@@ -1045,6 +1064,28 @@ export function createWorld(
               flee.gone = true;
               enemy.dead = true;
               enemy.hp = 0;
+            }
+          }
+          continue;
+        }
+        // 寨门 PROBE：门楼高处弓手——固定不追不退、只放冷箭；潜行中不反应。
+        if (state.siegeEnabled && enemy.posted) {
+          stepFighter(enemy, fighters, terrain, dt, combat);
+          const hiddenHere = state.stealthHidden && enemy.id.startsWith("stockade-");
+          const dx = player.body.x - enemy.body.x;
+          const dz = player.body.z - enemy.body.z;
+          const distance = Math.hypot(dx, dz);
+          const yaw = Math.atan2(dx, dz);
+          enemy.yaw = yaw;
+          const sight = terrain.blocksSight(
+            enemy.body.x, enemy.body.y + 1.05, enemy.body.z,
+            player.body.x, player.body.y + 1.05, player.body.z,
+          );
+          if (!hiddenHere && !player.dead && distance >= 3.5 && distance <= 22 && !sight
+            && enemy.phase === "idle" && enemy.cooldown <= 0 && (!state.enemiesEnabled || canStartAttack(director, enemy))) {
+            if (startAttack(enemy, yaw)) {
+              if (state.enemiesEnabled) beginAttack(director, enemy);
+              state.postedShots++;
             }
           }
           continue;

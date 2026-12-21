@@ -9,6 +9,7 @@
 //   F) 门关着的外观机位：整门 + 门闩 + 锣手标记 + 方位标。
 //   D2) 援兵到场 2 人后破锣 → 6 人（含 2 援兵）逃散 → 5 s 后清空。
 //   E) WP4 望楼灯：山顶清寨前/后同机位，tower-light 归零、灯笼网格隐藏、旗换「义」、火盆熄。
+//   H) 墙上弓手 PROBE：高处固定站岗放冷箭、潜行中不反应、名牌「墙上弓手」、玩家可射落。
 // 说明：C/D1/D2/E 为让确定性状态机跑完，探针把玩家气血临时调高（报告 hp 注入值见各 act 的读数），
 // 不用于声称难度/手感；D1/D2/B/C 的点击/射箭/挥砍都是真实键鼠输入，按状态等待而非墙钟硬等。
 //
@@ -44,7 +45,7 @@ const GATES = {
   fleeSec: 5,
   gateOpenAngleMin: 1.5,
   stockadeBaselineEnemies: 3,
-  stockadeSiegeEnemies: 4,
+  stockadeSiegeEnemies: 5,
   reinforceCount: 2,
 };
 
@@ -398,7 +399,7 @@ try {
     });
     await shot(b.page, "siege-gate-open.png");
     // 逃散 5 s 后清空。
-    await b.page.waitForFunction(() => window.__mountain.world.siege.flee.despawned === 3, undefined, { timeout: 90000, polling: 50 });
+    await b.page.waitForFunction(() => window.__mountain.world.siege.flee.despawned === 4, undefined, { timeout: 90000, polling: 50 });
     const afterFlee = await b.page.evaluate(() => {
       const w = window.__mountain.world;
       return {
@@ -424,7 +425,8 @@ try {
       mapOpen,
       pass: flags.all.siege === true && flags.siege === true
         && corridor.siegeEnabled === true
-        && corridor.roster.length === 4
+        && corridor.roster.length === 5
+        && corridor.roster.some((r) => r[1] === "posted-archer" && r[2] === "墙上弓手")
         && corridor.roster.some((r) => r[1] === "gong-ringer" && r[2] === "锣手")
         && corridor.ringerTag?.text === "锣手" && corridor.ringerTag?.state === "守锣"
         && corridor.edge?.shown === true && corridor.edge?.state === "silent"
@@ -442,10 +444,10 @@ try {
         && afterGong.toast.includes("寨门已开")
         && afterGong.edgeShown === false && afterGong.beam === false && afterGong.gongRoot === false
         && afterGong.gateBannerCleared === 2 && afterGong.stockadeFlagCleared >= 1
-        && afterGong.flames === false && afterGong.flee.fleeing === 3
+        && afterGong.flames === false && afterGong.flee.fleeing === 4
         && gateOpenView.leftRotY >= GATES.gateOpenAngleMin && gateOpenView.rightRotY <= -GATES.gateOpenAngleMin
         && gateOpenView.barEnabled === false
-        && afterFlee.flee.fleeing === 0 && afterFlee.flee.despawned === 3 && afterFlee.alive === 0
+        && afterFlee.flee.fleeing === 0 && afterFlee.flee.despawned === 4 && afterFlee.alive === 0
         && mapOpen === true,
     };
     await closeAct(b);
@@ -660,7 +662,7 @@ try {
       const bar = scene.getTransformNodeByName("stockade-gate-bar");
       return { leftRotY: left?.rotation.y ?? null, rightRotY: right?.rotation.y ?? null, barEnabled: bar?.isEnabled() ?? null };
     });
-    await d.page.waitForFunction(() => window.__mountain.world.siege.flee.despawned === 4, undefined, { timeout: 90000, polling: 50 });
+    await d.page.waitForFunction(() => window.__mountain.world.siege.flee.despawned === 5, undefined, { timeout: 90000, polling: 50 });
     const fled = await d.page.evaluate(() => {
       const w = window.__mountain.world;
       return { flee: w.siege.flee, alive: w.enemies.filter((e) => e.id.startsWith("stockade-") && !e.dead).length };
@@ -680,9 +682,9 @@ try {
         && opened.gate.open === true && opened.gate.hp === 0 && opened.gate.barBroken === true && opened.gate.reason === "bar"
         && opened.campCleared === true && opened.fragments.includes("stockade")
         && opened.reinforce.state !== "arrived" && opened.reinforce.arrived === 0 && opened.reinEnemies === 0
-        && opened.flee.fleeing === 4 && opened.toast.includes("寨门已开（门闩断了）")
+        && opened.flee.fleeing === 5 && opened.toast.includes("寨门已开（门闩断了）")
         && gateAnim.leftRotY >= GATES.gateOpenAngleMin && gateAnim.rightRotY <= -GATES.gateOpenAngleMin && gateAnim.barEnabled === false
-        && fled.flee.fleeing === 0 && fled.flee.despawned === 4 && fled.alive === 0,
+        && fled.flee.fleeing === 0 && fled.flee.despawned === 5 && fled.alive === 0,
     };
     await closeAct(d);
   }
@@ -781,7 +783,7 @@ try {
         toast: document.getElementById("toast").textContent,
       };
     });
-    await d2.page.waitForFunction(() => window.__mountain.world.siege.flee.despawned === 6, undefined, { timeout: 90000, polling: 50 });
+    await d2.page.waitForFunction(() => window.__mountain.world.siege.flee.despawned === 7, undefined, { timeout: 90000, polling: 50 });
     const gone = await d2.page.evaluate(() => {
       const w = window.__mountain.world;
       return { flee: w.siege.flee, alive: w.enemies.filter((e) => e.id.startsWith("stockade-") && !e.dead).length };
@@ -794,10 +796,10 @@ try {
       pass: pending.gong === "alerted" && pending.reinforce.state === "pending" && pending.reinforce.remaining > 4 && pending.reinEnemies === 0
         && arrived.reinforce.state === "arrived" && arrived.reinforce.arrived === 2
         && arrived.rein.length === 2 && arrived.rein.every((r) => r[3] > 0 && r[4] === true)
-        && arrived.aliveStockade === 6 && arrived.toast.includes("援兵到了")
+        && arrived.aliveStockade === 7 && arrived.toast.includes("援兵到了")
         && cleared.gong === "broken" && cleared.gate.open === true && cleared.gate.reason === "gong"
-        && cleared.campCleared === true && cleared.flee.fleeing === 6
-        && gone.flee.fleeing === 0 && gone.flee.despawned === 6 && gone.alive === 0,
+        && cleared.campCleared === true && cleared.flee.fleeing === 7
+        && gone.flee.fleeing === 0 && gone.flee.despawned === 7 && gone.alive === 0,
     };
     await closeAct(d2);
   }
@@ -867,6 +869,104 @@ try {
         && after.towerLight === 0 && after.summitGateCleared >= 1 && after.flames === false,
     };
     await closeAct(e);
+  }
+
+  // ───────────────────────── H. 墙上弓手 PROBE（高处站岗 / 潜行不反应 / 可被射落） ─────────────────────────
+  {
+    const h = await newAct("H", `${base}/mountain.html?flags=siege`);
+    await h.page.evaluate(() => {
+      const w = window.__mountain.world;
+      w.player.maxHp = 5000;
+      w.player.hp = 5000;
+      w.player.body.maxHp = 5000;
+      w.player.body.hp = 5000;
+    });
+    await teleport(h.page, 31, -82.5, 16.55, -86.15);
+    // 隔离：其它寨门守军（含锣手）挪远，只留墙上弓手读数；仍存活所以不会自动清寨。
+    await h.page.evaluate(() => {
+      const w = window.__mountain.world;
+      const posted = w.enemies.find((enemy) => enemy.kind === "posted-archer");
+      for (const enemy of w.enemies) {
+        if (!enemy.id.startsWith("stockade-") || enemy === posted) continue;
+        enemy.body.x = 50;
+        enemy.body.z = -60;
+        enemy.body.y = w.world.heightAt(50, -60);
+        enemy.home = { x: 50, z: -60 };
+        enemy.aggro = 0;
+        enemy.leash = 0;
+      }
+    });
+    const corridor = await h.page.evaluate(() => {
+      const w = window.__mountain.world;
+      const p = w.siege.posted;
+      return { hidden: w.siege.stealth.hidden, shots: p?.shots ?? -1, alive: p?.alive ?? false, hp: p?.hp ?? -1, pos: [p?.x, p?.y, p?.z] };
+    });
+    await h.page.waitForTimeout(1500);
+    const stillHidden = await h.page.evaluate(() => {
+      const p = window.__mountain.world.siege.posted;
+      return { shots: p?.shots ?? -1, pos: [p?.x, p?.y, p?.z] };
+    });
+    await teleport(h.page, 18, -80.6, 16.55, -86.15);
+    await h.page.waitForFunction(() => (window.__mountain.world.siege.posted?.shots ?? 0) >= 1, undefined, { timeout: 90000, polling: 30 });
+    const onDuty = await h.page.evaluate(() => {
+      const m = window.__mountain;
+      const w = m.world;
+      const p = w.siege.posted;
+      const tag = Array.from(document.querySelectorAll(".enemy-tag")).find((el) => el.classList.contains("posted"));
+      return {
+        posted: p,
+        tag: tag ? { text: tag.querySelector("span")?.textContent, state: tag.querySelector("u")?.textContent, cls: tag.className } : null,
+        roster: m.enemies.roster.filter((r) => r.id.startsWith("stockade-")).map((r) => [r.id, r.kind, r.name]),
+        ground: w.world.heightAt(p.x, p.z),
+        gateOpen: w.siege.gate.open,
+      };
+    });
+    await h.page.waitForTimeout(1200);
+    const posAfter = await h.page.evaluate(() => {
+      const p = window.__mountain.world.siege.posted;
+      return [p.x, p.y, p.z];
+    });
+    await shot(h.page, "siege-wall-archer.png");
+
+    // 真实换弓 + 鼠标：等就绪再射，等 hp 下降或死亡，不靠墙钟猜周期。
+    await equipBow(h.page);
+    let hpBefore = onDuty.posted.hp;
+    for (let n = 0; n < 4; n++) {
+      const alive = await h.page.evaluate(() => window.__mountain.world.siege.posted?.alive ?? false);
+      if (!alive) break;
+      await h.page.evaluate(() => {
+        const p = window.__mountain.world.siege.posted;
+        window.__mountain.aimAt(p.x, p.z);
+      });
+      await waitReady(h.page);
+      await attackOnce(h.page);
+      await h.page.waitForFunction((hp) => {
+        const p = window.__mountain.world.siege.posted;
+        return !p || !p.alive || p.hp < hp;
+      }, hpBefore, { timeout: 90000, polling: 30 });
+      hpBefore = await h.page.evaluate(() => window.__mountain.world.siege.posted?.hp ?? 0);
+    }
+    const down = await h.page.evaluate(() => {
+      const p = window.__mountain.world.siege.posted;
+      return { alive: p?.alive ?? false, hp: p?.hp ?? 0, shots: p?.shots ?? 0, toast: document.getElementById("toast").textContent };
+    });
+    await shot(h.page, "siege-wall-archer-down.png");
+    report.acts.H_wallArcher = {
+      corridor,
+      stillHidden,
+      onDuty,
+      posAfter,
+      down,
+      isolated: true,
+      pass: corridor.hidden === true && corridor.shots === 0 && stillHidden.shots === 0
+        && Math.abs(stillHidden.pos[0] - corridor.pos[0]) < 1e-6 && Math.abs(stillHidden.pos[1] - corridor.pos[1]) < 1e-6
+        && onDuty.roster.length === 5 && onDuty.roster.some((r) => r[1] === "posted-archer" && r[2] === "墙上弓手")
+        && onDuty.tag?.text === "墙上弓手" && onDuty.tag?.state === "墙上" && onDuty.tag.cls.includes("posted")
+        && onDuty.posted.y > onDuty.ground + 3.5 && onDuty.posted.shots >= 1
+        && Math.abs(posAfter[0] - onDuty.posted.x) < 1e-6 && Math.abs(posAfter[1] - onDuty.posted.y) < 1e-6
+        && down.alive === false && down.hp <= 0 && onDuty.gateOpen === false,
+    };
+    await closeAct(h);
   }
 } catch (e) {
   report.error = String(e?.stack ?? e);
