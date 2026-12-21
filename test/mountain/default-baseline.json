@@ -1,0 +1,55 @@
+{
+  "trajectoryHash": "af3afb5cfbe708dd7eb80a36f33ada44450933f816ffd538a960e3f9c178843e",
+  "rosterHash": "fa010bd0e0f09cca87c6e69ef1357b7a781bc506f7bba01160c5a6f2e7fe8fee",
+  "savedKeys": [
+    "checkpoint",
+    "cleared",
+    "ending",
+    "fragments",
+    "hidden",
+    "hp",
+    "notes",
+    "playSeconds",
+    "shrine",
+    "version",
+    "weapon",
+    "x",
+    "z"
+  ],
+  "savedHash": "89f2f746517f88066ecac768f67081ffaa2398b1c25257070cbc6e95c89af14b",
+  "migratedHash": "04bc4ec4a09457001f286120039f8aedb50cf1ea98a69114f4af9f1ac5224b5f",
+  "eventCounts": {
+    "swing": 7,
+    "weapon": 3,
+    "shot": 2,
+    "arrowMiss": 2
+  },
+  "samples": [
+    {
+      "i": 299,
+      "x": 14.9711,
+      "z": 212.8495,
+      "hp": 100,
+      "enemies": 16
+    },
+    {
+      "i": 599,
+      "x": 20.7172,
+      "z": 215.9288,
+      "hp": 100,
+      "enemies": 16
+    },
+    {
+      "i": 899,
+      "x": 25.2283,
+      "z": 216.259,
+      "hp": 100,
+      "enemies": 16
+    }
+  ],
+  "build": {
+    "raw": 3775820,
+    "gzip6": 959037,
+    "sha256": "8f0d3be1ab1115cd5db5bca915f3270b58a9fa9043450ee1c2bc1358bc0a31a1"
+  }
+}
