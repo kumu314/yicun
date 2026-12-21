@@ -35,7 +35,7 @@
 
 判决：**PROBE**（证据 ≤INFERRED，但复用 2 层、预算 <1 天）。
 kill criteria：**2026-12-22 前**若①强攻或偷锣任一探针路由因此失败，或②实机截图里高处弓手一箭被玩家随手射落且读条压力无变化，或③ 3 名试玩者里 <2 人能说出它与普通弓手不同 → 停，回滚到当前 `siege` 基线，不进正式门。
-下一步：在 `siege` 内加一名 `kind="archer"` 的静态高处单位（默认关不变），用 `mountain-siege.mjs` 重跑 8 act + 拍同机位截图，按上面三条判定。
+下一步（已完成，见 2026-12-22 回判）：在 `siege` 内加一名静态高处单位（默认关不变），用 `mountain-siege.mjs` 重跑 9 act（含 H）+ 拍同机位截图，按上面三条判定。
 
 ---
 
@@ -119,7 +119,7 @@ kill criteria：**2026-12-22 前**若①强攻或偷锣任一探针路由因此�
 
 - `[MEASURED]` PROBE 已交付：新 `posted-archer`（60 血、门楼顶 `(16.55,108.02,-86.15)`、地面 103.97）、`posted=true` 跳过重力/追击/后撤；潜行中 0 箭且位置不变，正面进入射界后放冷箭且位置仍不变；名牌「墙上弓手 / 墙上」；真实换弓三箭射落（`hp 60→0`）。证据：`logic.mjs` 75/75（新增用例）、`mountain-siege.mjs` 9/9 act、截图 `siege-wall-archer.png` / `siege-wall-archer-down.png`、构建 gzip 959,037 B（+468 B）。
 - `[MEASURED]` kill criteria ① **未触发**：B 偷锣与 C 强攻两条原有路由在本轮仍通过；D1/D2/E/F/G 全过（9/9）。
-- `[MEASURED]` kill criteria ② **未触发**：不是「一箭随手射落且读条压力无变化」——需三箭，期间箭雨持续（快照 `shots=4`），锣仍响。
+- `[MEASURED]` kill criteria ② **未触发**：不是「一箭随手射落且读条压力无变化」——需三箭，期间箭雨持续（快照 `shots=4`），锣仍响。默认关全山有效轮六据点全清、仅 1 死、`errors []`（`posted-reg-campaign.log`，构建 `8f0d3be1ab11`）。
 - `[UNKNOWN]` kill criteria ③：3 名试玩者里 ≥2 人能否说出它与普通弓手不同，仍无真人读数。
 
 **回判**：从「PROBE 待跑」改为「PROBE 通过机械门，暂不升 GO」。理由：①② 已用读数否掉回滚条件，③ 仍 UNKNOWN；按硬闸不得 GO。下一步：并入真人试玩门一起问（能否复述「墙上弓手比地面弓手难处理、要先射下来」），届时若 ≥2/3 人复述且强攻/偷锣仍可通，再升 GO 并撤掉 PROBE 标记；否则按 kill criteria ③ 回滚到 `a0d1556a1bbc` 的 siege 基线。`siege` 默认关，此 PROBE 不进默认体验。
