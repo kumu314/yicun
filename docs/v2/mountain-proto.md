@@ -529,7 +529,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 **验证**：
 - 逻辑：`node test/mountain/logic.mjs` **74/74**（原 65 + 新增 9：默认关旧行为、寨门/短栅翼碰撞与 4 轻/2 重破闩、3.2 s 读条与 7 s 内破锣取消援兵、援兵到场 2 人+6 人逃散 5 s 清空、侧路潜行不追不动+寨后开门、偷锣两箭杀锣手+射锣开门、山顶援兵取消+读档已开门、重生/重开复原、运行时开关与新事件音效）。`tsc --noEmit` 0 错。
 - 构建：`npm run build` 通过；`dist/mountain.html` raw **3,774,552 B**、gzip-6 **958,569 B**、SHA-256 `a0d1556a1bbcc6e784fb9cc7dfba0f95d1eb9e947efbdf38cb4ab1f66f0a0ae7`（记 `a0d1556a1bbc`）；距 1,048,576 B 封顶余量 **90,007 B**；相对 2.9 的 gzip 增量 **+4,951 B**。
-- 浏览器探针 `MOUNTAIN_HEADED=1 node scripts/mountain-siege.mjs http://127.0.0.1:5392`（headed Chrome，1280×720、DPR 1；报告 `D:/opencode_temp/shots/mountain-siege-report.json`，含脚本路径、构建 SHA/raw/gzip、日期、环境/档位/渲染器/帧数/可见性、视口/DPR、种子、负载、阈值、截图 sha256）：**8 个 act 全过、零 pageerror**：
+- 浏览器探针 `MOUNTAIN_HEADED=1 node scripts/mountain-siege.mjs http://127.0.0.1:5392`（2026-12-21T15:35:41Z–15:39:58Z；headed Chrome 159.0.0.0、1280×720、DPR 1；`env.sample` 38 帧/613.5 ms、世界时间 +0.633 s、档位 `low`（设备档 `low`）、渲染器 `Intel(R) UHD Graphics`、`visibility=visible`；负载 35%→93%；报告 `D:/opencode_temp/shots/mountain-siege-report.json`，含脚本路径、构建 SHA/raw/gzip、日期、环境/档位/渲染器/帧数/可见性、视口/DPR、种子、负载、阈值、截图 sha256）：**8 个 act 全过、零 pageerror**：
   - A 默认关：`flags.siege=false`、无锣手（寨门 3 人）、进圈即 `alerted`、无门板/门闩节点、方位标隐藏、光柱禁用、寨门不挡人。
   - B `?flags=siege` 偷锣线：走廊 `hidden=true`、锣手名牌「锣手/守锣」、方位标 silent、光柱/光晕开、门板/门闩节点各就位；真实换弓两箭杀锣手（`engaged=null`、`gong=silent`、`toast` 含「锣手已倒」）；再射一箭落锣 → `gate.open=true / reason=gong`、`stockade.cleared=true`、路引 `stockade`、方位标隐藏、光柱/铜锣网格隐藏、门楼竖幅 `banner-stockade-gate-cleared ×2`、据点旗 `banner-cleared-camp`、火苗网格禁用、残敌逃散；门板 `leftRotY=1.85 / rightRotY=-1.85`、门闩禁用；逃散 5 s 后全部 `despawned`、存活 0；山海图打开。
   - C `?wp3=1` 强攻线：进圈读条 → `alerted` + 援兵 `pending` → 7 s 内真实射落铜锣 → 门开 `reason=gong`、通关、援兵 `cancelled`、无援兵实体。
@@ -538,13 +538,14 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
   - F 关门外观机位：`siege-gate-closed.png`（整门 + 门闩 + 锣手标记 + 方位标 + 新横幅说明）。
   - D2 援兵到场：`alerted` 后 7 s 到场 2 名刀匪（`arrived=2`、存活 6、toast「援兵到了」）→ 射落铜锣 → 门开、6 人逃散、5 s 后 `despawned=6`、存活 0。
   - E WP4 望楼灯：清寨前 `tower-light=0.58`、灯笼网格启用、火苗启用；置 `summit.cleared=true` 后 `tower-light=0`、灯笼禁用、`banner-summit-cleared-gate ×2`、火苗禁用；同机位截图 `siege-summit-lamp-on/off.png`。
-  - 截图（sha256 前 12）：`siege-corridor.png` `772eaa897ed5`、`siege-gate-open.png` `69358cd006a0`、`siege-map-open.png` `193c27c4e34b`、`siege-front-channel.png` `5221bce5a6e6`、`siege-alerted.png` `f5f7907e3940`、`siege-gate-closed.png` `623da069c0f6`、`siege-summit-lamp-on.png` `db7bfd62fcea`、`siege-summit-lamp-off.png` `0312091bf736`。
+  - 截图（sha256 前 12）：`siege-corridor.png` `d696402514f9`、`siege-gate-open.png` `eae902913981`、`siege-map-open.png` `710bda8b8288`、`siege-front-channel.png` `fc6b5d2fdfac`、`siege-alerted.png` `3368d5ab4b85`、`siege-gate-closed.png` `435e245fd5b0`、`siege-summit-lamp-on.png` `2cbc202ba760`、`siege-summit-lamp-off.png` `40e8f26c9cb0`。
 - 默认关回归（headed，构建 `a0d1556a1bbc`）：`mountain-gong.mjs` ok、`mountain-clear.mjs` ok、`mountain-check.mjs` 通过、`mountain-outpost.mjs` pass、`mountain-cg.mjs` 9 机位 pass、`mountain-character.mjs` verdict ok（glb 801,912 B / buildGzip 958,569 B）；`mountain-campaign.mjs 4 600` 见下方回归记录。
 
 **边界/未做**：
 - WP3/WP4 的真人试玩门未做：3 名新玩家中 ≥2 人能说出清寨后多了什么、强攻/偷锣两条路线真人手感与难度、侧路提示是否足够显眼。
 - 探针为让确定性状态机在慢机子上跑完，C/D1/D2/E 临时调高玩家气血（见各 act 读数）；键鼠输入与状态判定是真实的，但读数不用于声称难度/手感。
 - 低负载性能轮（四场景+冷启动）、iOS 真机、10 分钟首局/冷启动 ≤2 s 仍未做；本轮只记录 gzip 增量 +4,951 B 与功能/回归证据。
+- **据点差异化**（v3 §7.3 的松林绊索/树冠遮蔽/弓手换位、溪谷窄桥/落水、断崖踢落）本轮未新增机制：只有既有地形高差、敌人编组与寨门锣/侧路/门闩；`story.ts` 的绊索文案是叙事不是碰撞机关。「弓手上墙站岗」也未做，望楼是地标与锣位。
 - 守军被关在寨门内（两翼短栅挡人）后会局部绕行尝试从翼端绕出，可能被 `giveUp` 逻辑放弃；没有为寨门做专门寻路。
 - 默认关也受 `stepArrows` 修复影响：敌方箭不再射落铜锣（旧探针未依赖此错误行为）。
 
