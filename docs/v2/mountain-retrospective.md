@@ -20,7 +20,8 @@
 | WP8 | 字体/配乐/转场：OFL 32 字子集、六态程序化配乐、水墨转场 | `mountain-polish` 15 项、`logic` 65/65、§5.11 |
 | 行者建模 | 收窄肩袖/下颌、鞋头鞋跟、裙摆褶皱、硬边法线；GLB 779 kB | `mountain-character` 6 机位、`moves/cg/check/campaign`、§5.12 |
 | 二轮打磨 | 青瓦屋面+瓦当檐口、冷峻调色/7 层松/组合岩、四兵器离线重建、人物手部+后发；GLB 802 kB、arms 88 kB、gzip 953,618 B | `mountain-cg` 9 机位、`mountain-character` 6+4 机位、`logic` 65/65、§5.13 |
-| 未完成 | 0.3 iOS Safari 真机阻塞；0.2 桌面性能仍缺低负载整轮干净读数；WP6–WP8 试玩/10 分钟首局/冷启动门待补 | 文档已如实标注 |
+| 玩法 Wave 1 | T1 读枪·滑步（`tempo`）+ L2 死亡余韵复盘（`learning`），默认关；方案经 3 一轮 + 2 二轮 + 1 终审 GO | `mountain-fun-plan.md` §12/§10.2、`logic` 88/88、`mountain-flow` 5/5、§5.15 |
+| 未完成 | 0.3 iOS Safari 真机阻塞；0.2 桌面性能仍缺低负载整轮干净读数；WP6–WP8、siege、Wave 1 试玩/10 分钟首局/冷启动门待补 | 文档已如实标注 |
 
 **结论一句话**：质量门能挡住“看起来在跑”的假完成，但性能读数必须和机器负载、页面可见性、探针仪器一起解释，否则会被 1 Hz 假帧和共享机噪声带偏。
 
@@ -309,6 +310,16 @@ adb shell am start -a android.intent.action.VIEW `
 - **小机关先判决再做**：「弓手上墙站岗」按 `build-decision-gate` 写成候选卡（`docs/v2/mountain-feature-decisions.md`）：复用 2 层才给 PROBE，先写三条 kill criteria（强攻/偷锣路由失败、一箭随手射落无压力、3 人试玩 <2 人能区分）。PROBE 只投 ≤1 天、gzip +468 B；①② 被机械读数否掉，③ 仍 UNKNOWN 所以不升 GO。松林绊索/溪谷窄桥/断崖踢落复用仅 1 层且会碰冻结地形/战斗核心，本轮 NO-GO，2026-12-28 真人试玩后再重判。
 - **默认关的回归也要真跑**：`mountain-gong`、`mountain-clear`、`mountain-check`、`mountain-outpost`、`mountain-cg`、`mountain-character` 全部重跑，确认 16 人/259 网格基线、默认关旧响锣与清寨视觉不变；`mountain-campaign 4 600` 前两轮在宿主 100% 负载下都卡在断崖隘口（各 4 死、零报错），只记受污染读数；负载回落后第三轮六据点全清（共 3 死、终点 `(-2.7,-157.3)`、零报错）。高负载下探针死亡先看 `foes=100` 是否意味守军重置、再复跑定性，别把宿主抖动当产品回归。
 
+### 5.15 玩法 Wave 1（`tempo`/`learning`）类
+
+- **先钉纯函数与哨兵，再进状态机**：T1 把「资格/空间」做成 `slipReadiness(f, player, fighters, world, reserved)`，滑步落空条件写成 `target.slipSeq > 0 && slipSeq === attacker.attackSeq && target.slipMoved >= 1.2`——哨兵 `>0` 防止直调测试 `attackSeq=0/slipSeq=0` 被误跳；「实际滑开 1.2 m 才落空」防止“没滑走却穿模落空”。多敌按 `enemies` 顺序规划并预留中点/落点，后来者若首选侧被占会自动改走另一侧；方向用 `hashSeed(id,"slip",attackSeq)&1 ? +1 : -1`，不碰 `rngState`。
+- **状态机放最前部 + 前兆三通道**：滑步/露出分支必须放在 `updateAI` 的 `giveUp/无进展/脱战/弓手` 早退之前，直接 `stepBody` 不走 `walkFighter`；`startAttack` 真正进入 windup 才 `attackSeq++` 并清 `slipReady`；名牌独立 `<s class="slip-word">`（11.5 px 蓝白药丸，`:empty` 隐藏，不占 `<u>`），姿态前倾 0.12 rad + 兵器压低与真实位移一起给出前兆；默认关四通道全空。
+- **死亡复盘先锁存致命事件，再映射文案**：world 只在首次 `>0→≤0` 时按 `combat` 顺序累计伤害锁存 `fatal`（`block` 致死 → `blocked` → null；坠落走 `landed` 扣血独立路径）；`fromBack` 仅未格挡 `hit` 写、真后锥 `>2.2 rad`；援兵只认已到场 `*-rein-\d+$`。`lessons.ts` 是唯一文案/判定表，短句 4–6 字、完整句禁第二人称催逼词，逻辑测试做逐字冻结、优先级与删除证据反证。
+- **余韵容器与节奏**：`#afterthought` 独立于 `#toast`；`respawn` 后 2600 ms 显示、5500 ms 隐藏（实测 respawn+2625 ms 出现、+8137 ms 隐藏）；同 id 连续第 1/2 次显示完整句、第 3 次起只留死亡页短句；`#lessons-toggle` 仅在 `flags.learning` 开时可见，偏好持久化 `yicun.mountain.lessons`；运行时关 flag 立即清 timer/文本且不重填敌人（探针 E act 专门验证 3 次死亡与运行时开关）。
+- **探针读样式要等过渡帧**：`#afterthought` CSS 淡入 360 ms，刚加 `.show` 时 `getComputedStyle().visibility` 仍是 `hidden`；应先等 `.show` + 文本出现，再等 `opacity≥0.95` 才读样式。隐藏时机从 `respawn` 事件算起（不是从截图时刻），才能断言「8.2 s 后隐藏」。
+- **旧探针的时间竞态要修仪器、不降阈值**：`mountain-enemies` 的快刀手 trace 在放置敌人后 220 ms 才装，贴近剑 windup 0.233 s；采样从中途开始后固定等 2.2 s 看不到下一套完整 2→1→0 连招。改为 `waitForFunction` 等到完整连招出现再停表，阈值不变、`swiftCombo` 通过。该探针另有 2 项 WP6 时代过期阈值（默认 259 网格、gzip 预算 15 KB），已在 41f2973 旧构建复现为同一失败，属历史项，不混入 Wave 1 回归结论。
+- **默认关护栏的顺序**：先 `mountain-baseline-guard.mjs`（`--update-schema` 只允许 `savedKeys/savedHash/migratedHash` 变，trajectory/roster 逐位不变），再 `npm run build`，再 `mountain-build-guard.mjs` 对账 HTTP/磁盘 sha；本次 1a 后 5 项全 true，1b/1c/1d 的跑动轨迹/编组/存档/迁移哈希未再变。`buildDrift` 只是构建读数变化报告，不是失败。
+
 ## 六、可复用命令
 
 ### 桌面 G0
@@ -398,6 +409,17 @@ node scripts/mountain-siege.mjs http://127.0.0.1:5392
 # 默认关回归：mountain-gong / mountain-clear / mountain-check / mountain-outpost / mountain-cg / mountain-character / mountain-campaign 4 600
 ```
 
+### 玩法 Wave 1（`tempo` 读枪·滑步 / `learning` 死亡余韵，默认关）
+
+```powershell
+$env:MOUNTAIN_HEADED="1"
+node scripts/mountain-flow.mjs http://127.0.0.1:5392
+# 报告：D:/opencode_temp/shots/mountain-flow-report.json；截图 flow-*.png
+# 开关：?tempo=1 / ?lessons=1 / ?flags=tempo,learning，或运行时 window.__mountain.flags.set("tempo"|"learning", on)
+# 逻辑：node test/mountain/logic.mjs（88/88）；基线：node scripts/mountain-baseline-guard.mjs
+# 对账：node scripts/mountain-build-guard.mjs http://127.0.0.1:5392
+```
+
 ### Android 真机
 
 ```powershell
@@ -426,8 +448,8 @@ node scripts/mountain-summit-check.mjs 3 240 http://127.0.0.1:5392
 
 1. **0.3 iOS Safari 真机**：需要 iPhone/iPad，按 Android 同一清单补安全区/横竖屏/后台恢复/性能。
 2. **0.2 低负载整轮性能复测**：四场景 + 冷启动同时满足判据的干净读数（WP3/WP4 的 `siege` 开关性能轮同样待低负载）。
-3. **真人试玩门**：WP3/WP4 的「3 名新玩家 ≥2 人能说出清寨后多了什么」、强攻/偷锣两条路线的真人手感与难度、WP6 盾匪/快刀手复述、10 分钟首局与冷启动 ≤2 s 仍未做。
-4. 首个可发布切点仍是第 2 层完成；第 3–4 层作为后续独立版本。代码项 WP1–WP8 + 两轮打磨 + `siege` 已落地（WP5–WP8 与 `siege` 默认关），未做的门集中在真人/真机/低负载性能。
+3. **真人试玩门**：WP3/WP4 的「3 名新玩家 ≥2 人能说出清寨后多了什么」、强攻/偷锣两条路线的真人手感与难度、WP6 盾匪/快刀手复述、**Wave 1 的「3 名新玩家 ≥2 人能说出这次为什么不一样/下次改什么、能说出逼到侧后无路再递枪或换短兵」**、10 分钟首局与冷启动 ≤2 s 仍未做；Wave 2（巡山网 P1）按方案要等 Wave 1 验收 + 3 人试玩门之后才开工。
+4. 首个可发布切点仍是第 2 层完成；第 3–4 层作为后续独立版本。代码项 WP1–WP8 + 两轮打磨 + `siege` + 玩法 Wave 1（T1+L2，默认关）已落地，未做的门集中在真人/真机/低负载性能。
 
 ---
 

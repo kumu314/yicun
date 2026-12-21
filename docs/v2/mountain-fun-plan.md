@@ -1,6 +1,6 @@
 # 山地玩法：「可读不确定性 × 表达性精通」完整方案 v2（评审后修订）
 
-日期：2026-12-22　状态：**v3.1 = 二轮两路复核 P0 已在 §12 精确回填（§12.5 覆盖前文冲突）；待最终开工确认后进入 1a**
+日期：2026-12-22　状态：**v3.1 已实施 Wave 1（1a→1d 完成，`tempo`/`learning` 默认关）；终审 GO；§12/§12.5 为精确规格，待 3 人试玩门后决定是否进入 Wave 2**
 范围：`src/mountain/` 山地模式；不改驿站/契约/回放。前文若与 §12 冲突，**以 §12（含 §12.5）为准**。
 
 > 用户澄清：「好玩 100 倍 / 上瘾 100 倍」不是营销指标，而是逼我们跳出既定框架的思考工具。本方案把它落成可证伪的设计目标与分期，不做操控性成瘾机制。
@@ -73,7 +73,7 @@
 
 | ID | 机制 | 阶段 | 要点（评审后修订） |
 |---|---|---|---|
-| **T1** | **读枪·滑步**（原「错步」）：持枪时，正面 3.4 m 内、未硬直/未出招、且**侧后有落脚空间**的近战敌人进入「滑步」准备态（名牌独立小字「滑步」，仅持枪且 16 m 内显示）；玩家一旦起手刺击，准备态敌人在起手第一帧立即侧移 18 tick（0.30 s，6.8 m/s），并令**这一次**枪击对它落空（`slipSeq === attacker.attackSeq`，规则级、几何无关）；背靠岩壁/树/石/崖边/栅栏或硬直/出招/收招中无法滑步 → 枪必中。滑步后 0.25 s 不能起手（可惩罚窗口）。左右方向：两侧都空时 `hashSeed(f.id,"slip",attackSeq)` 决定；不碰 `rngState`。 | **Wave 1** | 触发：`tempo` 开 + 玩家持枪起手；状态：`slipReady`/`slipT`/`slipSeq`/`slipExposed`；事件 `{kind:"sidestep", fighter, dir, attackSeq}`（音效 null）。`startAttack` 只给 `attackSeq` 自增；规划在 world 敌人循环，侧移状态机在 `updateAI` 最前部（早退分支之前），直接 `stepBody` 横向移动，不走 `walkFighter`。反制：起手内换兵器取消（真实存在，0.2 s 冷却，不写进 HUD 指令）；或先逼到墙角/树旁再递枪；或改用剑/鞭贴打。 |
+| **T1** | **读枪·滑步**（原「错步」）：持枪时，正面 0.9–3.6 m 内、未硬直/未出招、且**斜后侧 1.9 m 落脚路径有路**的近战敌人进入「滑步」准备态（独立名牌小字「滑步」，仅持枪且 16 m 内显示）；玩家一旦起手刺击，准备态敌人在起手第一帧立即斜后侧移 18 tick（0.30 s，6.8 m/s），**实际滑开 ≥1.2 m** 才令这一次枪击对它落空（`slipSeq === attacker.attackSeq && slipMoved ≥ 1.2`）；斜后侧路径被岩壁/陡坡/深水/栅栏/其他战斗者/界外封死，或硬直/出招/收招中无法滑步 → 枪必中。滑步后 0.30 s 不能起手、不能再准备（可惩罚窗口）。左右方向：两侧都空时 `hashSeed(f.id,"slip",attackSeq) & 1 ? +1 : -1` 决定；单侧空强制该侧；不碰 `rngState`。 | **Wave 1** | 触发：`tempo` 开 + 玩家持枪起手；状态：`slipReady`/`slipT`/`slipSeq`/`slipMoved`/`slipExposed`；事件 `{kind:"sidestep", fighter, dir, attackSeq}`（音效 null）。`startAttack` 只给 `attackSeq` 自增；规划在 world 敌人循环（按 enemies 顺序预留中点/落点），侧移状态机在 `updateAI` 最前部（早退分支之前），直接 `stepBody` 横向移动，不走 `walkFighter`。反制：起手内换兵器取消（真实存在，0.2 s 冷却，不写进 HUD 指令）；或逼到侧后没有落脚处再递枪；或改用剑/鞭贴打。 |
 | T2 | 坡地失衡（v1 的 0.30 rad 覆盖 68–96% 据点地面，已移出 Wave 1） | Wave 3 | 阈值改为 0.42 rad 起、0.68 rad 封顶、半角最多 ×0.62；采样攻击者脚底 `slopeAt`；只作用刺击类（枪）；**对称**作用于敌我枪手；不作用于 `tryExecute`；HUD 只在持枪时给兵器栏「枪」槽加「坡」小标，不给敌人挂「坡」字；删除「站低处」这一假选项；先出实测坡度分布再定稿。 |
 | T3 | 甲胄相位 | Wave 3/4 | 只给无盾枪手/匪首；不与盾匪「举盾/破盾」叠两层；相位变化前 0.4 s 姿态预告，弹开用 `glance` 事件；鞭/重击/绕后有效。 |
 | T4 | 一器一动词（取代条件加成表） | Wave 3 | 如 §3.2；不先做百分比加成；缠械类控制必须有同目标冷却（防 1.32 s 鞭永久定身）。 |
@@ -143,7 +143,7 @@
 **子步（每步一个 commit，可独立回滚）**
 1. **1a 护栏/骨架（零行为）**：提交基线护栏、build guard、默认关基线 fixture；`features.ts` 加 `tempo`/`learning`；`World` getters/setters、`CombatWorld.tempo?`；`SaveData.learned` + migrate/save/reset；`__mountain.flags` 同步。验证：tsc、原 75 断言、基线 guard（savedHash 因 learned 更新并说明）、新 schema/flag 测试。
 2. **1b L2 证据层 + `lessons.ts` 纯函数**：`CombatEvent.hit` 加可选 `fromBack?: true`（仅真时写）；world 记录 `fatal` 证据（近战/箭/坠落；红刀/背后；援兵激活），`died` 前生成 `deathLesson`；`lessons.ts` 判定表+优先级+无证据 null；`main.ts` 死亡短句 + 回检查点余韵句 + `#lessons-toggle`；测试：夹具、优先级、删除证据反证、默认关零事件/空文本、读档/重置。
-3. **1c T1 读枪·滑步**：`Fighter` 字段（`attackSeq`/`slipSeen`/`slipSeq`/`slipT`/`slipDir`/`slipReady`/`slipExposed`）；`startAttack` 自增 `attackSeq`；world 敌人循环规划；`updateAI` 最前部状态机（侧移 `stepBody`、屏蔽转向/逼近/攻击）；`resolveMelee` 跳过 `slipSeq` 命中的目标；名牌独立 `<s class="slip-word">`；事件 `sidestep` + audio null 断言。测试：空间/状态资格、双世界全量重放、去掉侧移空间后必中（背靠障碍）、剑/鞭不受影响、滑步后 0.25 s 不能起手、默认关零 rng 消费、运行时 toggle 清理、平地各距离带（1.5/2.5/3.0 m）枪落空。
+3. **1c T1 读枪·滑步**：`Fighter` 字段（`attackSeq`/`slipSeen`/`slipSeq`/`slipT`/`slipDir`/`slipReady`/`slipExposed`）；`startAttack` 自增 `attackSeq`；world 敌人循环规划；`updateAI` 最前部状态机（侧移 `stepBody`、屏蔽转向/逼近/攻击）；`resolveMelee` 跳过 `slipSeq` 命中的目标；名牌独立 `<s class="slip-word">`；事件 `sidestep` + audio null 断言。测试：空间/状态资格、双世界全量重放、去掉侧移空间后必中（背靠障碍）、剑/鞭/弓不受影响、滑步后 0.30 s 不能起手、默认关零 rng 消费、运行时 toggle 清理、平地各距离带（1.5/2.5/3.0 m）枪落空、多敌顺序预留、换兵器诱滑。
 4. **1d 浏览器探针 `mountain-flow.mjs` + 全量回归**：构建、guard、新探针（默认关/tempo/learning/运行时切换），`logic.mjs`、`mountain-siege` 9/9、`mountain-check`、`mountain-gong/clear/outpost/cg/character`、默认关 `campaign 4 600`（附负载读数）。
 
 **Wave 1 验收（全绿）**
@@ -185,7 +185,7 @@
 | # | 风险 | 等级 | 处置 |
 |---|---|---|---|
 | R1 | 5392 旧构建 vs 磁盘新读数 | 高 | `mountain-build-guard.mjs` 已落；新探针强制 assert；构建后先跑 guard |
-| R2 | 错步几何不成立/可追瞄/换兵器取消起手 | 高 | 改为 T1 规则级 `slipSeq` 落空 + 侧后空间资格 + 起始第一帧侧移 18 tick + 滑步后 0.25 s 露出；测试覆盖 1.5/2.5/3.0 m |
+| R2 | 错步几何不成立/可追瞄/换兵器取消起手 | 高 | 改为 T1 `slipSeq` 匹配 + `slipMoved ≥ 1.2` 实际滑开才落空 + 侧后空间资格 + 起始第一帧侧移 18 tick + 滑步后 0.30 s 露出；测试覆盖 1.5/2.5/3.0 m |
 | R3 | 0.9 s 死亡页读不完/误归因 | 高 | L2 死亡短句 4–6 字 + 回检查点后独立余韵句；只认致命一击显式证据；无证据 null |
 | R4 | 死亡即换编组/记招 = 橡皮筋/刷开局 | 高 | 删除 L4；首次进寨固定，轮换只按清寨/回访；`attempts` 不存死亡次数 |
 | R5 | 默认关基线自证 | 高 | `mountain-baseline-guard.mjs` + fixture 已冻结于改动前；新事件/字段显式更新并说明 |
@@ -207,9 +207,25 @@
 | 工程与测试评审 | 暂不满足开工：5 个 P0（基线自证、T1 几何不成立、落点不可执行、证据层缺失、S11 无实现） | P0×5；P1×10（阈值/共用 rng/名牌撞槽/toast/存档/事件静默/扫描/探针「或」/kill 可测化/campaign 无负载） | 采纳全部：基线 guard + build guard 已落；T1 改规则级+空间资格+独立种子派生；证据层/判定表写入 1b；子步 1a–1d 独立提交；kill criteria 全量化；见 §6/§7 |
 | 玩家体验与伦理评审 | 方向可，但 T1 0.14 s 预告太晚、翻滚按不出、名字误导；0.9 s 死亡页装不下；L1 抢清寨高光；L4 接近操控；toast 单槽 | P0×4；P1 坡地并入枪槽/死亡措辞/延迟寨志/提示总开关/同屏总量/attempts 不作死亡次数/移动端 | 采纳：T1 改名「滑步」、准备态常驻可读、侧移第一帧开始、文案不写翻滚；L2 短句+余韵；L1 延迟独立寨志观察句；L4 删除；坡地武器槽小标；`#lessons-toggle`；见 §3/§6 |
 
-### 10.2 第二轮复核（待填）
+### 10.2 第二轮复核与终审（2026-12-22）
 
-<!-- REVIEW2_PLACEHOLDER -->
+**二轮复核（2 个无上下文复核，针对 v2 + §12 草稿）**
+
+| 复核 | 主要 P0 | 处置（写入 §12.5） |
+|---|---|---|
+| 工程复核 | P0-1 平地 18 tick 位移 <1.5 m；P0-2 T1 资格/空间谓词未定义、平墙后不堵；P0-3 基线更新协议缺失；P0-4 L2 fatal 锁存/证据/优先级/开关不闭合；P1 事件不可观测、探针弱判定（含「或」） | 首帧给 6.8 m/s 横向初速、滑移 18 tick 断言 1.8–2.2 m；资格谓词 + 斜后侧三点（0.25/0.5/1.0）扫掠 + 单双侧强制/hash 映射；`--update-schema` 仅允许 schema 字段、`buildDrift` 只报告；`state.fatal` 首次跨零锁存、`block` 致死 null、优先级 red>arrow>back>fall>reinforce>null；main 增 `__mountain.events`；探针全合取 |
+| 玩法与体验复核 | P0-A 规则级无条件落空会出现「没滑走却穿模落空」；P0-B T1 前兆不足、换兵器取消起手未定位；P0-C 背后锥角过宽、援兵定义误收待出发/坠落 | `resolveMelee` 跳过条件改为 `slipSeq` 匹配且 `slipMoved ≥ 1.2`；姿态前倾 0.12 rad + 兵器压低 / 独立 11.5 px 蓝白药丸「滑步」 / 真实位移三通道；`fromBack` 真后锥 `>2.2 rad`；`reinforce` 仅认已到场 `*-rein-\d+$`；余韵 +2600 ms 显示 5500 ms、同 id 连续第 3 次只留短句 |
+
+**终审（1 个无上下文终审，2026-12-22）**：总判决 **GO：可以开始 Wave 1，按 1a→1b→1c→1d 顺序提交**。确认全部 P0 已在 §12/§12.5 回填、kill criteria 可量化、无新增阻断；遗留旧段落与 §12.5 的数值/口径冲突按 §12.5 清理（0.25→0.30 s、3.4→3.6 m、规则级无条件落空→实际滑开 ≥1.2 m）。
+
+**施工记录（2026-12-22，全部未推送）**
+
+| 子步 | 提交 | 结果 |
+|---|---|---|
+| 1a 骨架 | `e1d19e0` | `tempo`/`learning` 默认关、`learned` 存档通路；基线 `--update-schema` 仅更新 `savedKeys/savedHash/migratedHash`，trajectory/roster 不动 |
+| 1b L2 | `ee0211d` | `lessons.ts` 判定表/冻结文案；`fromBack` 真后锥、`block.damage`；`fatal` 锁存、`deathLesson` 事件、`#death-lesson`/`#afterthought`/`#lessons-toggle`；logic 79/79 |
+| 1c T1 | `0c1f6b3` | 滑步字段/资格/顺序预留/首帧 6.8 m/s/18 tick/0.30 s 露出/实际位移落空/独立滑步牌/姿态；logic 83/83 |
+| 1d 验收 | 本提交 | logic **88/88**；`mountain-flow.mjs` **5/5**（默认关/tempo/剑不滑/learning/重复抑制与运行时 flag）；build raw 3,784,749 / gzip-6 962,813 B（增量 +3,776 B，余 85,763 B）；HTTP=磁盘 sha `32f06e340b90…`；`mountain-siege` 9/9；`check/gong/clear/outpost/cg/character/moves/training/save/feedback` 全过；默认关 `campaign 4 600` 见 `mountain-proto.md` §2.11 记录；`mountain-enemies` 仅剩 2 项历史过期阈值（`baselineMeshes=259`、`wp6 gzip ≤15 kB`；已在 41f2973 旧构建复现为同一失败），玩法项 `swiftCombo` 已改用状态等待观察完整 2→1→0 连招并通过 |
 
 ---
 
@@ -253,11 +269,11 @@
 **触发与状态机**
 - `planSlip`：玩家 `phase==="windup" && weapon==="spear"`，目标在威胁关系内，`f.slipSeen !== player.attackSeq`；先置 `f.slipSeen = player.attackSeq`；若 `slipReadiness` 有可用 `dir` → 置 `f.slipSeq = player.attackSeq`、`f.slipT = 0.30`、`f.slipDir = 选边`，推 `CombatEvent {kind:"sidestep", fighter:f.id, dir:f.slipDir, attackSeq:player.attackSeq}`。**第一帧即给横向初速**：`f.body.vx/vz = vHat * 6.8`（绕过 34 m/s² 加速，平地 18 tick ≈ 2.04 m；合格地形坡度 ≤0.35，最慢约 1.8 m）；随后每 tick 直接 `stepBody(f.body, {forward:1, right:0, yaw: moveYaw, sprint:true, jump:false, climb:false}, world, dt)`，不走 `walkFighter`、不触发 detour/stall。
 - `updateAI` **最前部**（`if (f.dead) return` 之后、`giveUp/无进展/脱战/弓手` 全部早退之前）：
-  - `slipT > 0`：`slipT -= dt`；`slipReady=false`；按上式横向移动并 `turnTo(f, 面向玩家, dt, 8)`；归零时 `slipT=0; slipExposed=0.25`；`return`。
+  - `slipT > 0`：`slipT -= dt`；`slipReady=false`；按上式横向移动并 `turnTo(f, 面向玩家, dt, 8)`；归零时 `slipT=0; slipExposed=0.30`；`return`。
   - `slipExposed > 0`：`slipExposed -= dt`；`slipReady=false`；`return`（不起手、不逼近；可 minor 面向玩家）。
   - 否则每帧刷新 `slipReady`（`tempo` 开时算，关时 false），再进入原 AI。
 - `resolveMelee`：在 `target === attacker || dead || 同队` 之后、`hits++` 之前：`if (target.slipSeq > 0 && target.slipSeq === attacker.attackSeq) continue;`（不污染多目标衰减、不影响 `tryExecute`、默认直调测试 `attackSeq=0` 不误伤）。多敌同帧各自独立评估；被滑目标跳过，同次挥击的其他未滑目标照常命中。
-- 反制与真相：起手内切兵器会取消本次枪击（`world.ts` 既有 `phase="idle", cooldown=0.2`），敌人仍付 18 tick + 0.25 s 露出——这是正当的反制/诱滑；不锁 `aimYaw`；不写战场指令文案。滑步期间若玩家死亡/切图/`respawn` 自然结束。
+- 反制与真相：起手内切兵器会取消本次枪击（`world.ts` 既有 `phase="idle", cooldown=0.2`），敌人仍付 18 tick + 0.30 s 露出——这是正当的反制/诱滑；不锁 `aimYaw`；不写战场指令文案。滑步期间若玩家死亡/切图/`respawn` 自然结束。
 - 运行时 `setTempoEnabled(false)`：对所有 Fighter 清 `slipT/slipExposed/slipReady/slipSeq/slipSeen`（保留 `attackSeq` 单调）；`setTempoEnabled(true)` 不消费随机、不重填敌人。
 - 名牌：`addActor` 的 `tag.innerHTML` 追加独立节点 `<s class="slip-word"></s>`（默认空文本，CSS `.enemy-tag s.slip-word { text-decoration:none; ... } .enemy-tag s.slip-word:empty { display:none; }`）；每帧 `render` 只在 `f.slipReady` 且玩家持枪且距离 ≤16 m（或 `f.slipT>0` 显示本次滑步）时写「滑步」，否则清空；不碰 `<u>` 及既有状态字；`tempo` 关不显示。
 - 事件 `sidestep` 加入 `CombatEvent` 联合；`soundForWorldEvent` 测试断言返回 `null`。

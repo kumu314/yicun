@@ -2390,21 +2390,36 @@ console.log("死亡余韵（learning）");
 
 test("死亡余韵：判定表、优先级与文案冻结（禁词/长度）", () => {
   assert.deepEqual([...DEATH_LESSON_IDS], ["red", "arrow", "back", "fall", "reinforce"]);
+  // 文案冻结：与 §12.2 表逐字相等。
+  assert.deepEqual(DEATH_LESSONS, {
+    red: { short: "红刀难挡", text: "红刀不能格挡。翻滚可穿过，或退出刀圈。" },
+    arrow: { short: "远处冷箭", text: "这一箭来自弓手。掩体可挡，也可先射弓手。" },
+    back: { short: "背后受敌", text: "这一刀来自背后。" },
+    fall: { short: "失足坠落", text: "摔落会受伤。下坡可走缓坡或石阶。" },
+    reinforce: { short: "援兵合围", text: "锣响七秒后援兵到场。可先射锣或杀锣手。" },
+  });
   assert.equal(diagnoseDeath(null), null);
   assert.equal(diagnoseDeath({ kind: null }), null);
   assert.equal(diagnoseDeath({ kind: "melee" }), null, "正面普通近战无证据 → null");
   assert.equal(diagnoseDeath({ kind: "melee", attacker: "foothill-0" }), null);
   assert.equal(diagnoseDeath({ kind: "melee", unblockable: true }), "red");
+  assert.equal(diagnoseDeath({ kind: "melee", unblockable: true, fromBack: false, attacker: "foothill-0" }), "red", "去掉背后/援兵仍是红刀");
   assert.equal(diagnoseDeath({ kind: "melee", unblockable: true, fromBack: true, attacker: "foothill-rein-0" }), "red", "红刀优先于背后/援兵");
   assert.equal(diagnoseDeath({ kind: "melee", fromBack: true }), "back");
+  assert.equal(diagnoseDeath({ kind: "melee", unblockable: false, fromBack: true }), "back", "去掉红刀后落到背后");
   assert.equal(diagnoseDeath({ kind: "melee", fromBack: true, attacker: "foothill-rein-0" }), "back", "背后优先于援兵");
+  assert.equal(diagnoseDeath({ kind: "melee", fromBack: false, attacker: "foothill-rein-0" }), "reinforce", "去掉背后后落到援兵");
   assert.equal(diagnoseDeath({ kind: "melee", attacker: "foothill-rein-0" }), "reinforce");
   assert.equal(diagnoseDeath({ kind: "melee", attacker: "summit-rein-12" }), "reinforce");
   assert.equal(diagnoseDeath({ kind: "melee", attacker: "stockade-ringer" }), null);
+  assert.equal(diagnoseDeath({ kind: "melee", attacker: "foothill-rein-pending" }), null, "援兵 id 必须已到场且带数字后缀");
+  assert.equal(diagnoseDeath({ kind: "melee", attacker: "foothill-rein-0-pending" }), null, "待出发援兵不算已到场");
   assert.equal(diagnoseDeath({ kind: "arrow" }), "arrow");
   assert.equal(diagnoseDeath({ kind: "arrow", unblockable: true, fromBack: true, attacker: "foothill-rein-0" }), "arrow");
   assert.equal(diagnoseDeath({ kind: "fall" }), "fall", "坠落是直接死因，不会被环境/援兵覆盖");
+  assert.equal(diagnoseDeath({ kind: "fall", attacker: "foothill-rein-0" }), "fall", "坠落带援兵攻击者也不改判援兵");
   assert.equal(diagnoseDeath({ kind: "blocked" }), null, "格挡致死不猜");
+  assert.equal(diagnoseDeath({ kind: "blocked", unblockable: true, fromBack: true, attacker: "foothill-rein-0" }), null, "blocked 即使带其它字段也不出句");
   for (const id of DEATH_LESSON_IDS) {
     const c = DEATH_LESSONS[id];
     assert.ok(c.short.length >= 4 && c.short.length <= 6, `${id} 短句 4–6 字：${c.short}`);
@@ -2560,10 +2575,15 @@ test("滑步准备态：侧后斜向路径、状态门槛、预留/占位与单�
   r = slipReadiness(foe, player, [player, foe], wallLeft);
   assert.equal(r.ready, true);
   assert.deepEqual(r.dirs, [-1], "单侧封死只留可用侧");
-  // 陡坡/深水封死同样不可用。
+  // 陡坡/水/界外/高差封死同样不可用（封左 → 只剩右 dir=-1）。
   const steepLeft = { ...world, slopeAt: (x) => (x < -0.2 ? 0.6 : 0), heightAt: () => 0 };
-  assert.deepEqual(slipReadiness(foe, player, [player, foe], steepLeft).dirs, [-1]);
+  assert.deepEqual(slipReadiness(foe, player, [player, foe], steepLeft).dirs, [-1], "陡坡（>0.35）封死");
+  assert.deepEqual(slipReadiness(foe, player, [player, foe], { ...world, waterDepthAt: (x) => (x < -0.2 ? 0.1 : 0) }).dirs, [-1], "深水封死");
+  assert.deepEqual(slipReadiness(foe, player, [player, foe], { ...world, bounds: { minX: -0.2, maxX: 250, minZ: -250, maxZ: 250 } }).dirs, [-1], "界外封死");
+  const highLeft = { ...world, heightAt: (x) => (x < -0.2 ? 0.5 : 0) };
+  assert.deepEqual(slipReadiness(foe, player, [player, foe], highLeft).dirs, [-1], "侧后高差（>0.35 / >0.45）封死");
   assert.equal(slipReadiness(foe, player, [player, foe], { ...world, blockedAt: () => true }).ready, false);
+  assert.equal(slipReadiness(foe, player, [player, foe], { ...world, walkableAt: () => false }).ready, false, "不可走封死");
 
   // 预留落点 / 其他战斗者占位：顺序规划时不会叠在同一格。
   const offPlus = slipOffset(foe.body.x, foe.body.z, player.body.x, player.body.z, 1);
@@ -2576,7 +2596,17 @@ test("滑步准备态：侧后斜向路径、状态门槛、预留/占位与单�
   assert.deepEqual(slipReadiness(foe, player, [player, foe, blocker], world).dirs, [1], "另一侧被其他战斗者占住 → 只剩一侧");
   assert.deepEqual(slipReadiness(foe, player, [player, foe], world, [{ x: foe.body.x + offPlus.x, z: foe.body.z + offPlus.z }, { x: foe.body.x + offMinus.x, z: foe.body.z + offMinus.z }]).dirs, [], "两侧都占 → 不能滑");
 
-  // 状态门槛：硬直 / 出招 / 冷却 / 弓手 / 墙上弓手 / 露出期 / 锣手 都不能滑。
+  // 新字段默认值（哨兵：0 / false / dir=1）。
+  assert.equal(foe.attackSeq, 0);
+  assert.equal(foe.slipSeq, 0);
+  assert.equal(foe.slipSeen, 0);
+  assert.equal(foe.slipT, 0);
+  assert.equal(foe.slipExposed, 0);
+  assert.equal(foe.slipReady, false);
+  assert.equal(foe.slipMoved, 0);
+  assert.equal(foe.slipDir, 1);
+
+  // 状态门槛：硬直 / 出招 / 冷却 / 弓手 / 墙上弓手 / 露出期 / 锣手 / 陪练 / 同队 都不能滑。
   const variants = [
     ["stagger", (f) => { f.stagger = 0.05; }],
     ["phase", (f) => { f.phase = "windup"; }],
@@ -2585,6 +2615,8 @@ test("滑步准备态：侧后斜向路径、状态门槛、预留/占位与单�
     ["posted", (f) => { f.posted = true; }],
     ["exposed", (f) => { f.slipExposed = 0.1; }],
     ["ringer", (f) => { f.kind = "gong-ringer"; }],
+    ["training", (f) => { f.kind = "training-dummy"; }],
+    ["same-team", (f) => { f.team = "player"; }],
     ["sliping", (f) => { f.slipT = 0.1; }],
   ];
   for (const [name, mutate] of variants) {
@@ -2701,7 +2733,7 @@ test("读枪滑步：枪起手→敌人首帧斜后侧滑约 2 m→本次枪击�
   assert.equal(slipEvents[0].fighter, ctx.foe.id);
   assert.equal(slipEvents[0].attackSeq, ctx.w.player.attackSeq);
   assert.equal(ctx.foe.slipSeq, ctx.w.player.attackSeq);
-  assert.ok(maxMoved >= 1.8 && maxMoved <= 2.3, `平地 18 帧位移应约 2 m，实际 ${maxMoved.toFixed(3)}`);
+  assert.ok(maxMoved >= 1.8 && maxMoved <= 2.2, `平地 18 帧位移应在 1.8–2.2 m，实际 ${maxMoved.toFixed(3)}`);
   assert.equal(events.some((e) => e.kind === "hit" && e.target === ctx.foe.id), false, "本次枪击落空");
   assert.equal(ctx.foe.hp, 100);
   assert.deepEqual([...new Set(events.map((e) => e.kind))].sort(), ["sidestep", "swing"]);
@@ -2811,6 +2843,254 @@ test("读枪滑步：同种子/不同 rng 历史方向一致；滑步后 0.30s �
     if (ev.some((e) => e.kind === "hit" && e.target === m.foe.id)) hitAfterOff = true;
   }
   assert.equal(hitAfterOff, true, "关掉 tempo 后当前枪击不应再按旧 slipSeq 落空");
+});
+
+test("读枪滑步：首帧初速且不消费 rngState；弓不触发；切兵器诱滑取消枪击、露出后仍可起手", () => {
+  // 首帧：6.8 m/s × 1/60 ≈ 0.113 m；rngState/strafe 完全不动。
+  const c = makeSlipWorld(true);
+  c.weapon = "spear";
+  const rng0 = c.foe.rngState;
+  const strafe0 = c.foe.strafe;
+  const ev0 = c.w.update(1 / 60, { ...SIEGE_IDLE, attack: true, aimYaw: c.aim, weapon: "spear" });
+  assert.ok(ev0.some((e) => e.kind === "sidestep"), "起手同帧即滑");
+  assert.equal(c.w.player.attackSeq, 1, "真正进入 windup 才自增攻击序号");
+  assert.equal(c.foe.slipSeq, 1);
+  assert.ok(c.foe.slipT > 0);
+  assert.equal(c.foe.rngState, rng0, "滑步选边不消费 rngState");
+  assert.equal(c.foe.strafe, strafe0);
+  assert.ok(c.foe.slipMoved > 0.09 && c.foe.slipMoved < 0.14, `首帧位移约 0.113 m，实际 ${c.foe.slipMoved.toFixed(4)}`);
+  // 下一次真正起手才变成 2；硬直/冷却时 startAttack 失败不自增。
+  c.w.player.phase = "idle";
+  c.w.player.cooldown = 0.2;
+  c.w.update(1 / 60, { ...SIEGE_IDLE, attack: true, aimYaw: c.aim, weapon: "spear" });
+  assert.equal(c.w.player.phase, "idle");
+  assert.equal(c.w.player.attackSeq, 1, "冷却中未进入起手 → 序号不变");
+
+  // 弓（玩家持弓）不触发滑步。
+  const bow = makeSlipWorld(true, false, "bow");
+  bow.weapon = "bow";
+  const rb = runSlipAttack(bow);
+  assert.equal(rb.events.some((e) => e.kind === "sidestep"), false, "弓不触发滑步");
+  assert.equal(bow.foe.slipSeq, 0);
+  assert.equal(bow.foe.slipT, 0);
+
+  // 换兵器取消起手（诱滑）：第一帧枪起手触发滑步，下一帧切剑取消本次枪击；敌人仍滑完并露出。
+  const sw = makeSlipWorld(true);
+  sw.weapon = "spear";
+  const first = sw.w.update(1 / 60, { ...SIEGE_IDLE, attack: true, aimYaw: sw.aim, weapon: "spear" });
+  assert.ok(first.some((e) => e.kind === "sidestep"));
+  assert.equal(sw.w.player.phase, "windup");
+  const switched = sw.w.update(1 / 60, { ...SIEGE_IDLE, attack: false, aimYaw: 0.35, weapon: "sword" });
+  assert.equal(sw.w.player.weapon, "sword");
+  assert.equal(sw.w.player.phase, "idle", "切兵器取消本次枪击起手");
+  assert.ok(sw.w.player.cooldown > 0.15 && sw.w.player.cooldown <= 0.21, "换兵器 0.2 s 冷却");
+  assert.equal(sw.w.player.attackSeq, 1, "换兵器不自增伤害序号");
+  const rest = [...switched];
+  for (let i = 0; i < 40; i++) rest.push(...sw.w.update(1 / 60, { ...SIEGE_IDLE, aimYaw: 0.35, weapon: "sword" }));
+  assert.equal(rest.some((e) => e.kind === "swing" && e.fighter === "player"), false, "被取消的枪击不会挥出");
+  assert.equal(rest.some((e) => e.kind === "hit" && e.fighter === "player"), false, "被取消的枪击不会命中");
+  assert.ok(sw.foe.slipMoved >= 1.2, "敌人仍完成斜后侧滑步");
+  assert.equal(sw.foe.slipT, 0);
+  assert.equal(sw.foe.slipExposed, 0, "露出 0.30 s 后恢复");
+  // 露出结束后玩家仍可自由瞄准出剑（不锁 aimYaw）。
+  sw.w.player.cooldown = 0;
+  sw.w.player.phase = "idle";
+  sw.w.update(1 / 60, { ...SIEGE_IDLE, attack: true, aimYaw: 0.35, weapon: "sword" });
+  assert.ok(Math.abs(sw.w.player.yaw - 0.35) < 1e-6, "aimYaw 未被锁死");
+  assert.equal(sw.w.player.phase, "windup");
+});
+
+test("读枪滑步：多敌按 enemies 顺序预留路径，后来者改走另一侧且不叠落点", () => {
+  const w = createWorld(null, false, false, false, true, false);
+  const a = w.enemies.find((e) => e.id === "foothill-0");
+  const b = w.enemies.find((e) => e.id === "foothill-1");
+  assert.ok(a && b);
+  for (const e of w.enemies) {
+    if (e === a || e === b) continue;
+    e.body.x = 80;
+    e.body.z = 120;
+    e.body.y = heightAt(80, 120);
+    e.home = { x: 80, z: 120 };
+    e.aggro = 0;
+    e.leash = 0;
+  }
+  const p = w.player.body;
+  p.x = 0;
+  p.z = 182;
+  p.y = heightAt(0, 182);
+  p.vx = 0; p.vy = 0; p.vz = 0;
+  w.player.yaw = 0;
+  const place = (e, x, z) => {
+    e.body.x = x;
+    e.body.z = z;
+    e.body.y = heightAt(x, z);
+    e.body.vx = 0; e.body.vz = 0;
+    e.home = { x, z };
+    e.aggro = 0; e.leash = 0;
+    e.phase = "idle"; e.timer = 0; e.cooldown = 0; e.stagger = 0;
+    e.yaw = Math.PI;
+  };
+  place(a, -0.9, 183.0);
+  place(b, -1.8, 183.6);
+  w.setWeapon("spear");
+  // 规划前：两名敌人两侧都有路，且同 id 派生都偏好 -1。
+  assert.deepEqual(slipReadiness(a, w.player, [w.player, ...w.enemies], w.world).dirs, [1, -1]);
+  assert.deepEqual(slipReadiness(b, w.player, [w.player, ...w.enemies], w.world).dirs, [1, -1]);
+  assert.equal((hashSeed(a.id, "slip", 1) & 1) ? 1 : -1, -1);
+  assert.equal((hashSeed(b.id, "slip", 1) & 1) ? 1 : -1, -1);
+  const evs = [];
+  for (let i = 0; i < 30; i++) evs.push(...w.update(1 / 60, { ...SIEGE_IDLE, attack: i < 2, aimYaw: 0, weapon: "spear" }));
+  const sides = evs.filter((e) => e.kind === "sidestep");
+  assert.equal(sides.length, 2, "两名敌人都滑步");
+  assert.equal(sides.find((e) => e.fighter === a.id).dir, -1, "先规划者走首选 -1");
+  assert.equal(sides.find((e) => e.fighter === b.id).dir, 1, "首选侧被预留 → 后来者改走 +1");
+  assert.ok(a.slipMoved >= 1.2 && b.slipMoved >= 1.2);
+  assert.ok(Math.hypot(a.body.x - b.body.x, a.body.z - b.body.z) >= 0.75, "落点不重叠");
+  assert.equal(evs.some((e) => e.kind === "hit" && (e.target === a.id || e.target === b.id)), false, "同次枪击对两者都落空");
+  const after = [];
+  for (let i = 0; i < 20; i++) after.push(...w.update(1 / 60, { ...SIEGE_IDLE, aimYaw: 0, weapon: "spear" }));
+  assert.equal(a.slipExposed, 0);
+  assert.equal(b.slipExposed, 0);
+});
+
+test("死亡余韵：坠落致死（learning 开/关）与同帧两次命中按累计跨零归属", () => {
+  const fallWorld = (learning) => {
+    const w = createWorld(null, false, false, false, false, learning);
+    for (const e of w.enemies) {
+      e.body.x = 80;
+      e.body.z = 120;
+      e.body.y = heightAt(80, 120);
+      e.home = { x: 80, z: 120 };
+      e.aggro = 0;
+      e.leash = 0;
+    }
+    const p = w.player.body;
+    p.x = 0;
+    p.z = 182;
+    p.y = heightAt(0, 182) + 12;
+    p.vx = 0; p.vy = 0; p.vz = 0;
+    p.grounded = false;
+    p.fallFrom = p.y;
+    w.player.hp = 5;
+    w.player.body.hp = 5;
+    return w;
+  };
+  const runFall = (learning) => {
+    const w = fallWorld(learning);
+    const evs = [];
+    for (let i = 0; i < 300; i++) {
+      evs.push(...w.update(1 / 60, SIEGE_IDLE));
+      if (evs.some((e) => e.kind === "died")) break;
+    }
+    return evs;
+  };
+  const fall = runFall(true);
+  assert.ok(fall.some((e) => e.kind === "message" && e.text.startsWith("坠落")));
+  assert.equal(fall.find((e) => e.kind === "deathLesson")?.lessonId, "fall", "坠落扣血到 0 → fall");
+  assert.ok(fall.some((e) => e.kind === "died"));
+  const fallOff = runFall(false);
+  assert.ok(fallOff.some((e) => e.kind === "died"));
+  assert.equal(fallOff.some((e) => e.kind === "deathLesson"), false, "learning 关坠落不发 deathLesson");
+
+  // 同帧两刀：正面第一刀不致死（12 → 3 左右），背后第二刀致死 → 归属背刺。
+  const multi = createWorld(null, false, false, false, false, true);
+  const front = multi.enemies.find((e) => e.id === "foothill-0");
+  const back = multi.enemies.find((e) => e.id === "foothill-1");
+  for (const e of multi.enemies) {
+    if (e === front || e === back) continue;
+    e.body.x = 80;
+    e.body.z = 120;
+    e.body.y = heightAt(80, 120);
+    e.home = { x: 80, z: 120 };
+    e.aggro = 0;
+    e.leash = 0;
+  }
+  const p = multi.player.body;
+  p.x = 0;
+  p.z = 181.5;
+  p.y = heightAt(0, 181.5);
+  p.vx = 0; p.vy = 0; p.vz = 0;
+  multi.player.yaw = Math.PI; // 玩家朝 -z（正对 front，背对 back）
+  multi.player.phase = "idle"; multi.player.stagger = 0; multi.player.cooldown = 0;
+  multi.player.hp = 12;
+  p.hp = 12;
+  const arm = (e, z, yaw) => {
+    e.body.x = 0;
+    e.body.z = z;
+    e.body.y = heightAt(0, z);
+    e.body.vx = 0; e.body.vz = 0;
+    e.home = { x: 0, z };
+    e.aggro = 99; e.leash = 99;
+    e.phase = "windup";
+    e.timer = 0.001;
+    e.attackKind = "normal";
+    e.cooldown = 0; e.stagger = 0;
+    e.yaw = yaw;
+  };
+  arm(front, 180.1, 0); // 面向 +z 的玩家
+  arm(back, 182.9, Math.PI); // 面向 -z 的玩家
+  const mev = [];
+  for (let i = 0; i < 6; i++) {
+    mev.push(...multi.update(1 / 60, SIEGE_IDLE));
+    if (mev.some((e) => e.kind === "died")) break;
+  }
+  const hits = mev.filter((e) => e.kind === "hit" && e.target === "player");
+  assert.equal(hits.length, 2, "同帧两刀都命中");
+  assert.equal(hits[0].fighter, front.id);
+  assert.equal(hits[0].fromBack, undefined, "正面第一刀不是背刺");
+  assert.equal(hits[1].fighter, back.id);
+  assert.equal(hits[1].fromBack, true, "背后第二刀是真后锥");
+  assert.equal(mev.find((e) => e.kind === "deathLesson")?.lessonId, "back", "累计跨零的那一刀决定复盘");
+});
+
+test("读枪滑步：威胁距离带 1.5 / 2.5 / 3.0 m 都触发滑步并让本次枪击落空", () => {
+  for (const dist of [1.5, 2.5, 3.0]) {
+    const ctx = makeSlipWorld(true);
+    ctx.weapon = "spear";
+    const z = 182 - dist;
+    ctx.foe.body.z = z;
+    ctx.foe.body.y = heightAt(0, z);
+    ctx.foe.home = { x: 0, z };
+    const r = runSlipAttack(ctx, 80);
+    assert.equal(r.events.filter((e) => e.kind === "sidestep").length, 1, `dist=${dist} 应触发一次滑步`);
+    assert.ok(ctx.foe.slipMoved >= 1.2, `dist=${dist} 实际滑开 ${ctx.foe.slipMoved.toFixed(2)} m`);
+    assert.equal(r.events.some((e) => e.kind === "hit" && e.target === ctx.foe.id), false, `dist=${dist} 本次枪击落空`);
+    assert.equal(ctx.foe.hp, 100, `dist=${dist} 目标未掉血`);
+  }
+});
+
+test("读枪滑步：真实地形边界（侧后落点出界）dirs 为空 → 枪必中", () => {
+  const w = createWorld(null, false, false, false, true, false);
+  const foe = w.enemies.find((e) => e.id === "foothill-0");
+  for (const e of w.enemies) {
+    if (e === foe) continue;
+    e.body.x = 60;
+    e.body.z = 100;
+    e.body.y = heightAt(60, 100);
+    e.home = { x: 60, z: 100 };
+    e.aggro = 0;
+    e.leash = 0;
+  }
+  const p = w.player.body;
+  p.x = 0; p.z = 247.5; p.y = heightAt(0, 247.5); p.vx = 0; p.vy = 0; p.vz = 0;
+  foe.body.x = 0; foe.body.z = 249.5; foe.body.y = heightAt(0, 249.5); foe.body.vx = 0; foe.body.vz = 0;
+  foe.home = { x: 0, z: 249.5 };
+  foe.aggro = 0; foe.leash = 0; foe.phase = "idle"; foe.timer = 0; foe.cooldown = 0; foe.stagger = 0;
+  foe.yaw = Math.PI;
+  w.player.yaw = 0;
+  w.setWeapon("spear");
+  // 真实地形 + 世界边界（|z| ≤ 250）：斜后侧 1.9 m 落点 z≈250.4 出界，两侧都无路。
+  assert.deepEqual(slipReadiness(foe, w.player, [w.player, ...w.enemies], w.world).dirs, []);
+  const evs = [];
+  for (let i = 0; i < 80; i++) {
+    evs.push(...w.update(1 / 60, { ...SIEGE_IDLE, attack: i < 2, aimYaw: 0, weapon: "spear" }));
+    if (i === 1) assert.equal(foe.slipReady, false, "无侧后路 → slipReady=false");
+  }
+  assert.equal(evs.some((e) => e.kind === "sidestep"), false, "无侧后路不触发滑步");
+  const hit = evs.find((e) => e.kind === "hit" && e.target === foe.id && e.fighter === "player");
+  assert.ok(hit, "同一位置枪刺必中");
+  assert.equal(hit.damage, 52);
+  assert.equal(foe.hp, 48);
 });
 
 console.log("");

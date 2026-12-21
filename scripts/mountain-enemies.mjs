@@ -495,7 +495,14 @@ try {
   await shot(page, "wp6-swift-finisher");
   const finisherTag = await page.evaluate(() => window.__wp6RedTag ?? null);
   await resetDebugCam(page);
-  await page.waitForTimeout(2200);
+  // 采样可能从一套连招中途开始（如首个观测到 combo=1）：等到完整 2→1→0 连招出现再停表（上限 6.5 s）。
+  await page.waitForFunction(() => {
+    const s = window.__wp6SwiftTrace?.starts ?? [];
+    for (let i = 0; i + 2 < s.length; i++) {
+      if (s[i].combo === 2 && s[i + 1].combo === 1 && s[i + 2].combo === 0) return true;
+    }
+    return false;
+  }, undefined, { timeout: 6500, polling: 50 }).catch(() => {});
   const swiftData = await page.evaluate(() => {
     const r = window.__wp6SwiftTrace;
     if (!r) return null;

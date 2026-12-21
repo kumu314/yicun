@@ -232,9 +232,9 @@ export function slipReadiness(
   const baseY = f.body.y;
   const bounds = world.bounds ?? { minX: -250, maxX: 250, minZ: -250, maxZ: 250 };
   const free = (x: number, z: number, maxRise: number) => {
-    if (x < bounds.minX + 0.5 || x > bounds.maxX - 0.5 || z < bounds.minZ + 0.5 || z > bounds.maxZ - 0.5) return false;
+    if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) return false;
     if (!world.walkableAt(x, z)) return false;
-    if ((world.waterDepthAt?.(x, z) ?? 0) > 0.05) return false;
+    if ((world.waterDepthAt?.(x, z) ?? 0) > 0) return false;
     if (world.slopeAt(x, z) > SLIP_MAX_SLOPE) return false;
     if (world.blockedAt?.(x, z, 0.42)) return false;
     if (Math.abs(world.heightAt(x, z) - baseY) > maxRise) return false;
@@ -379,6 +379,8 @@ export function startAttack(fighter: Fighter, yaw: number, kind: AttackKind = "n
   fighter.strike = (fighter.strike + 1) % WEAPON_MOVES[fighter.weapon].length;
   // tempo：真正进入起手才自增；不碰 rngState/计时/返回（默认关零副作用）。
   fighter.attackSeq += 1;
+  // 已起手就不再是「可滑步准备态」，避免同帧稍后的渲染读到陈旧读数。
+  fighter.slipReady = false;
   return true;
 }
 

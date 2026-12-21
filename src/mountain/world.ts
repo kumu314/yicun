@@ -860,7 +860,7 @@ export function createWorld(
     enemy.slipSeen = player.attackSeq;
     const read = slipReadiness(enemy, player, [player, ...enemies], terrain, reserved);
     if (!read.ready) return;
-    const dir: 1 | -1 = read.dirs.length === 1 ? read.dirs[0] : (hashSeed(enemy.id, "slip", player.attackSeq) & 1) === 0 ? 1 : -1;
+    const dir: 1 | -1 = read.dirs.length === 1 ? read.dirs[0] : (hashSeed(enemy.id, "slip", player.attackSeq) & 1) ? 1 : -1;
     const off = slipOffset(enemy.body.x, enemy.body.z, player.body.x, player.body.z, dir);
     enemy.slipSeq = player.attackSeq;
     enemy.slipStartX = enemy.body.x;

@@ -551,6 +551,43 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - 守军被关在寨门内（两翼短栅挡人）后会局部绕行尝试从翼端绕出，可能被 `giveUp` 逻辑放弃；没有为寨门做专门寻路。
 - 默认关也受 `stepArrows` 修复影响：敌方箭不再射落铜锣（旧探针未依赖此错误行为）。
 
+### 2.11 玩法 Wave 1：T1 读枪·滑步 + L2 死亡余韵复盘（`tempo` / `learning`，默认关，2026-12-22）
+
+方案与精确规格：`docs/v2/mountain-fun-plan.md` v3.1 §12（含 §12.5 覆盖），二轮/终审记录见 §10.2。**Wave 1 只加两个 flag，默认关零行为**：`features.ts` 扩为 `{ secrets, enemies, weather, siege, tempo, learning }`（`?tempo=1`、`?lessons=1`、`?flags=all` 或运行时 `window.__mountain.flags.set(name, on)`）；`tempo` 关时敌人不进入滑步、不显示滑步牌、不消费随机；`learning` 关时不发 `deathLesson`、死亡短句/余韵容器为空且隐藏、`#lessons-toggle` 隐藏。
+
+**T1 读枪·滑步（`tempo`）**：
+- 数据：`Fighter` 新增 `attackSeq / slipSeen / slipSeq / slipStartX / slipStartZ / slipMoved / slipT / slipDir / slipDirX / slipDirZ / slipExposed / slipReady`；`startAttack` 仅在真正进入 windup 时 `attackSeq++` 并清 `slipReady`；`CombatEvent` 增 `{kind:"sidestep", fighter, dir, attackSeq}`（`soundForWorldEvent` 显式断言 `null`）。
+- 资格与空间：`slipReadiness(f, player, fighters, world, reserved)` 纯函数——`phase==="idle"`、无硬直/冷却、非滑步/露出、非 `posted/bow/training/gong-ringer`，且斜后侧落脚向量 `normalize(left*dir*0.88 + away*0.47)*1.9 m` 的 0.25/0.5/1.0 三点都界内、可走、不在水、坡度 ≤0.35、`!blockedAt(x,z,0.42)`、高差（中点 ≤0.35 / 落点 ≤0.45）、0.75 m 内无其他存活战斗者或预留点。单侧空强制该侧，双侧空 `hashSeed(f.id,"slip",attackSeq)&1 ? +1 : -1`（不碰 `rngState`）；`world.update` 敌人循环按 `enemies` 顺序规划并预留中点/落点，仅对即将走 `updateAI` 的存活近战敌人，`!state.died && player.hp>0`。
+- 触发与状态机：玩家持枪、`phase==="windup"`、敌人在前方 `angleGap<=0.9 rad` 且水平距离 `0.9–3.6 m`，同一次起手只评估一次；触发即 `slipSeq=attackSeq`、`slipT=0.30`、首帧 `body.vx/vz = dir*6.8` 并推 `sidestep`。`updateAI` 最前部（`dead/team` 早退之后、`giveUp/无进展/脱战/弓手` 之前）滑步分支直接 `stepBody(...sprint:true)` 不走 `walkFighter`、`slipMoved` 取相对起点实际位移、`turnTo` 面向玩家；18 tick 后 `slipT=0`、`slipExposed=0.30`，露出期不能起手/不能准备/原地 `return`；`else` 每帧刷新 `slipReady`（`tempo` 关恒 false）。
+- 落空：`resolveMelee` 在初始跳过之后、`hits++` 之前判 `target.slipSeq > 0 && target.slipSeq === attacker.attackSeq && target.slipMoved >= 1.2` 才跳过该目标，不污染多目标衰减、不影响处决与哨兵测试。剑/鞭/弓不触发；切换兵器取消起手（0.2 s 冷却）时敌人仍完成滑步并露出，露出结束后可恢复起手；不锁 `aimYaw`；运行时 `setTempoEnabled(false)` 清 `slipT/slipExposed/slipReady/slipSeq/slipSeen/slipMoved`（保留 `attackSeq`）。
+- 可读前兆：① `pose()` 在 `slipReady || slipT>0` 时平滑上身前倾 0.12 rad、右手兵器压低 0.45 rad（不影响判定）；② 名牌新增独立 `<s class="slip-word">`（11.5 px 蓝白描边药丸、`:empty{display:none}`、不占 `<u>` 状态字），仅 `tempo` 开且（滑步中或 `slipReady && 玩家持枪 && 距离 ≤16 m`）显示「滑步」；③ 真实位移。
+- 战斗主体字段/事件通过 `__mountain.enemies.roster` 暴露只读读数（`weapon/cooldown/attackSeq/slipReady/slipT/slipSeq/slipMoved/slipExposed`），不新增 toast/战场指令文案。
+
+**L2 死亡余韵复盘（`learning`）**：
+- 致命证据：`world.update` 在玩家移动/战斗/箭矢全部结算后、`died` 前，仅在玩家 hp 首次 `>0→≤0` 时按 `combat` 事件顺序累计伤害找跨越 0 的那一条（`hit`/`arrowHit`/`block`）；`block` 致死 → `blocked`（`diagnoseDeath` 返回 null）；`hit` 新增 `fromBack?: true`（仅未格挡 `hit`、`angleGap(atan2(-dx,-dz), target.yaw) > 2.2` 真后锥写）；`block` 事件带 `damage`；本帧 `landed` 扣血到 0 → `{kind:"fall"}`；死亡保持期不覆盖、`respawn/reset` 清空。
+- 判定表/文案唯一来源 `lessons.ts`：优先级 `red(unblockable) > arrow > back(真后锥) > fall > reinforce(仅 fatal.kind==="melee" 且 attacker 匹配 /-rein-\d+$/) > null`；五组冻结文案（短句 4–6 字；完整句禁 `/你|下次|又|应该|必须|记得/`）逐字测试。
+- 载体：`#death` 内 `#death-lesson`（空且 `:empty` 隐藏）显示短句；`respawn` 后 **2600 ms** 在独立 `#afterthought`（`aria-live="polite"`）显示完整句 **5500 ms**（错开 2.4 s 重生 toast，不占 `#toast`）；`died/respawn/`开图/结局/切 flag/关开关清 timer 与文本；同 id 连续第 1/2 次显示完整句、第 3 次起只留死亡页短句（仅会话内存，不记死亡次数、不写 `learned`）。`#lessons-toggle` 仅 `flags.learning` 开时可见，偏好 `localStorage["yicun.mountain.lessons"]` 默认开（`!=="0"`），`reset` 不清偏好。
+- 事件可观测：`__mountain.events` 暴露最近 120 条事件 `{all, clear}`（含 `sidestep`/`deathLesson`）；`__mountain.lessons = {enabled, toggleVisible, shortText, afterthoughtText, afterthoughtShown}` 只读快照；`deathLesson` 载荷只发 `{kind:"deathLesson", lessonId}`。
+
+**验证**：
+- 逻辑：`node test/mountain/logic.mjs` **88/88**（原 75 + 新增 13：1a flag 骨架 1；1b 死亡余韵判定/冻结文案/真后锥/block 伤害/world 锁存/默认关/格挡致死 3组；1c+1d 读枪滑步准备态空间门槛与预留、resolveMelee 实际位移、枪起手滑步落空/无路/非枪、方向复现/露期/运行时清状态、首帧初速/rng 不消费/弓/切兵器诱滑/aimYaw、多敌顺序预留、威胁距离带 1.5/2.5/3.0 m、真实地形边界无侧后路必中、坠落与同帧两刀累计归属）。`tsc --noEmit` 0 错。
+- 基线/构建：`mountain-baseline-guard.mjs` 5 项全 true（`trajectoryHash/rosterHash/savedKeys/savedHash/migratedHash`）；1a 用 `--update-schema` 只更新 `savedKeys/savedHash/migratedHash`，1b/1c/1d 未再改 fixture；`buildDrift` 只报告构建读数变化。`npm run build` 通过：`dist/mountain.html` raw **3,784,749 B**、gzip-6 **962,813 B**（比 959,037 基线 +3,776 B，距 1,048,576 封顶余 **85,763 B**）、SHA-256 `32f06e340b90dbfdc5b94c8f23a64a919865fca8751a26b9cf866c7582ab0aa4`（`32f06e340b90`）；`mountain-build-guard.mjs http://127.0.0.1:5392` 返回 `ok:true`、磁盘/HTTP sha 一致。
+- 玩法探针 `MOUNTAIN_HEADED=1 node scripts/mountain-flow.mjs http://127.0.0.1:5392`（2026-12-21T18:02:18Z–18:03:21Z；headed Chrome 159、1280×720、DPR 1；`env.sample` 26 帧/604.7 ms、世界时间 +0.617 s、档位 `low`/设备档 `low`、渲染器 `Intel(R) UHD Graphics`、`visibility=visible`；负载 37%→33%；报告 `D:/opencode_temp/shots/mountain-flow-report.json` 含 disk/http sha、raw/gzip、负载、视口、截图 sha256）：**5 个 act 全过、零 pageerror/console error**：
+  - A 默认关：`flags.tempo/learning=false`、`tempoEnabled/learningEnabled=false`、`#lessons-toggle` 隐藏、所有 `.slip-word` 文本空、`#death-lesson/#afterthought` 空且不可见、事件无 `sidestep/deathLesson`、同一位置持枪命中（foeHp 100→48）。
+  - B `?tempo=1`：真实持枪起手前，foe 在 (0,180)、玩家 (0,182)，`.enemy-tag s.slip-word` 显示「滑步」、`font-size=11.5px` 可见、`slipReady=true`；真实起手 → `sidestep{fighter:"foothill-0",dir:-1,attackSeq:1}`、扫到中途位移 1.782 m（最终 `slipMoved=2.004 m`）、本次 `swing` 无 `hit`、foeHp 保持 100；运行时 `flags.set("tempo",false)` 后同一目标再刺一枪必中（foeHp 100→48，无 sidestep），再开回 `tempo` 敌人数组引用/顺序/id 全部不变（不重填）。
+  - C `?flags=tempo`：剑起手无 `sidestep`、`slipSeq=0`、命中掉血（foeHp 100→74）。
+  - D `?lessons=1`：固定夹具（玩家 (0,182) 朝 +z 背对、敌人 (0,180.8) 从背后起手、玩家 hp=1）真实致死 → `deathLesson{lessonId:"back"}` 先于 `died`，`#death` 显示、`#death-lesson` 文本「背后受敌」可见且 `#afterthought` 为空；`respawn` 后 **+2625 ms** `#afterthought` 显示「这一刀来自背后。」（`visibility=visible`、`opacity≈0.96`、`#toast` 仍为「回到最近的检查点」），**respawn+8137 ms** 隐藏且清空（要求 8.2 s 后隐藏）；开始页 `#lessons-toggle` 可见（「复盘提示：开」），关闭后写 `yicun.mountain.lessons="0"`；再次死亡 `deathLesson` 仍发出但短句/余韵均不显示；刷新后开关偏好保持关且 `flags.learning=true`。
+  - E `?lessons=1`：同因连续 3 次死亡——第 1/2 次余韵完整句显示，第 3 次死亡页仍显示「背后受敌」但回检查点 +3.4 s 后 `#afterthought` 为空且不显示；第 1 次余韵显示中 `flags.set("learning", false)` 立即清空/隐藏文本与 timer、隐藏 toggle、敌人数组不重填，`flags.set("learning", true)` 恢复 `world.learningEnabled` 与 toggle 可见。
+  - 截图 sha256 前 12：`flow-slip-ready.png` `e66ebb378128`、`flow-slip-moved.png` `78a8942b8270`、`flow-death.png` `8958fff734a8`、`flow-afterthought.png` `7227ae752abd`。
+- 默认关回归（headed，构建 `32f06e340b90`，日志在 `D:/opencode_temp/shots/reg-*.log`）：`mountain-siege.mjs` **9/9 act**（默认关 / 偷锣 / 强攻 / 强攻视觉 / 门闩 / 关门机位 / 援兵 / 望楼灯 / 墙上弓手）全过；`mountain-check.mjs` 通过（移动 9.28 m / 2.75 模拟秒 / 画面方差 13.18 / 零报错）；`mountain-gong.mjs` 通过（响锣→破锣→过门清寨，仍有 3 名敌人存活）；`mountain-clear.mjs`、`mountain-outpost.mjs`、`mountain-cg.mjs`（9 机位 pass、方差 21.05–42.81、glError=0）、`mountain-character.mjs`（6 机位 + 4 兵器 ok、buildGzip 962,813）、`mountain-moves.mjs`（四兵器 16 招 + 行走 8.172 m）、`mountain-training.mjs`、`mountain-save.mjs`、`mountain-feedback.mjs` 全部通过、零 pageerror。`mountain-enemies.mjs`：28/30 通过（日志 `reg-mountain-enemies-3.log`；旧构建对照 `pre-enemies.log`）；`swiftCombo` 经探针等待完整 2→1→0 连招后通过（阈值未改）；余下 `baselineMeshes=false`（实际默认关 356 网格 vs WP6 时代旧阈值 259）与 `buildWithinWp6Budget=false`（当前比 WP6 前构建 +109,883 B vs 旧阈值 15 KB）均已在 `41f2973` 旧构建（默认关 sha `8f0d3be1ab11`）复现为同一失败，属 WP6 后遗留的过期阈值，非 Wave 1 引入。
+- 默认关全山：`MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 600 http://127.0.0.1:5392`（日志 `D:/opencode_temp/shots/reg-campaign.log`，退出码 0，02:15:14–02:23:45 约 8.5 分钟）六据点依次全清：foothill 0 死、pine-ambush 1 死、creek-ford 0 死、cliff-pass 1 死、stockade 0 死、summit 0 死，共 2 死；终点 `(-2.8,-157.5,137.0)` 在聚义厅前台阶下，`errors []`。跑后宿主负载 24%（未逐秒采样；整轮不到 9 分钟、无超时/重试，记有效轮）。默认关未开 `tempo/learning`，基线未回退。
+
+**边界/未做**：
+- 真人试玩门未做（Wave 1 的 3 名新玩家复述与手感、是否愿意再来一轮）；低负载四场景+冷启动性能整轮、iOS Safari 真机、10 分钟首局/冷启动 ≤2 s 仍未做。
+- 探针 D 为了在 0.9 s 死亡保持期内稳定读到短句，使用固定摆位夹具并直接让敌人起手（不是正常战斗 AI 逼近）；键鼠/事件/时间窗真实，但不用于声称难度或手感；红刀/箭/坠落/援兵等句由 `lessons.ts` 逻辑夹具覆盖。
+- `mountain-enemies` 的两项过期阈值（默认网格数、WP6 gzip 预算）未在本轮改阈值；预算门仍以封顶 1,048,576 B 与 Wave 1 gzip 增量 ≤8 kB 为准。
+- Wave 2「巡山网 P1 + 寨志 L1」未开工：按方案须等 Wave 1 验收 + 3 人试玩门后决定；`learned` 字段仍为空（Wave 1 不写入任何 id）。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
@@ -568,6 +605,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - 寨墙/木栅现在挡移动、近战与箭矢（门洞、内门与聚义厅北口放行）；局部绕行仍有上限，长崖绕不过去时敌人会放弃追击。
 - 派生招式只装在山地渲染器里；驿站模式仍用原素材的 8 段动画，四兵器多招不跨模式共享。弓在战斗层没有 `active` 帧（`windup` 结束直接进入 `recover` 并放箭），验收截图取的是放箭瞬间。
 - 山海图是 2D 静态底图（启动时生成一次），不显示敌人朝向，也不随清剿改底图；标记每帧重绘。
+- 玩法 Wave 1（`tempo` 读枪·滑步 / `learning` 死亡余韵复盘）默认关，需 `?tempo=1` / `?lessons=1` 或 `flags.set("tempo"|"learning", true)` 打开；只做了 T1/L2 两项，Wave 2 巡山网与寨志未开工；`learned` 字段预留但未写入；3 名新玩家试玩门、低负载性能整轮、iOS 真机待补。`mountain-enemies.mjs` 仍有 2 项 WP6 时代过期阈值（默认 259 网格 / gzip 预算 15 KB），已验证为 `41f2973` 即存在的历史项。
 
 ## 下一步（若继续）
 
