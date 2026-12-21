@@ -293,6 +293,8 @@ export type SaveData = Readonly<{
   hidden: readonly string[];
   shrine: Readonly<Record<string, number>>;
   ending: Ending | null;
+  /** learning（v3 加法字段）：已展示过的寨志/心得 id；Wave 1 只建字段不写入。 */
+  learned: readonly string[];
 }>;
 
 export type World = Readonly<{
@@ -322,12 +324,20 @@ export type World = Readonly<{
   enemiesEnabled: boolean;
   /** WP3/WP4：寨门门闩/侧路/锣手/援兵/逃散（feature flag）；关时寨门、铜锣、清寨与旧版一致。 */
   siegeEnabled: boolean;
+  /** tempo：读枪·滑步（Wave 1）；关时判定/表现与旧版一致。 */
+  tempoEnabled: boolean;
+  /** learning：死亡余韵复盘（Wave 1）；关时不发 deathLesson、不显示复盘。 */
+  learningEnabled: boolean;
+  /** 已展示/学过的 id（取档恢复；Wave 1 恒为空）。 */
+  learned: readonly string[];
   /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
   director: DirectorView;
   /** 寨门/铜锣/援兵只读快照（探针/测试用）。 */
   siege: SiegeView;
   setEnemiesEnabled(on: boolean): void;
   setSiegeEnabled(on: boolean): void;
+  setTempoEnabled(on: boolean): void;
+  setLearningEnabled(on: boolean): void;
   /** 玩家箭袋：当前可发箭数与上限（神龛「箭袋」升级抬高上限）。 */
   quiver: Readonly<{ count: number; cap: number }>;
   update(dt: number, control: Control): WorldEvent[];
@@ -476,6 +486,18 @@ function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 }
 
+/** 去重且只留非空字符串（learned 等加法字段用；未知 id 在 Wave 1 不参与判定）。 */
+function uniqueStrings(value: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const s of stringArray(value)) {
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
+
 /** 纯迁移：v2 旧档补默认字段，v3 校验；未知/损坏返回 null。 */
 export function migrateSave(raw: unknown): SaveData | null {
   if (!raw || typeof raw !== "object") return null;
@@ -508,6 +530,7 @@ export function migrateSave(raw: unknown): SaveData | null {
     hidden: stringArray(d.hidden),
     shrine,
     ending,
+    learned: uniqueStrings(d.learned),
   };
 }
 
@@ -532,6 +555,8 @@ export function createWorld(
   secretsEnabled: boolean = flags.secrets,
   enemiesEnabled: boolean = flags.enemies,
   siegeEnabled: boolean = flags.siege,
+  tempoEnabled: boolean = flags.tempo,
+  learningEnabled: boolean = flags.learning,
 ): World {
   const camps: Camp[] = CAMPS.map((camp) => ({
     ...camp,
@@ -703,6 +728,9 @@ export function createWorld(
     secretsEnabled,
     enemiesEnabled,
     siegeEnabled,
+    tempoEnabled,
+    learningEnabled,
+    learned: uniqueStrings(save?.learned ?? []),
     quiver: quiverCap,
     shrineInside: new Set<string>(),
     ringerChannel: 0,
@@ -713,6 +741,7 @@ export function createWorld(
     stealthHintShown: false,
   };
   (terrain as CombatWorld & { gongs?: readonly Gong[] }).gongs = gongs;
+  (terrain as { tempo?: boolean }).tempo = tempoEnabled;
 
   // 体力耗尽/撞墙/上岸的提示做节流，避免贴着墙走时每帧弹一条。
   let lastFeedbackAt = -99;
@@ -859,6 +888,15 @@ export function createWorld(
     },
     get siegeEnabled() {
       return state.siegeEnabled;
+    },
+    get tempoEnabled() {
+      return state.tempoEnabled;
+    },
+    get learningEnabled() {
+      return state.learningEnabled;
+    },
+    get learned() {
+      return state.learned;
     },
     get siege() {
       const ringer = enemies.find((e) => e.kind === "gong-ringer" && e.id.startsWith("stockade-")) ?? null;
@@ -1446,6 +1484,15 @@ export function createWorld(
       state.arrows.length = 0;
       state.engaged = null;
     },
+    setTempoEnabled(on) {
+      if (state.tempoEnabled === on) return;
+      state.tempoEnabled = on;
+      // 运行时切换只改判定开关；不重填敌人、不清 learned、不消费随机。
+      (terrain as { tempo?: boolean }).tempo = on;
+    },
+    setLearningEnabled(on) {
+      state.learningEnabled = on;
+    },
     upgradeShrine(id, stat) {
       const secret = secretById(id);
       if (!secret || secret.kind !== "shrine") return false;
@@ -1543,6 +1590,7 @@ export function createWorld(
         hidden: state.hidden,
         shrine: state.shrine,
         ending: state.ending,
+        learned: [...state.learned],
       };
       try {
         localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -1594,6 +1642,7 @@ export function createWorld(
       state.fragments.length = 0;
       state.notes.length = 0;
       state.hidden.length = 0;
+      state.learned.length = 0;
       for (const key of Object.keys(state.shrine)) delete state.shrine[key];
       state.ending = null;
       state.shrineInside.clear();

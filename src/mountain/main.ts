@@ -750,9 +750,12 @@ function manualSave() {
   }
 }
 
+const eventHistory: WorldEvent[] = [];
 function handle(events: readonly WorldEvent[]) {
   audio.handle(events);
   for (const event of events) {
+    eventHistory.push(event);
+    if (eventHistory.length > 120) eventHistory.shift();
     if (renderer) {
       if (event.kind === "swing") renderer.feedback({ kind: "swing" });
       if (event.kind === "hit") {
@@ -1002,6 +1005,8 @@ async function boot() {
   world.setSecretsEnabled(flags.secrets);
   world.setEnemiesEnabled(flags.enemies);
   world.setSiegeEnabled(flags.siege);
+  world.setTempoEnabled(flags.tempo);
+  world.setLearningEnabled(flags.learning);
   syncSecretsUi();
   applyEasy();
   mark("world-done");
@@ -1120,6 +1125,8 @@ Object.assign(window, {
           world.setSecretsEnabled(flags.secrets);
           world.setEnemiesEnabled(flags.enemies);
           world.setSiegeEnabled(flags.siege);
+          world.setTempoEnabled(flags.tempo);
+          world.setLearningEnabled(flags.learning);
         }
         renderer?.setWeatherEnabled(flags.weather);
         syncSecretsUi();
@@ -1159,6 +1166,11 @@ Object.assign(window, {
     siege: {
       get enabled() { return !!world && world.siegeEnabled; },
       get state() { return world ? world.siege : null; },
+    },
+    /** 只读事件历史（最近 120 条）：探针断言 sidestep/deathLesson 是否发出、默认关是否零发出。 */
+    events: {
+      get all() { return eventHistory.slice(); },
+      clear() { eventHistory.length = 0; },
     },
     /** WP8 验收用：手动触发一次水墨转场（与清寨/结局走同一个函数）。 */
     fx: {

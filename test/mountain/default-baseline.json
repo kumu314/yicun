@@ -8,6 +8,7 @@
     "fragments",
     "hidden",
     "hp",
+    "learned",
     "notes",
     "playSeconds",
     "shrine",
@@ -16,8 +17,8 @@
     "x",
     "z"
   ],
-  "savedHash": "89f2f746517f88066ecac768f67081ffaa2398b1c25257070cbc6e95c89af14b",
-  "migratedHash": "04bc4ec4a09457001f286120039f8aedb50cf1ea98a69114f4af9f1ac5224b5f",
+  "savedHash": "be714716a112c229ec05bf372dae0586662b74ef4273bb64c4b836c668edcce7",
+  "migratedHash": "5fa94a7cc886f3eff3b32c7a49c486a20810cd86a3142ebeda49e4315271babf",
   "eventCounts": {
     "swing": 7,
     "weapon": 3,
@@ -51,5 +52,6 @@
     "raw": 3775820,
     "gzip6": 959037,
     "sha256": "8f0d3be1ab1115cd5db5bca915f3270b58a9fa9043450ee1c2bc1358bc0a31a1"
-  }
+  },
+  "schemaUpdatedAt": "2026-12-21T17:27:16.538Z"
 }

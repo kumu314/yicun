@@ -2314,6 +2314,70 @@ test("siege PROBE：墙上弓手固定高处放冷箭，潜行中不反应，默
   assert.equal(w.siege.posted.shots, 0);
 });
 
+console.log("玩法骨架（tempo/learning）");
+
+test("玩法 flag 骨架：默认关、运行时开关不重填敌人、learned 存档往返/清洗/重置", () => {
+  const off = createWorld(null);
+  assert.equal(off.tempoEnabled, false);
+  assert.equal(off.learningEnabled, false);
+  assert.deepEqual(off.learned, []);
+  assert.equal(off.world.tempo, false);
+  const same = createWorld(null, false, false, false, false, false);
+  assert.equal(same.tempoEnabled, false);
+  assert.equal(same.learningEnabled, false);
+
+  const on = createWorld(null, false, false, false, true, true);
+  assert.equal(on.tempoEnabled, true);
+  assert.equal(on.learningEnabled, true);
+  assert.equal(on.world.tempo, true);
+  // 运行时开关：不重填敌人（元素引用/顺序不变）、不清 learned、不消费随机。
+  const enemiesBefore = on.enemies.slice();
+  const rngBefore = on.enemies.map((e) => e.rngState);
+  on.learned.push("kept-id");
+  on.setTempoEnabled(false);
+  on.setLearningEnabled(false);
+  assert.equal(on.world.tempo, false);
+  assert.equal(on.enemies.length, enemiesBefore.length);
+  assert.ok(on.enemies.every((e, i) => e === enemiesBefore[i]));
+  assert.deepEqual(on.enemies.map((e) => e.rngState), rngBefore);
+  assert.deepEqual(on.learned, ["kept-id"]);
+  on.setTempoEnabled(true);
+  assert.equal(on.world.tempo, true);
+  on.setLearningEnabled(true);
+  assert.equal(on.learningEnabled, true);
+
+  // 迁移：v2 无 learned → []；v3 里非字符串/空串/重复被清洗。
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const v2 = migrateSave({ version: 2, x: 3, z: 170, hp: 80, weapon: "spear", cleared: [], checkpoint: { x: 3, z: 170 } });
+  assert.deepEqual(v2?.learned, []);
+  const v3 = migrateSave({ version: 3, x: 3, z: 170, hp: 80, weapon: "sword", cleared: [], checkpoint: { x: 3, z: 170 }, learned: ["a", "a", "", 3, "b"] });
+  assert.deepEqual(v3?.learned, ["a", "b"]);
+
+  // 存档往返：learned 写入，读档恢复；respawn 保留；reset 清空内存与存储。
+  const w = createWorld(v3, false, false, false, false, true);
+  assert.deepEqual(w.learned, ["a", "b"]);
+  w.player.body.x = 10;
+  w.player.body.z = 180;
+  w.player.body.y = heightAt(10, 180);
+  assert.equal(w.save(), true);
+  const raw = JSON.parse(store.get(SAVE_KEY));
+  assert.deepEqual(raw.learned, ["a", "b"]);
+  const loaded = createWorld(migrateSave(raw), false, false, false, false, true);
+  assert.deepEqual(loaded.learned, ["a", "b"]);
+  loaded.respawn();
+  assert.deepEqual(loaded.learned, ["a", "b"], "respawn 保留 learned");
+  loaded.reset();
+  assert.deepEqual(loaded.learned, [], "reset 清空 learned");
+  const rawAfter = JSON.parse(store.get(SAVE_KEY) ?? "null");
+  assert.equal(rawAfter, null);
+  delete globalThis.localStorage;
+});
+
 console.log("");
 
 if (failures.length) {

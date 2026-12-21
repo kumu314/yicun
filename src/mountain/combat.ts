@@ -123,6 +123,8 @@ export type CombatWorld = TerrainWorld &
     blocksSight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean;
     /** 可被箭射落的铜锣目标（WP3）。 */
     gongs?: readonly Readonly<{ campId: string; x: number; y: number; z: number; r: number }>[];
+    /** 读枪·滑步开关（tempo）：缺省/undefined 等价于关，不能靠「有 slopeAt」推断开启。 */
+    tempo?: boolean;
   }>;
 
 export type CombatEvent =
