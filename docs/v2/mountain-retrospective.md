@@ -19,6 +19,7 @@
 | WP7 | 可关天气：松林雾/山顶雪，低档可见、近身不遮起手 | `mountain-weather` 19 项、`logic` 64/64、§5.10 |
 | WP8 | 字体/配乐/转场：OFL 32 字子集、六态程序化配乐、水墨转场 | `mountain-polish` 15 项、`logic` 65/65、§5.11 |
 | 行者建模 | 收窄肩袖/下颌、鞋头鞋跟、裙摆褶皱、硬边法线；GLB 779 kB | `mountain-character` 6 机位、`moves/cg/check/campaign`、§5.12 |
+| 二轮打磨 | 青瓦屋面+瓦当檐口、冷峻调色/7 层松/组合岩、四兵器离线重建、人物手部+后发；GLB 802 kB、arms 88 kB、gzip 953,618 B | `mountain-cg` 9 机位、`mountain-character` 6+4 机位、`logic` 65/65、§5.13 |
 | 未完成 | 0.3 iOS Safari 真机阻塞；0.2 桌面性能仍缺低负载整轮干净读数；WP6–WP8 试玩/10 分钟首局/冷启动门待补 | 文档已如实标注 |
 
 **结论一句话**：质量门能挡住“看起来在跑”的假完成，但性能读数必须和机器负载、页面可见性、探针仪器一起解释，否则会被 1 Hz 假帧和共享机噪声带偏。
@@ -285,6 +286,17 @@ adb shell am start -a android.intent.action.VIEW `
 - 材质只调 PBR 粗糙度/金属度，不引贴图：皮肤/头发/皮革/黄铜分层，低多边形也能少一点塑料感。
 - 每次改模型都跑 `mountain-moves`（骨骼/挂点/16 招）、`mountain-check`（259 网格基线）、`mountain-campaign`（全山通关），再跑 `mountain-character` 六机位留证。
 
+### 5.13 环境/建筑/兵器/人物二轮打磨类
+
+- 「全换更高级材料」不如「按等级分层」：主建筑（寨门/内门/聚义厅/望楼/角楼）换青瓦 + 瓦当檐口，营房/仓库/茅屋保留茅草，截图里主次和层次立刻出来；同一个 `M.thatch` 一把梭会糊成一片。
+- 新材质只加 `*Canvas()` + `lazyMat` 一条 getter（`M.tile`），画布加载零构建体积成本，gzip 增量主要来自 canvas 代码的几 kB，比换 GLB 便宜两个量级。
+- 调暗写实色调要成套改：草地/岩石/雪/泥/岸/天空渐变/远山/水色/雾基线 + 太阳方向/强度/色温/半球光/云自发光一起调，漏掉 `weather.ts` 的 `CLEAR_FOG` 就会出现开关天气时雾色跳变。
+- 离线 GLB 生成器（numpy，无 Blender）是本项目扩兵器/人物的通用路子：`scripts/build-arms-offline.py` 导出 48 部件 / 10 材质四兵器；`arms.glb` 的 gzip 成本约等于裸字节增量，扩模型前先看封顶余量（本轮结束余量 94,958 B）。
+- 人物特写要查「背面」：后脑覆发是看 `char-head.png`（镜头实际对着后脑）才发现露肤的；头发这类贴颅曲面用 `grid` 按角向铺行（104°–256°）比再套一个球壳更好贴。
+- 兵器验收要单独出特写机位并按 1–4 键逐把切枪：`mountain-character.mjs` 的 `weapons` 机位最初放在 4 视角距 3.9 m，实拍枪叶出画；退到 5.6 m 并把目标点右移/上移（`target.x=0.35`）后剑格/红缨/鞭梢/反曲弓都能完整入画。特写出画先调机位，别误判成模型问题。
+- `mountain-moves` 在共享机高负载下会因「mouse.down 等待期间低帧率自动接下一招」偶发 `0>2>3>0`；这是探针输入时序抖动，先看日志 names 是否错位（真回归会是招式名/动作错），复跑一次可分辨，别把它当招式表坏了。
+- 暗调后要看实机 `cg-*.png` 而不是只信方差阈值：方差 >2 只证明画面不是纯色，亮度/可读性靠人眼看图确认。
+
 ## 六、可复用命令
 
 ### 桌面 G0
@@ -350,13 +362,18 @@ node scripts/mountain-polish.mjs http://127.0.0.1:5392
 # 字体：src/mountain/fonts/MaShanZheng-subset.woff2（OFL，32 字，内联进单文件）
 ```
 
-### 行者建模重建/验收
+### 行者建模/兵器重建与验收
 
 ```powershell
 python scripts/build-traveller-offline.py --base public/assets/v2/traveller-base.glb --script art/traveller_model.py --output public/assets/v2/traveller.glb
+python scripts/build-arms-offline.py
+# 或指定导出路径：python scripts/build-arms-offline.py D:/opencode_temp/arms-polish.glb 然后拷回 public/assets/v2/arms.glb
+npm run build
 $env:MOUNTAIN_HEADED="1"
 node scripts/mountain-character.mjs http://127.0.0.1:5392
-# 报告：D:/opencode_temp/shots/mountain-character-report.json；截图 char-*.png
+# 报告：D:/opencode_temp/shots/mountain-character-report.json；截图 char-*.png（6 机位）+ weapon-*.png（四兵器特写）
+node scripts/mountain-cg.mjs http://127.0.0.1:5392
+# 报告：D:/opencode_temp/shots/mountain-cg-report.json；截图 cg-*.png（9 机位）
 ```
 
 ### Android 真机

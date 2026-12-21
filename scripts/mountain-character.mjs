@@ -79,6 +79,24 @@ try {
   }
   await page.evaluate(() => window.__mountain.renderer.debugCamera(null));
   report.verdict.checks.sixViews = Object.keys(report.screenshots).length === 6;
+
+  // 四兵器近景：真实按 1–4 切换，镜头从角色右前方看挂点与兵器。
+  report.weapons = {};
+  for (const [key, name] of [["1", "sword"], ["2", "spear"], ["3", "whip"], ["4", "bow"]]) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(280);
+    await page.evaluate(() => window.__mountain.renderer.debugCamera(
+      { x: -3.3, y: 6.2, z: 191.8 },
+      { x: 0.35, y: 6.15, z: 196 },
+    ));
+    await page.waitForTimeout(350);
+    const path = `${outDir}/weapon-${name}.png`;
+    await page.screenshot({ path });
+    const bytes = readFileSync(path);
+    report.weapons[name] = { path, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+  }
+  await page.evaluate(() => window.__mountain.renderer.debugCamera(null));
+  report.verdict.checks.fourWeapons = Object.keys(report.weapons).length === 4;
   report.verdict.checks.gzipWithinCap = !!build && build.gzipLevel6Bytes <= 1024 * 1024;
 } catch (e) {
   report.error = String(e?.stack ?? e?.message ?? e);

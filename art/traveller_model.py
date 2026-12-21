@@ -205,26 +205,39 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
             (x * .291, .196, 1.032, .039, .041),
             (x * .290, .207, 1.032, .038, .040),
         ], seam, fore, 18, False)
-        # Relaxed fist around the weapon socket.
+        # Relaxed fist around the weapon socket: broader palm, knuckle ridge, jointed fingers.
         loft("palm " + tag, [
-            (x * .288, .230, 1.062, .025, .025),
-            (x * .288, .240, 1.045, .038, .036),
-            (x * .288, .244, 1.018, .039, .036),
-            (x * .288, .238, 1.000, .029, .027),
-            (x * .288, .230, .992, .018, .018),
+            (x * .288, .226, 1.064, .024, .024),
+            (x * .288, .238, 1.046, .038, .034),
+            (x * .288, .245, 1.020, .041, .037),
+            (x * .288, .240, 1.000, .033, .030),
+            (x * .288, .230, .991, .018, .018),
         ], skin_tone, hand, 20)
+        stroke("knuckle ridge " + tag, [
+            (x * .254, .246, 1.026, .008, .007),
+            (x * .274, .252, 1.030, .010, .009),
+            (x * .298, .253, 1.031, .010, .009),
+            (x * .322, .247, 1.026, .008, .007),
+        ], skin_tone, hand, 12)
         for j in range(4):
-            off = (j - 1.5) * .010
+            off = (j - 1.5) * .011
+            long = .004 if j in (1, 2) else 0.0
             stroke("curled finger " + tag + str(j), [
-                (x * (.288 + off), .252, 1.024, .009, .009),
-                (x * (.290 + off), .258, 1.006, .009, .009),
-                (x * (.286 + off), .254, .994, .007, .007),
-                (x * (.284 + off), .244, .997, .005, .006),
+                (x * (.288 + off), .252, 1.028, .0085, .0085),
+                (x * (.288 + off), .262, 1.018 + long, .0102, .0096),
+                (x * (.290 + off), .265, 1.004, .0092, .0090),
+                (x * (.286 + off), .259, .992, .0076, .0076),
+                (x * (.284 + off), .247, .994, .0050, .0055),
             ], skin_tone, hand, 10)
+        stroke("thumb base " + tag, [
+            (x * .266, .228, 1.052, .016, .016),
+            (x * .258, .240, 1.044, .015, .015),
+        ], skin_tone, hand, 12)
         stroke("thumb " + tag, [
-            (x * .262, .238, 1.044, .014, .014),
-            (x * .254, .252, 1.034, .012, .012),
-            (x * .262, .264, 1.022, .008, .009),
+            (x * .258, .240, 1.044, .013, .013),
+            (x * .252, .254, 1.036, .012, .012),
+            (x * .258, .267, 1.026, .010, .010),
+            (x * .266, .270, 1.018, .007, .008),
         ], skin_tone, hand, 12)
 
     # -------------------------------------------------------------------- skirt
@@ -462,6 +475,18 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
             loop.append((w * math.sin(a), (front if math.cos(a) > 0 else back) * math.cos(a) - .002, z))
         hair_loops.append(loop)
     shell("swept hair cap", hair_loops, hair, "head")
+    # Back hair: wraps the rear of the skull from the headband down to the nape.
+    back_rows = []
+    for z, w, back in ((1.528, .101, .109), (1.502, .097, .106), (1.472, .095, .103),
+                       (1.442, .093, .099), (1.408, .089, .092), (1.376, .082, .084),
+                       (1.348, .073, .075), (1.326, .056, .064), (1.312, .040, .050)):
+        row = []
+        for i in range(15):
+            a = math.radians(104 + 152 * i / 14)
+            wobble = .003 * math.sin(i * 1.7 + z * 40)
+            row.append((w * math.sin(a), (back + wobble) * math.cos(a) - .002, z))
+        back_rows.append(row)
+    grid("back hair", back_rows, hair, "head")
     for s in (-1, 1):
         stroke("temple lock " + str(s), [(s * .090, .028, 1.506, .012, .006),
             (s * .094, .036, 1.472, .010, .005), (s * .091, .042, 1.442, .007, .004),

@@ -97,13 +97,13 @@ function makeCanvas(w: number, h = w) {
 // 地形配色与分块网格
 // ——————————————————————————————————————————————————————————————
 
-const GRASS_DEEP = [0.17, 0.3, 0.14];
-const GRASS = [0.34, 0.47, 0.22];
-const GRASS_DRY = [0.58, 0.52, 0.29];
-const ROCK = [0.42, 0.4, 0.36];
-const SNOW = [0.84, 0.87, 0.91];
-const DIRT = [0.45, 0.36, 0.25];
-const SHORE = [0.5, 0.46, 0.35];
+const GRASS_DEEP = [0.08, 0.15, 0.1];
+const GRASS = [0.2, 0.29, 0.16];
+const GRASS_DRY = [0.4, 0.36, 0.22];
+const ROCK = [0.3, 0.29, 0.27];
+const SNOW = [0.78, 0.82, 0.86];
+const DIRT = [0.3, 0.24, 0.18];
+const SHORE = [0.36, 0.34, 0.27];
 
 function terrainColor(x: number, z: number) {
   const h = heightAt(x, z);
@@ -346,33 +346,33 @@ function pineCanopyTemplate(scene: Scene, mat: StandardMaterial) {
   const uvs: number[] = [];
   const indices: number[] = [];
   const r = rng(4242);
-  const base = [0.34, 0.47, 0.28];
-  const tiers = 6;
+  const base = [0.21, 0.34, 0.24];
+  const tiers = 7;
   for (let t = 0; t < tiers; t++) {
     const f = t / (tiers - 1);
-    const cy = 1.12 + t * 0.8 + (r() - 0.5) * 0.12;
-    const radius = (1.68 - f * 1.3) * (0.92 + r() * 0.18);
-    const height = 1.58 - f * 0.42;
-    const sides = 9;
-    const ox = (r() - 0.5) * 0.14;
-    const oz = (r() - 0.5) * 0.14;
+    const cy = 1.08 + t * 0.7 + (r() - 0.5) * 0.12;
+    const radius = (1.8 - f * 1.42) * (0.9 + r() * 0.2);
+    const height = 1.5 - f * 0.4;
+    const sides = 10;
+    const ox = (r() - 0.5) * 0.22;
+    const oz = (r() - 0.5) * 0.22;
     const apex = positions.length / 3;
     positions.push(ox, cy + height, oz);
     uvs.push(0.5, 0.95);
-    colors.push(base[0] * (1.08 + f * 0.2), base[1] * (1.1 + f * 0.16), base[2] * 1.06, 1);
+    colors.push(base[0] * (1.06 + f * 0.24), base[1] * (1.08 + f * 0.2), base[2] * 1.04, 1);
     const ring = positions.length / 3;
     const twist = r() * Math.PI * 2;
     for (let i = 0; i < sides; i++) {
-      const a = twist + (i / sides) * Math.PI * 2 + (r() - 0.5) * 0.16;
-      const rr = radius * (0.76 + 0.36 * r());
-      const droop = (i % 2 === 0 ? -0.04 : -0.26) + (r() - 0.5) * 0.08;
+      const a = twist + (i / sides) * Math.PI * 2 + (r() - 0.5) * 0.2;
+      const rr = radius * (0.68 + 0.44 * r());
+      const droop = (i % 2 === 0 ? -0.03 : -0.3) + (r() - 0.5) * 0.1;
       positions.push(ox + Math.cos(a) * rr, cy + droop, oz + Math.sin(a) * rr);
       uvs.push((i / sides) * 2.6, 0.08);
-      const shade = 0.52 + r() * 0.26;
+      const shade = 0.46 + r() * 0.3;
       colors.push(
-        base[0] * shade * (1 + f * 0.26),
-        base[1] * shade * (1 + f * 0.2),
-        base[2] * shade * (1 + f * 0.05),
+        base[0] * shade * (1 + f * 0.3),
+        base[1] * shade * (1 + f * 0.24),
+        base[2] * shade * (1 + f * 0.06),
         1,
       );
     }
@@ -424,40 +424,56 @@ function pineTrunkTemplate(scene: Scene, mat: StandardMaterial) {
 }
 
 function rockTemplate(scene: Scene, mat: StandardMaterial) {
-  const mesh = CreateIcoSphere("rock-tpl", { radius: 0.8, subdivisions: 2, flat: false }, scene);
-  const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
-  if (pos) {
-    for (let i = 0; i < pos.length; i += 3) {
-      const x = pos[i];
-      const y = pos[i + 1];
-      const z = pos[i + 2];
-      const h1 = hash2(Math.round(x * 37 + z * 11), Math.round(y * 29 - z * 7), 91);
-      const h2 = hash2(Math.round(y * 31 + x * 13), Math.round(z * 23 + x * 5), 97);
-      const k = 0.72 + h1 * 0.46;
-      let ny = y * k * 0.78;
-      // 底部压平，避免尖底悬空。
-      if (ny < -0.34) ny = -0.34 + (ny + 0.34) * 0.25;
-      pos[i] = x * k * (0.85 + h2 * 0.25);
-      pos[i + 1] = ny + 0.08;
-      pos[i + 2] = z * k * (0.85 + h1 * 0.18);
+  // 一块主岩 + 两块伴生小岩合成一个模板：平直着色出棱面，比单独的圆球更像山石。
+  const parts: Mesh[] = [];
+  const r = rng(9191);
+  for (let part = 0; part < 3; part++) {
+    const m = CreateIcoSphere(`rock-part-${part}`, {
+      radius: part === 0 ? 0.78 : 0.34 + r() * 0.2,
+      subdivisions: part === 0 ? 2 : 1,
+      flat: true,
+    }, scene);
+    if (part > 0) {
+      m.position.set((r() - 0.5) * 1.15, (r() - 0.5) * 0.22, (r() - 0.5) * 1.05);
     }
-    mesh.setVerticesData(VertexBuffer.PositionKind, pos);
-    const indices = mesh.getIndices();
-    if (indices) {
-      const normals: number[] = [];
-      VertexData.ComputeNormals(pos, indices, normals);
-      mesh.setVerticesData(VertexBuffer.NormalKind, normals);
-      mesh.updateVerticesData(VertexBuffer.NormalKind, normals);
-    }
-    const uv = mesh.getVerticesData(VertexBuffer.UVKind);
-    if (uv) {
-      for (let i = 0; i < uv.length; i += 2) {
-        uv[i] *= 1.6;
-        uv[i + 1] *= 1.2;
+    const pos = m.getVerticesData(VertexBuffer.PositionKind);
+    if (pos) {
+      for (let i = 0; i < pos.length; i += 3) {
+        const x = pos[i];
+        const y = pos[i + 1];
+        const z = pos[i + 2];
+        const h1 = hash2(Math.round(x * 37 + z * 11) + part * 131, Math.round(y * 29 - z * 7), 91 + part * 7);
+        const h2 = hash2(Math.round(y * 31 + x * 13) + part * 59, Math.round(z * 23 + x * 5), 97 + part * 11);
+        const k = 0.64 + h1 * 0.58;
+        let ny = y * k * 0.8;
+        // 底部压平，避免尖底悬空。
+        if (ny < -0.32) ny = -0.32 + (ny + 0.32) * 0.22;
+        pos[i] = x * k * (0.82 + h2 * 0.34);
+        pos[i + 1] = ny + 0.08;
+        pos[i + 2] = z * k * (0.82 + h1 * 0.28);
       }
-      mesh.setVerticesData(VertexBuffer.UVKind, uv);
+      m.setVerticesData(VertexBuffer.PositionKind, pos);
+      const indices = m.getIndices();
+      if (indices) {
+        const normals: number[] = [];
+        VertexData.ComputeNormals(pos, indices, normals);
+        m.setVerticesData(VertexBuffer.NormalKind, normals);
+        m.updateVerticesData(VertexBuffer.NormalKind, normals);
+      }
+      const uv = m.getVerticesData(VertexBuffer.UVKind);
+      if (uv) {
+        for (let i = 0; i < uv.length; i += 2) {
+          uv[i] *= 1.7;
+          uv[i + 1] *= 1.3;
+        }
+        m.setVerticesData(VertexBuffer.UVKind, uv);
+      }
     }
+    parts.push(m);
   }
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
+  const mesh = merged ?? parts[0];
+  mesh.name = "rock-tpl";
   mesh.material = mat;
   mesh.isPickable = false;
   mesh.setEnabled(false);
@@ -584,26 +600,26 @@ function instances(scene: Scene, name: string, props: readonly Prop[], template:
 
 export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCamera, M: Materials, initial: QualityConfig): Environment {
   // —— 大气与雾 ——
-  scene.clearColor = new Color4(0.72, 0.78, 0.77, 1);
+  scene.clearColor = new Color4(0.12, 0.16, 0.18, 1);
   scene.fogMode = Scene.FOGMODE_LINEAR;
   scene.fogStart = CLEAR_FOG.start;
   scene.fogEnd = CLEAR_FOG.end;
   scene.fogColor = new Color3(CLEAR_FOG.color[0], CLEAR_FOG.color[1], CLEAR_FOG.color[2]);
-  scene.ambientColor = new Color3(0.27, 0.29, 0.27);
+  scene.ambientColor = new Color3(0.18, 0.2, 0.21);
 
-  // —— 灯光 ——（太阳在东南方，暖色斜照；天光偏冷补暗部）
-  const sunToDir = new Vector3(0.46, 0.7, 0.55).normalize();
+  // —— 灯光 ——（阴天黄昏：低角度暖阳、冷天光补暗部，压出影之刃式的冷峻层次）
+  const sunToDir = new Vector3(0.52, 0.44, 0.68).normalize();
   const lightDir = sunToDir.scale(-1);
   const sun = new DirectionalLight("sun", lightDir, scene);
   sun.position = sunToDir.scale(220);
-  sun.intensity = 2.3;
-  sun.diffuse = Color3.FromHexString("#ffe0b8");
-  sun.specular = Color3.FromHexString("#ffd4a4");
+  sun.intensity = 2.05;
+  sun.diffuse = Color3.FromHexString("#ffd0a0");
+  sun.specular = Color3.FromHexString("#ffc48a");
   const hemi = new HemisphericLight("sky", new Vector3(0.1, 1, 0.15), scene);
-  hemi.intensity = 0.92;
-  hemi.diffuse = Color3.FromHexString("#b6d2f2");
-  hemi.specular = Color3.FromHexString("#6e8ba6");
-  hemi.groundColor = Color3.FromHexString("#8a7e63");
+  hemi.intensity = 0.62;
+  hemi.diffuse = Color3.FromHexString("#9fb9d6");
+  hemi.specular = Color3.FromHexString("#5e748c");
+  hemi.groundColor = Color3.FromHexString("#4a4338");
 
   // —— 级联阴影（只让建筑与人物投影；低档完全不建，省下阴影着色器与一遍渲染） ——
   let csm: CascadedShadowGenerator | null = null;
@@ -642,13 +658,13 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   {
     const ctx = skyTex.getContext() as unknown as CanvasRenderingContext2D;
     const g = ctx.createLinearGradient(0, 0, 0, 512);
-    g.addColorStop(0, "#27578a");
-    g.addColorStop(0.26, "#4f82ad");
-    g.addColorStop(0.44, "#88adb9");
-    g.addColorStop(0.585, "#c6cfc2");
-    g.addColorStop(0.7, "#edd0a8");
-    g.addColorStop(0.84, "#d9bb92");
-    g.addColorStop(1, "#b9a584");
+    g.addColorStop(0, "#152536");
+    g.addColorStop(0.26, "#2f4658");
+    g.addColorStop(0.44, "#5f7680");
+    g.addColorStop(0.585, "#a9a795");
+    g.addColorStop(0.7, "#d8b38a");
+    g.addColorStop(0.84, "#8c7563");
+    g.addColorStop(1, "#4f4a44");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 8, 512);
     skyTex.update(false);
@@ -697,7 +713,7 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     const mat = new StandardMaterial(`cloud-mat-${ci}`, scene);
     mat.disableLighting = true;
     mat.emissiveTexture = tex;
-    mat.emissiveColor = new Color3(0.98, 0.95, 0.9);
+    mat.emissiveColor = new Color3(0.72, 0.7, 0.68);
     mat.diffuseColor = Color3.Black();
     mat.specularColor = Color3.Black();
     mat.opacityTexture = tex;
@@ -724,9 +740,9 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
 
   // —— 三层远山剪影（每层一圈，山顶接近天空时带雪色，底部融入雾霭） ——
   const RIDGES = [
-    { radius: 520, minH: 62, maxH: 148, top: [0.33, 0.47, 0.45], bottom: [0.7, 0.78, 0.75], snow: 0, seed: 0.7 },
-    { radius: 660, minH: 118, maxH: 232, top: [0.48, 0.6, 0.64], bottom: [0.76, 0.82, 0.8], snow: 0.15, seed: 2.3 },
-    { radius: 800, minH: 180, maxH: 330, top: [0.64, 0.73, 0.79], bottom: [0.8, 0.85, 0.84], snow: 0.55, seed: 4.1 },
+    { radius: 520, minH: 62, maxH: 148, top: [0.18, 0.28, 0.29], bottom: [0.46, 0.55, 0.54], snow: 0, seed: 0.7 },
+    { radius: 660, minH: 118, maxH: 232, top: [0.28, 0.38, 0.44], bottom: [0.52, 0.6, 0.6], snow: 0.15, seed: 2.3 },
+    { radius: 800, minH: 180, maxH: 330, top: [0.42, 0.52, 0.6], bottom: [0.58, 0.65, 0.66], snow: 0.55, seed: 4.1 },
   ];
   RIDGES.forEach((ridge, li) => {
     const seg = 168;
@@ -808,8 +824,8 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     const uvs: number[] = [];
     const indices: number[] = [];
     const cache = new Map<string, number>();
-    const shallow = [0.52, 0.8, 0.78];
-    const deep = [0.11, 0.36, 0.46];
+    const shallow = [0.24, 0.42, 0.42];
+    const deep = [0.04, 0.15, 0.21];
     const vertex = (x: number, z: number) => {
       const key = `${Math.round((x - x0) / step)}:${Math.round((z - z0) / step)}`;
       const hit = cache.get(key);

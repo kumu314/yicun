@@ -29,7 +29,7 @@ export type WeatherState = Readonly<{
 }>;
 
 /** 与 environment.ts 的初始雾一致：晴天/无天气时的基线。 */
-export const CLEAR_FOG = { start: 95, end: 490, color: [0.765, 0.812, 0.784] as const };
+export const CLEAR_FOG = { start: 95, end: 490, color: [0.6, 0.66, 0.65] as const };
 export const CLEAR_WEATHER: WeatherState = {
   zone: "clear",
   fogStart: CLEAR_FOG.start,

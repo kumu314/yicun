@@ -474,6 +474,80 @@ function thatchCanvas() {
   return c;
 }
 
+/** 青瓦：底下一层板瓦凹槽，上面骑缝压一列筒瓦，隔行错半格，瓦面有冷灰变化与青苔。 */
+function tileCanvas() {
+  const size = 512;
+  const c = makeCanvas(size);
+  const ctx = c.getContext("2d")!;
+  const r = rng(733);
+  ctx.fillStyle = "#1c2123";
+  ctx.fillRect(0, 0, size, size);
+  const cols = 12;
+  const rows = 8;
+  const colW = size / cols;
+  const rowH = size / rows;
+  const palette = ["#4f585a", "#596366", "#454e51", "#616b6c", "#3e4749", "#525c5e"];
+  // 板瓦凹槽。
+  for (let row = -1; row <= rows; row++) {
+    const y0 = row * rowH;
+    const shift = row % 2 === 0 ? 0 : colW * 0.5;
+    for (let col = -1; col <= cols; col++) {
+      const x0 = col * colW + shift;
+      const g = ctx.createLinearGradient(x0, 0, x0 + colW, 0);
+      g.addColorStop(0, "#1e2426");
+      g.addColorStop(0.5, "#363f42");
+      g.addColorStop(1, "#1e2426");
+      ctx.fillStyle = g;
+      ctx.fillRect(x0, y0, colW, rowH);
+      if (r() > 0.45) {
+        ctx.fillStyle = `rgba(${r() > 0.74 ? "104,118,92" : "164,170,156"},${0.03 + r() * 0.055})`;
+        ctx.fillRect(x0, y0, colW, rowH);
+      }
+    }
+  }
+  // 筒瓦凸棱。
+  for (let row = -1; row <= rows; row++) {
+    const y0 = row * rowH;
+    const shift = row % 2 === 0 ? 0 : colW * 0.5;
+    for (let col = -1; col <= cols; col++) {
+      const cx = col * colW + shift;
+      const hw = colW * 0.3;
+      const [R, G, B] = hexToRgb(palette[Math.floor(r() * palette.length)]);
+      const j = 0.9 + r() * 0.2;
+      const shade = (k: number) => `rgb(${Math.min(255, Math.round(R * j * k))},${Math.min(255, Math.round(G * j * k))},${Math.min(255, Math.round(B * j * k))})`;
+      const g = ctx.createLinearGradient(cx - hw, 0, cx + hw, 0);
+      g.addColorStop(0, "rgba(12,16,17,0.96)");
+      g.addColorStop(0.18, shade(0.62));
+      g.addColorStop(0.42, shade(1.28));
+      g.addColorStop(0.62, shade(1.06));
+      g.addColorStop(0.86, shade(0.56));
+      g.addColorStop(1, "rgba(10,14,15,0.96)");
+      ctx.fillStyle = g;
+      ctx.fillRect(cx - hw, y0, hw * 2, rowH);
+      // 上下搭接：上沿压暗、下沿留亮唇。
+      ctx.fillStyle = "rgba(8,11,12,0.74)";
+      ctx.fillRect(cx - hw, y0, hw * 2, rowH * 0.17);
+      ctx.fillStyle = "rgba(214,224,214,0.22)";
+      ctx.fillRect(cx - hw * 0.72, y0 + rowH * 0.18, hw * 1.44, 3);
+      ctx.fillStyle = "rgba(232,238,230,0.1)";
+      ctx.fillRect(cx - hw * 0.16, y0 + rowH * 0.22, 2.5, rowH * 0.72);
+    }
+  }
+  // 青苔、积尘与雨痕。
+  for (let i = 0; i < 44; i++) {
+    ctx.fillStyle = r() > 0.55 ? `rgba(84,100,66,${0.05 + r() * 0.085})` : `rgba(16,20,22,${0.05 + r() * 0.08})`;
+    ctx.beginPath();
+    ctx.ellipse(r() * size, r() * size, 4 + r() * 17, 2 + r() * 7, r() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 22; i++) {
+    ctx.fillStyle = `rgba(14,18,20,${0.04 + r() * 0.06})`;
+    ctx.fillRect(r() * size, r() * size * 0.5, 2 + r() * 5, 80 + r() * 220);
+  }
+  grainOverlay(ctx, size, fbm(size, 8, 4, 733), 0.36, 0);
+  return c;
+}
+
 function plasterCanvas() {
   const size = 256;
   const c = makeCanvas(size);
@@ -1193,6 +1267,12 @@ export function createMaterials(scene: Scene) {
       return lazyMat("thatch", () => {
         const c = thatchCanvas();
         return std("thatch", { map: c, normal: c, normalStrength: 1.6, specular: [0.04, 0.04, 0.03], power: 8, backFace: true });
+      });
+    },
+    get tile() {
+      return lazyMat("tile", () => {
+        const c = tileCanvas();
+        return std("tile", { map: c, normal: c, normalStrength: 2.4, normalSize: 128, specular: [0.09, 0.1, 0.105], power: 30 });
       });
     },
     get plaster() {

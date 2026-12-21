@@ -540,27 +540,27 @@ export function createArchitecture(
         const depth = row === 0 ? 0.92 : 1.05;
         const tMid = row === 0 ? 0.38 : 1.16;
         const tilt = sz * (0.46 + row * 0.1);
-        boxAt(M.thatch, roofHalfW * 2, 0.2, depth, o.x, ridgeY - tMid * Math.tan(0.5) - 0.08 * row, o.gateZ + sz * tMid, tilt, 0, 0, 1.5);
+        boxAt(M.tile, roofHalfW * 2, 0.2, depth, o.x, ridgeY - tMid * Math.tan(0.5) - 0.08 * row, o.gateZ + sz * tMid, tilt, 0, 0, 1.5);
       }
       // 椽子。
       for (let k = -3; k <= 3; k++) {
         const rx = o.x + k * (gatePost / 2.1);
         beam(M.pale, rx, ridgeY - 0.02, o.gateZ + sz * 0.08, rx, ridgeY - 1.95, o.gateZ + sz * 1.82, 0.075, 0.09);
       }
-      // 檐口草穗。
-      for (let k = 0; k < 15; k++) {
-        const fx = o.x - roofHalfW + 0.4 + (k / 14) * (roofHalfW * 2 - 0.8);
-        const len = 0.2 + ((k * 37) % 13) / 60;
-        cylAt(M.thatch, 0.06, 0.09, len, fx, ridgeY - 1.98 - len * 0.3, o.gateZ + sz * 1.86, 0.16 * sz, 0, (k % 3 - 1) * 0.12, 5, 1.0);
+      // 檐口瓦当与滴水：一排圆瓦头压住板瓦边。
+      for (let k = 0; k < 17; k++) {
+        const fx = o.x - roofHalfW + 0.3 + (k / 16) * (roofHalfW * 2 - 0.6);
+        cylAt(M.tile, 0.15, 0.15, 0.08, fx, ridgeY - 2.0, o.gateZ + sz * 1.86, Math.PI / 2, 0, 0, 7, 1.0);
+        boxAt(M.iron, 0.05, 0.13, 0.05, fx, ridgeY - 2.12, o.gateZ + sz * 1.86, 0, 0, 0, 1.0);
       }
     }
-    // 屋脊圆木 + 两端翘起。
+    // 瓦脊 + 两端翘起。
     const ridge = cylPart(roofHalfW * 2 + 0.3, 0.34, 0.34, 8);
     place(ridge, o.x, ridgeY + 0.06, o.gateZ, 0, 0, Math.PI / 2);
-    B.keep(M.bark, ridge);
+    B.keep(M.tile, ridge);
     for (const side of [-1, 1]) {
       beam(M.pale, o.x + side * (roofHalfW - 0.3), ridgeY + 0.18, o.gateZ, o.x + side * (roofHalfW + 0.55), ridgeY + 0.5, o.gateZ, 0.13, 0.15);
-      boxAt(M.thatch, 0.5, 0.28, 1.25, o.x + side * (roofHalfW - 0.05), ridgeY - 0.85, o.gateZ, 0, 0, side * 0.35, 1.4);
+      boxAt(M.tile, 0.5, 0.28, 1.25, o.x + side * (roofHalfW - 0.05), ridgeY - 0.85, o.gateZ, 0, 0, side * 0.35, 1.4);
     }
     // 匾额：木托 + 金框 + 字面。
     boxAt(M.timber, 2.3, 0.86, 0.12, o.x, gateTop + 0.47, o.gateZ + 0.29, 0, 0, 0, 1.4);
@@ -661,14 +661,19 @@ export function createArchitecture(
     boxAt(M.bark, ip * 2 + 1.5, 0.24, 0.3, o.x, itop + 0.12, iz, 0, 0, 0, 1.6);
     const iRoofHalf = ip + 1.2;
     for (const sz of [-1, 1] as const) {
-      boxAt(M.thatch, iRoofHalf * 2, 0.18, 1.1, o.x, itop + 0.62, iz + sz * 0.58, sz * 0.46, 0, 0, 1.4);
+      boxAt(M.tile, iRoofHalf * 2, 0.18, 1.1, o.x, itop + 0.62, iz + sz * 0.58, sz * 0.46, 0, 0, 1.4);
       for (let k = -3; k <= 3; k++) {
-        beam(M.pale, o.x + k * (ip / 2.1), itop + 0.9, iz + sz * 0.05, o.x + k * (ip / 2.1), itop - 0.2, iz + sz * 1.15, 0.06, 0.075);
+        const rx = o.x + k * (ip / 2.1);
+        beam(M.pale, rx, itop + 0.9, iz + sz * 0.05, rx, itop - 0.2, iz + sz * 1.15, 0.06, 0.075);
+        for (let j = 0; j < 3; j++) {
+          const fx = o.x - iRoofHalf + 0.5 + ((k + 3) * 3 + j) * ((iRoofHalf * 2 - 1) / 21);
+          cylAt(M.tile, 0.13, 0.13, 0.07, fx, itop + 0.35, iz + sz * 1.1, Math.PI / 2, 0, 0, 6, 1.0);
+        }
       }
     }
     const ridge = cylPart(iRoofHalf * 2 + 0.3, 0.24, 0.24, 8);
     place(ridge, o.x, itop + 0.92, iz, 0, 0, Math.PI / 2);
-    B.keep(M.bark, ridge);
+    B.keep(M.tile, ridge);
     const innerFlag = M.banner("summit-inner-gate", "#8c1f1a", "#e0b64e", "义", "flame", 256, 320);
     addCloth(innerFlag, 0.78, 1.5, "hang", o.x, itop + 1.3, iz + 0.22, 0, 1.3, 0.07, 5, 4);
     boxAt(M.stone, ip * 2 - 0.5, 0.08, 0.5, o.x, ibase + 0.01, iz + 0.2, 0, 0, 0, 1.2);
@@ -983,10 +988,11 @@ export function createArchitecture(
           isHall ? sx * doorW / 4 : 0, a.padTop + doorH * frac, halfD + 0.05, 0, 0, 0, 1.0);
       }
     }
-    // 雨搭。
-    boxF(M.thatch, f, doorW + 1.4, 0.12, 0.9, 0, wallTop + 0.14, halfD + 0.48, 0.48, 0, 0, 1.3);
+    // 雨搭（厅用瓦，其余茅草）。
+    boxF(isHall ? M.tile : M.thatch, f, doorW + 1.4, 0.12, 0.9, 0, wallTop + 0.14, halfD + 0.48, 0.48, 0, 0, 1.3);
 
-    // 双坡顶：分层草瓦 + 圆脊 + 草穗 + 椽子。
+    // 双坡顶：聚义厅盖青瓦，营房/仓库仍是茅草，等级一眼可辨。
+    const roofMat = isHall ? M.tile : M.thatch;
     const tilt = isHall ? 0.5 : 0.54;
     const roofHalf = halfD + (isHall ? 1.05 : 0.8);
     const rise = roofHalf * Math.tan(tilt);
@@ -997,12 +1003,18 @@ export function createArchitecture(
       const rows = isHall ? 3 : 2;
       for (let k = 0; k < rows; k++) {
         const tMid = ((k + 0.5) / rows) * roofHalf;
-        boxF(M.thatch, f, overX, 0.19, (roofHalf / rows) * 1.45, 0, ridgeY - tMid * Math.tan(tilt) + 0.06, sz * tMid, sz * tilt, 0, 0, 1.5);
+        boxF(roofMat, f, overX, 0.19, (roofHalf / rows) * 1.45, 0, ridgeY - tMid * Math.tan(tilt) + 0.06, sz * tMid, sz * tilt, 0, 0, 1.5);
       }
       for (let k = 0; k < 15; k++) {
         const fx = -overX / 2 + 0.32 + (k / 14) * (overX - 0.64);
-        const len = 0.22 + ((k * 29 + idx * 7) % 11) / 55;
-        cylF(M.thatch, f, 0.07, 0.11, len, fx, eaveY - 0.1 - len * 0.3, sz * (roofHalf + 0.04), 0.2 * sz, 0, ((k % 3) - 1) * 0.12, 5, 1.0);
+        if (isHall) {
+          // 瓦当 + 滴水。
+          cylF(M.tile, f, 0.16, 0.16, 0.08, fx, eaveY - 0.13, sz * (roofHalf + 0.07), Math.PI / 2, 0, 0, 7, 1.0);
+          boxF(M.iron, f, 0.05, 0.13, 0.05, fx, eaveY - 0.26, sz * (roofHalf + 0.07), 0, 0, 0, 1.0);
+        } else {
+          const len = 0.22 + ((k * 29 + idx * 7) % 11) / 55;
+          cylF(M.thatch, f, 0.07, 0.11, len, fx, eaveY - 0.1 - len * 0.3, sz * (roofHalf + 0.04), 0.2 * sz, 0, ((k % 3) - 1) * 0.12, 5, 1.0);
+        }
       }
       for (let k = 0; k < 6; k++) {
         const rx = -halfW - 0.4 + (k / 5) * (a.w + 0.4);
@@ -1011,7 +1023,7 @@ export function createArchitecture(
     }
     const ridge = cylPart(overX + 0.12, isHall ? 0.5 : 0.4, isHall ? 0.5 : 0.4, 9);
     putF(ridge, f, 0, ridgeY + 0.15, 0, 0, 0, Math.PI / 2);
-    B.keep(M.thatch, ridge);
+    B.keep(roofMat, ridge);
     for (const sx of [-1, 1]) {
       beamF(M.pale, f, sx * (overX / 2 - 0.18), ridgeY - 0.03, 0, sx * (overX / 2 + 0.4), ridgeY + 0.58, 0, 0.11, 0.12);
     }
@@ -1204,8 +1216,8 @@ export function createArchitecture(
       const e = addVert(tw.x, apexY, tw.z, uRep * 0.3, 0.78);
       indices.push(a, b, d, a, d, c, c, d, e);
     }
-    B.keep(M.thatch, rawPart(positions, uvs, indices));
-    // 檐口草穗与角梁。
+    B.keep(M.tile, rawPart(positions, uvs, indices));
+    // 檐口瓦当与角梁。
     for (let k = 0; k < 4; k++) {
       const th = (k / 4) * Math.PI * 2;
       const cs = Math.cos(th);
@@ -1214,12 +1226,16 @@ export function createArchitecture(
       const [c0x, c0z] = rot(-eaveHalf, eaveHalf);
       const [c1x, c1z] = rot(eaveHalf, eaveHalf);
       beam(M.pale, tw.x + c0x, eaveY2 + 0.06, tw.z + c0z, tw.x + c1x, eaveY2 + 0.06, tw.z + c1z, 0.13, 0.15);
-      for (let j = 1; j < 10; j++) {
-        const t = j / 10;
+      const eLen = Math.hypot(c1x - c0x, c1z - c0z) || 1;
+      const outX = (c1z - c0z) / eLen;
+      const outZ = -(c1x - c0x) / eLen;
+      const yaw = Math.atan2(outX, outZ);
+      for (let j = 1; j < 12; j++) {
+        const t = j / 12;
         const fx = tw.x + c0x + (c1x - c0x) * t;
         const fz = tw.z + c0z + (c1z - c0z) * t;
-        const len = 0.2 + ((j * 13 + k * 5) % 9) / 45;
-        cylAt(M.thatch, 0.06, 0.09, len, fx, eaveY2 - 0.14 - len * 0.25, fz, 0, 0, 0, 5, 1.0);
+        cylAt(M.tile, 0.15, 0.15, 0.08, fx + outX * 0.05, eaveY2 - 0.04, fz + outZ * 0.05, Math.PI / 2, yaw, 0, 6, 1.0);
+        boxAt(M.iron, 0.05, 0.14, 0.05, fx + outX * 0.07, eaveY2 - 0.17, fz + outZ * 0.07, 0, 0, 0, 1.0);
       }
       // 角梁向上挑起。
       const cornerX = tw.x + c1x;
@@ -1396,8 +1412,8 @@ export function createArchitecture(
       const bx = tw.x + Math.cos(b) * eave;
       const bz = tw.z + Math.sin(b) * eave;
       B.keep(
-        M.thatch,
-        rawPart([ax, roofTop, az, bx, roofTop, bz, tw.x, apex, tw.z], [0, 0, 1, 0, 0.5, 1], [0, 1, 2]),
+        M.tile,
+        rawPart([ax, roofTop, az, bx, roofTop, bz, tw.x, apex, tw.z], [0, 0, 3.2, 0, 1.6, 1.9], [0, 1, 2]),
       );
       beam(M.pale, ax, roofTop + 0.05, az, bx, roofTop + 0.05, bz, 0.1, 0.1);
     }
