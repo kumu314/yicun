@@ -834,7 +834,10 @@ try {
         enemy.leash = 0;
       }
     });
-    await e.page.waitForTimeout(1600);
+    await e.page.waitForFunction(() => {
+      const light = window.__mountain.renderer.scene.lights.find((l) => l.name === "tower-light");
+      return !!light && light.intensity > 0.05;
+    }, undefined, { timeout: 90000, polling: 30 });
     const snap = () => e.page.evaluate(() => {
       const m = window.__mountain;
       const w = m.world;
@@ -856,7 +859,12 @@ try {
     await e.page.evaluate(() => {
       window.__mountain.world.camps.find((c) => c.id === "summit").cleared = true;
     });
-    await e.page.waitForTimeout(900);
+    await e.page.waitForFunction(() => {
+      const scene = window.__mountain.renderer.scene;
+      const light = scene.lights.find((l) => l.name === "tower-light");
+      const lamp = scene.meshes.find((m) => m.name.includes("summit-tower-lamp"));
+      return !!light && light.intensity === 0 && !!lamp && !lamp.isEnabled();
+    }, undefined, { timeout: 90000, polling: 30 });
     const after = await snap();
     await shot(e.page, "siege-summit-lamp-off.png");
     report.acts.E_wp4Lamp = {
