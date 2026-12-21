@@ -1123,3 +1123,78 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   #toast { bottom: calc(100% - 24px); max-width: 52vw; }
   #banner { top: 76px; max-width: 52vw; }
 }
+
+/* —— WP3 静音可见：锣手头顶标记（守锣/敲锣倒计时/锣破） —— */
+.enemy-tag.ringer span { color: #ffe1a0; letter-spacing: 0.16em; font-weight: 700; }
+.enemy-tag.ringer i { width: 54px; }
+.enemy-tag.ringer u {
+  display: inline-block;
+  min-width: 38px;
+  padding: 1px 7px;
+  border: 1px solid rgba(240, 196, 92, 0.78);
+  border-radius: 99px;
+  background: rgba(28, 20, 8, 0.84);
+  color: #ffd77a;
+  font-size: 10px;
+  line-height: 1.35;
+  letter-spacing: 0.1em;
+  text-align: center;
+  box-shadow: 0 0 10px rgba(240, 180, 70, 0.32);
+}
+.enemy-tag.ringer.ringing u {
+  background: #7a1e12;
+  border-color: #ffb066;
+  color: #fff0d2;
+  box-shadow: 0 0 14px rgba(255, 110, 60, 0.8);
+  animation: ringer-pulse 360ms ease-in-out infinite alternate;
+}
+@keyframes ringer-pulse { from { transform: scale(1); } to { transform: scale(1.1); } }
+
+/* —— WP3 屏幕铜锣方位标：静音也可见；不在画面内时贴屏幕边缘，朝向环指向锣 —— */
+#gong-edge {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 9;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border: 1px solid rgba(236, 196, 96, 0.82);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 42%, rgba(70, 50, 18, 0.94), rgba(18, 14, 8, 0.9));
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.55), inset 0 0 8px rgba(255, 200, 90, 0.2);
+  color: #ffe1a0;
+  font-family: "YicunBrush", "KaiTi", "STKaiti", "Songti SC", serif;
+  font-size: 19px;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+#gong-edge.show { display: flex; }
+#gong-edge i {
+  position: absolute;
+  inset: -6px;
+  border: 2px solid transparent;
+  border-top-color: #ffd77a;
+  border-radius: 50%;
+  filter: drop-shadow(0 0 4px rgba(255, 200, 90, 0.6));
+  pointer-events: none;
+}
+#gong-edge span { transform: translateY(-1px); }
+#gong-edge.ringing {
+  border-color: #ffb35c;
+  color: #fff1cf;
+  box-shadow: 0 0 18px rgba(255, 150, 70, 0.55);
+}
+#gong-edge.alerted {
+  border-color: #ff9a5c;
+  color: #fff1cf;
+  background: radial-gradient(circle at 50% 42%, rgba(120, 40, 22, 0.95), rgba(28, 12, 8, 0.92));
+  box-shadow: 0 0 20px rgba(255, 110, 60, 0.65);
+  animation: gong-edge-pulse 520ms ease-in-out infinite alternate;
+}
+#gong-edge.alerted i { border-top-color: #ff9a5c; }
+@keyframes gong-edge-pulse { from { filter: brightness(1); } to { filter: brightness(1.22); } }

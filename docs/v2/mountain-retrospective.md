@@ -297,6 +297,17 @@ adb shell am start -a android.intent.action.VIEW `
 - `mountain-moves` 在共享机高负载下会因「mouse.down 等待期间低帧率自动接下一招」偶发 `0>2>3>0`；这是探针输入时序抖动，先看日志 names 是否错位（真回归会是招式名/动作错），复跑一次可分辨，别把它当招式表坏了。
 - 暗调后要看实机 `cg-*.png` 而不是只信方差阈值：方差 >2 只证明画面不是纯色，亮度/可读性靠人眼看图确认。
 
+### 5.14 寨门（WP3/WP4，`siege`）类
+
+- **高负载下别用墙钟短按/固定等待**：帧间隔可能 >70 ms，`mouse.down` 70 ms 就松会整下丢在两次帧之间；探针改成「按住直到 `player.phase` 离开 `idle` 再松手」+ 按状态等（`gate.hp` 降到期望值、`gong.state==="alerted"`、`flock.despawned===N`），并给每个新验收窗口传 `--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion`，否则新窗口被 Windows 判遮挡后 rAF 降到 1 fps，看起来像功能超时。
+- **视觉取证与状态机验证拆 act**：截图很慢，等截图期间敌人会从翼端绕到玩家身边，`pickTarget` 会把“射锣”改成“射贴脸敌人”；C/D1/D2 不做中途截图，另开 G/F act 只拍读条/响锣/关门机位。同理换兵器后要等 `player.weapon==="bow"` 且冷却归零再点第一下，否则第一击被换兵器的 0.2 s 冷却吞掉。
+- **敌方箭射落自家铜锣**：探针里 `gong` 莫名 `broken`、门闩一点没掉——敌方弓手的箭也会进 `stepArrows` 的铜锣球判定。修法是 `gongHit` 只认 `arrow.team === "player"`；这类“系统自己打自己”的 bug 只有真跑混合战斗才会暴露。
+- **门洞碰撞要连两翼短栅一起做**：只挡门洞时守军会从门边绕出来、玩家也能贴门缝挤过，攻门变成假攻门；把 `|x-18|∈[2.05,5.55]` 的翼区一并挡人后，守军被关在门内，射锣/砍门闩才有窗口。门关时还按 `gong.y-0.8` 挡低处箭矢，锣位本身保持可射。
+- **偷锣窗口按游戏时间算**：弓的完整射击周期（recover 0.8 + cooldown 0.22 + 下一箭 windup 0.6 + 飞行 0.34）≈ 2.6 s，读条 2.6 s 只剩 0.1 s 余量；把读条调到 3.2 s、挨打重置并暂停 0.45 s 后，两箭补刀有 ~0.7 s 余量，探针才稳定。数值手感不能按“理想 60 fps 墙钟”拍脑袋。
+- **静音可见高亮要按距离收起**：2 m 加性光晕贴脸会把整座门楼糊成一团橙色；7.5 m 内收起光柱/光晕，只留名牌与屏幕方位标，13 m 外光柱/光晕才是主角。方位标在画面内浮在锣上方 62 px，不压锣面。
+- **同机位清前/清后截图先把群演挪走**：山顶匪首会冲进镜头挡住望楼；只做视觉取证时把守军挪到后院并令其停住（保持存活，避免触发自动清寨），再用状态读数（`tower-light` 0.58→0、灯笼网格 enabled→false、`banner-summit-cleared-gate ×2`）与截图互证。
+- **默认关的回归也要真跑**：`mountain-gong`、`mountain-clear`、`mountain-check`、`mountain-outpost`、`mountain-cg`、`mountain-character` 全部重跑，确认 16 人/259 网格基线、默认关旧响锣与清寨视觉不变；`mountain-campaign` 若在高负载下偶发某据点超时，先看死亡/血量日志判断输入时序抖动，复跑再定性。
+
 ## 六、可复用命令
 
 ### 桌面 G0
@@ -376,6 +387,16 @@ node scripts/mountain-cg.mjs http://127.0.0.1:5392
 # 报告：D:/opencode_temp/shots/mountain-cg-report.json；截图 cg-*.png（9 机位）
 ```
 
+### 寨门（WP3 完整 + WP4 余项，`siege` 默认关）
+
+```powershell
+$env:MOUNTAIN_HEADED="1"
+node scripts/mountain-siege.mjs http://127.0.0.1:5392
+# 报告：D:/opencode_temp/shots/mountain-siege-report.json；截图 siege-*.png
+# 开关：?flags=siege / ?wp3=1 / ?wp4=1，或运行时 window.__mountain.flags.set("siege", true)
+# 默认关回归：mountain-gong / mountain-clear / mountain-check / mountain-outpost / mountain-cg / mountain-character / mountain-campaign 4 600
+```
+
 ### Android 真机
 
 ```powershell
@@ -403,9 +424,9 @@ node scripts/mountain-summit-check.mjs 3 240 http://127.0.0.1:5392
 ## 七、下一步（按质量计划）
 
 1. **0.3 iOS Safari 真机**：需要 iPhone/iPad，按 Android 同一清单补安全区/横竖屏/后台恢复/性能。
-2. **0.2 低负载整轮性能复测**：四场景 + 冷启动同时满足判据的干净读数。
-3. 第 1 层战斗核心：音频、读招规则、完美弹反/翻滚/处决/输入缓冲、教学与轻松模式。
-4. 首个可发布切点仍是第 2 层完成；第 3–4 层作为后续独立版本。
+2. **0.2 低负载整轮性能复测**：四场景 + 冷启动同时满足判据的干净读数（WP3/WP4 的 `siege` 开关性能轮同样待低负载）。
+3. **真人试玩门**：WP3/WP4 的「3 名新玩家 ≥2 人能说出清寨后多了什么」、强攻/偷锣两条路线的真人手感与难度、WP6 盾匪/快刀手复述、10 分钟首局与冷启动 ≤2 s 仍未做。
+4. 首个可发布切点仍是第 2 层完成；第 3–4 层作为后续独立版本。代码项 WP1–WP8 + 两轮打磨 + `siege` 已落地（WP5–WP8 与 `siege` 默认关），未做的门集中在真人/真机/低负载性能。
 
 ---
 

@@ -570,7 +570,8 @@ export function stepArrows(
       events.push({ kind: "arrowMiss", x: arrow.x, y: arrow.y, z: arrow.z });
       consumed = true;
     }
-    if (!consumed) {
+    // 只有玩家的箭能射落铜锣：守军自己的箭从锣旁飞过不会替玩家“破锣”。
+    if (!consumed && arrow.team === "player") {
       for (const gong of world.gongs ?? []) {
         const sx = gong.x;
         const sy = gong.y;

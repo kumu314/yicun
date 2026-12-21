@@ -660,7 +660,10 @@ function showToast(text: string, seconds = 3) {
 
 function showBanner(camp: Camp, kind: "engaged" | "cleared") {
   bannerTitle.textContent = kind === "engaged" ? camp.name : `${camp.name} · 已清剿`;
-  bannerCopy.textContent = kind === "engaged" ? camp.story : "就地存档，回身可继续上山。";
+  const story = kind === "engaged" && camp.id === "stockade" && world?.siegeEnabled
+    ? "木栅拦住了最后一段路，锣手守在门楼下：破门闩、破锣，或走东侧小路。"
+    : camp.story;
+  bannerCopy.textContent = kind === "engaged" ? story : "就地存档，回身可继续上山。";
   banner.classList.add("show");
   banner.classList.remove("cleared");
   if (kind === "cleared") banner.classList.add("cleared");
@@ -785,7 +788,42 @@ function handle(events: readonly WorldEvent[]) {
       if (event.pending) refreshShrinePanel(event.id);
     }
     if (event.kind === "gong") {
-      showToast(event.state === "broken" ? "铜锣已破：援兵停了，敌人散开" : "铜锣响了：射锣/杀锣手，或走侧路", 5);
+      if (event.state === "broken") {
+        const opened = world.siegeEnabled && event.campId === "stockade";
+        showToast(opened ? "铜锣已破：寨门开了，援兵停了" : "铜锣已破：援兵停了，敌人散开", 5);
+      } else {
+        const copy = world.siegeEnabled
+          ? event.campId === "stockade"
+            ? "铜锣响了：7 秒内射落铜锣可停援兵，或走侧路"
+            : "铜锣响了：射落铜锣可停援兵"
+          : "铜锣响了：射锣/杀锣手，或走侧路";
+        showToast(copy, 5);
+      }
+    }
+    if (event.kind === "gongChannel") {
+      showToast("锣手要敲锣了：射伤/射杀锣手，或射落铜锣", 3.2);
+    }
+    if (event.kind === "gongDefused") {
+      showToast("锣手已倒：铜锣没人敲了（破锣或破门闩开门）", 3.8);
+    }
+    if (event.kind === "bar") {
+      if (event.hp > 0) showToast(`门闩受损（${event.hp}/${event.maxHp}）`, 2);
+    }
+    if (event.kind === "gate") {
+      const copy = event.reason === "bar"
+        ? "寨门已开（门闩断了）：山路通了"
+        : event.reason === "gong"
+          ? "寨门已开（铜锣已破）：山路通了"
+          : event.reason === "stealth"
+            ? "寨门已开（侧路潜入）：山路通了"
+            : "守军清光，寨门已开：山路通了";
+      showToast(copy, 5);
+    }
+    if (event.kind === "reinforce") {
+      showToast(event.campId === "stockade" ? "援兵到了：南面来了两个刀匪" : "援兵到了：山道来了两个匪徒", 4);
+    }
+    if (event.kind === "sidepath") {
+      showToast("东侧小路：贴着山岩绕到寨后，不惊动守军就能从里侧开门", 5);
     }
     if (event.kind === "camp" && event.state === "cleared" && event.camp.id === "summit") {
       if (world.fragments.length >= 6) showEnding();
@@ -963,6 +1001,7 @@ async function boot() {
   world = createWorld(saved);
   world.setSecretsEnabled(flags.secrets);
   world.setEnemiesEnabled(flags.enemies);
+  world.setSiegeEnabled(flags.siege);
   syncSecretsUi();
   applyEasy();
   mark("world-done");
@@ -1080,6 +1119,7 @@ Object.assign(window, {
         if (world) {
           world.setSecretsEnabled(flags.secrets);
           world.setEnemiesEnabled(flags.enemies);
+          world.setSiegeEnabled(flags.siege);
         }
         renderer?.setWeatherEnabled(flags.weather);
         syncSecretsUi();
@@ -1114,6 +1154,11 @@ Object.assign(window, {
     weather: {
       get enabled() { return !!renderer && renderer.weather.enabled; },
       get state() { return renderer ? renderer.weather : null; },
+    },
+    /** WP3/WP4 验收用：寨门/门闩/锣手/援兵/侧路/逃散只读快照。 */
+    siege: {
+      get enabled() { return !!world && world.siegeEnabled; },
+      get state() { return world ? world.siege : null; },
     },
     /** WP8 验收用：手动触发一次水墨转场（与清寨/结局走同一个函数）。 */
     fx: {

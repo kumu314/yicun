@@ -12,6 +12,7 @@ import { Vector3, Quaternion, Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
@@ -29,6 +30,10 @@ export type Architecture = Readonly<{
   update(time: number, dt: number): void;
   /** WP4：清寨后把对应旗换成「义」；重复调用无副作用。 */
   setCleared(campId: string, cleared: boolean): void;
+  /** WP3：寨门门板/门闩（仅寨门据点的 camps 批次有效；首次 enabled=true 时懒建，默认关时零开销）。 */
+  setGate(enabled: boolean, open: boolean, barBroken: boolean): void;
+  /** WP4：望楼灯单独熄灭（仅山顶寨批次有效，不影响火盆/院火）。 */
+  setTowerLampOff(off: boolean): void;
   /** 投射阴影的静态网格（建筑合并体）。 */
   casters: Mesh[];
 }>;
@@ -140,12 +145,26 @@ export function createArchitecture(
   const smokes: Smoke[] = [];
   const flameItems: EmberItem[] = [];
   const sparkItems: EmberItem[] = [];
-  const lights: { light: PointLight; base: number; phase: number; speed: number }[] = [];
+  const lights: { light: PointLight; base: number; phase: number; speed: number; lamp?: boolean }[] = [];
   const casters: Mesh[] = [];
   const flagRefs = new Map<string, { mesh: Mesh; mat: StandardMaterial }[]>();
   const clearedState = new Map<string, boolean>();
   const ownCampId = scope === "summit" ? outpost.id : camps[0]?.id;
   let partCleared = false;
+  // WP4：望楼灯单独熄灭（灯笼网格 + lamp 标记的点光）。
+  const towerLampMeshes: Mesh[] = [];
+  let towerLampOff = false;
+  // WP3：寨门动态门板/门闩（只在 siege 打开后首次 setGate(true) 时懒建；默认关时没有额外网格）。
+  let gateSpec: { gx: number; gz: number; floor: number; top: number; postX: number } | null = null;
+  let gateRig: { left: TransformNode; right: TransformNode; bar: TransformNode; meshes: Mesh[]; barBaseY: number; barBaseZ: number } | null = null;
+  let gateEnabled = false;
+  let gateOpen = false;
+  let gateBarBroken = false;
+  let gateOpenT = 0;
+  let gateBarFallT = 0;
+  let gateBannerMeshes: Mesh[] = [];
+  let gateBannerMat: StandardMaterial | null = null;
+  let gateBannerClearedMat: StandardMaterial | null = null;
 
   // —— 通用摆放 ——
   function place(mesh: Part, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) {
@@ -1254,13 +1273,18 @@ export function createArchitecture(
     // 楼上一盏灯笼 + 院落的暖光。
     const lamp = spherePart(0.3, 0.38, 0.3, 9);
     place(lamp, tw.x + railHalf - 0.05, tw.deck + 1.72, tw.z + railHalf - 0.05);
-    B.keep(M.paper, lamp);
+    // WP4：灯笼单独成网格（不再并进静态批次），望楼灯灭时能单独隐藏；默认关时仍由 setCleared 压暗。
+    {
+      const lampBatch = makePartBatch(scene);
+      lampBatch.keep(M.paper, lamp);
+      towerLampMeshes.push(...lampBatch.merge("summit-tower-lamp"));
+    }
     cylAt(M.timber, 0.2, 0.13, 0.05, tw.x + railHalf - 0.05, tw.deck + 1.47, tw.z + railHalf - 0.05, 0, 0, 0, 8);
     const towerLight = new PointLight("tower-light", new Vector3(tw.x, tw.deck + 1.55, tw.z + 0.4), scene);
     towerLight.diffuse = Color3.FromHexString("#ffb25c");
     towerLight.specular = Color3.FromHexString("#ffcf8a");
     towerLight.range = 12;
-    lights.push({ light: towerLight, base: 0.8, phase: 2.1, speed: 6.1 });
+    lights.push({ light: towerLight, base: 0.8, phase: 2.1, speed: 6.1, lamp: true });
   }
 
   // 5) 院心火堆（含三脚架与吊锅）+ 柴堆。
@@ -1536,6 +1560,7 @@ export function createArchitecture(
       const lBase = heightAt(gate.x - postX, gz);
       const rBase = heightAt(gate.x + postX, gz);
       const top = Math.max(lBase, rBase) + 3.55;
+      gateSpec = { gx: gate.x, gz, floor: heightAt(gate.x, gz), top, postX };
       for (const [px, base] of [[gate.x - postX, lBase], [gate.x + postX, rBase]] as const) {
         cylAt(M.stone, 0.72, 0.86, 0.4, px, base + 0.14, gz, 0, 0, 0, 10, 1.1);
         cylAt(M.bark, 0.28, 0.36, top + 0.45 - base, px, (top + 0.45 + base) / 2, gz, 0, 0, 0, 10, 1.3);
@@ -1568,10 +1593,11 @@ export function createArchitecture(
       B.keep(M.bark, ridge);
       const style = FLAG_STYLE.stockade;
       const bannerMat = M.banner("stockade-gate", style.base, style.trim, style.glyph, style.motif, 256, 448);
+      gateBannerMat = bannerMat;
       for (const side of [-1, 1]) {
         const bx = gate.x + side * (postX - 0.45);
         boxAt(M.pale, 0.72, 0.06, 0.06, bx, top - 0.08, gz + 0.26);
-        addCloth(bannerMat, 0.64, 1.9, "hang", bx, top - 0.1, gz + 0.27, 0, side * 1.1 + 0.2, 0.08, 5, 5);
+        gateBannerMeshes.push(addCloth(bannerMat, 0.64, 1.9, "hang", bx, top - 0.1, gz + 0.27, 0, side * 1.1 + 0.2, 0.08, 5, 5));
       }
     }
   }
@@ -1625,8 +1651,120 @@ export function createArchitecture(
     batch.mesh.thinInstanceBufferUpdated("matrix");
   }
 
+  /** WP3：寨门门板/门闩懒建。每扇门 = 竖板 + 横档 + 铁带（按材质合批），挂在铰链节点下随开门角旋转。 */
+  function ensureGateRig() {
+    if (gateRig || !gateSpec) return;
+    const { gx, gz, floor, top, postX } = gateSpec;
+    const leafW = postX - 0.26;
+    const leafH = Math.max(2.6, top - floor - 0.5);
+    const hinge = postX - 0.18;
+    const leafBottom = floor + 0.05;
+    const buildLeaf = (name: string, sign: 1 | -1): TransformNode => {
+      const LB = makePartBatch(scene);
+      const addBox = (mat: StandardMaterial, w: number, h: number, d: number, x: number, y: number, z: number, uvm = 1.3) => {
+        const m = boxPart(w, h, d);
+        scaleUV(m, Math.max(0.15, w / uvm), Math.max(0.15, h / uvm));
+        m.position.set(x, y, z);
+        LB.keep(mat, m);
+      };
+      const planks = 5;
+      const pw = leafW / planks;
+      for (let i = 0; i < planks; i++) {
+        addBox(M.planks, pw - 0.02, leafH, 0.12, sign * (i + 0.5) * pw, leafH / 2, 0);
+      }
+      for (const yy of [leafH * 0.22, leafH * 0.78]) {
+        addBox(M.timber, leafW * 0.98, 0.17, 0.17, sign * leafW * 0.5, yy, 0.08, 1.4);
+        addBox(M.timber, leafW * 0.98, 0.17, 0.17, sign * leafW * 0.5, yy, -0.08, 1.4);
+      }
+      for (const u of [0.18, 0.82]) {
+        addBox(M.iron, 0.085, leafH * 0.96, 0.03, sign * leafW * u, leafH / 2, 0.145, 1.0);
+        addBox(M.iron, 0.085, leafH * 0.96, 0.03, sign * leafW * u, leafH / 2, -0.145, 1.0);
+      }
+      const pivot = new TransformNode(name, scene);
+      pivot.position.set(gx + sign * hinge, leafBottom, gz);
+      for (const m of LB.merge(name)) {
+        m.parent = pivot;
+        m.isPickable = false;
+        m.receiveShadows = true;
+      }
+      return pivot;
+    };
+    const left = buildLeaf("stockade-gate-leaf-left", 1);
+    const right = buildLeaf("stockade-gate-leaf-right", -1);
+    // 门闩：横木一根 + 两头铁箍，挂在门外侧 (+z)；破闩/开门时倒下再隐藏。
+    const bar = new TransformNode("stockade-gate-bar", scene);
+    const barY = floor + 1.38;
+    const barZ = gz + 0.3;
+    bar.position.set(gx, barY, barZ);
+    const BB = makePartBatch(scene);
+    const beamPart = boxPart(postX * 2 - 0.1, 0.26, 0.22);
+    scaleUV(beamPart, 2.2, 0.3);
+    BB.keep(M.timber, beamPart);
+    for (const side of [-1, 1]) {
+      const cap = boxPart(0.34, 0.34, 0.28);
+      scaleUV(cap, 0.4, 0.4);
+      cap.position.set(side * (postX - 0.32), 0, 0);
+      BB.keep(M.iron, cap);
+    }
+    for (const m of BB.merge("stockade-gate-bar")) {
+      m.parent = bar;
+      m.isPickable = false;
+    }
+    const meshes = [...left.getChildMeshes(false), ...right.getChildMeshes(false), ...bar.getChildMeshes(false)] as Mesh[];
+    gateRig = { left, right, bar, meshes, barBaseY: barY, barBaseZ: barZ };
+    // 初始位形：已开门/已破闩时不再播放关门/完好状态。
+    gateOpenT = gateOpen ? 1 : 0;
+    gateBarFallT = gateOpen || gateBarBroken ? 1 : 0;
+  }
+
+  function setGate(enabled: boolean, open: boolean, barBroken: boolean) {
+    if (!gateSpec) return;
+    gateEnabled = enabled;
+    gateOpen = open;
+    gateBarBroken = barBroken;
+    if (enabled) ensureGateRig();
+    const rig = gateRig;
+    if (!rig) return;
+    rig.left.setEnabled(enabled);
+    rig.right.setEnabled(enabled);
+    if (!enabled) {
+      rig.bar.setEnabled(false);
+      gateOpenT = 0;
+      gateBarFallT = 0;
+      return;
+    }
+    if (!open && !barBroken) {
+      // 关门/完好：门闩回到初始位（死亡重生或 reset 后）。
+      gateBarFallT = 0;
+      rig.bar.position.set(gateSpec.gx, rig.barBaseY, rig.barBaseZ);
+      rig.bar.rotation.z = 0;
+      rig.bar.setEnabled(true);
+    } else {
+      rig.bar.setEnabled(gateBarFallT < 1);
+    }
+  }
+
+  function setTowerLampOff(off: boolean) {
+    if (towerLampOff === off) return;
+    towerLampOff = off;
+    for (const m of towerLampMeshes) m.setEnabled(!off);
+  }
+
   // —— 每帧更新 ——
-  function update(time: number, _dt: number) {
+  function update(time: number, dt: number) {
+    // WP3：寨门开合与门闩倒下（门板向内转约 106°；门闩倒下 0.7 s 后隐藏）。
+    if (gateRig && gateSpec && gateEnabled) {
+      gateOpenT = gateOpen ? Math.min(1, gateOpenT + dt / 1.15) : 0;
+      const e = gateOpenT * gateOpenT * (3 - 2 * gateOpenT);
+      const angle = e * 1.85;
+      gateRig.left.rotation.y = angle;
+      gateRig.right.rotation.y = -angle;
+      if (gateBarBroken || gateOpen) gateBarFallT = Math.min(1, gateBarFallT + dt / 0.7);
+      const fall = gateBarFallT;
+      gateRig.bar.position.set(gateSpec.gx, gateRig.barBaseY - fall * fall * 4.2, gateRig.barBaseZ + fall * 0.35);
+      gateRig.bar.rotation.z = -fall * 0.9;
+      gateRig.bar.setEnabled(fall < 1);
+    }
     // 旗幡与竖幅。
     for (const c of cloths) {
       const pos = c.pos;
@@ -1668,10 +1806,10 @@ export function createArchitecture(
       s.mesh.rotation.y = time * 0.15 + s.phase * 6;
       s.mesh.visibility = Math.sin(Math.PI * cyc) * 0.62;
     }
-    // 灯笼与火光的明暗呼吸。
+    // 灯笼与火光的明暗呼吸。WP4：望楼灯单独熄灭（不跟着火盆只压暗到 12%）。
     for (const l of lights) {
       const flicker = 0.86 + 0.1 * Math.sin(time * l.speed + l.phase) + 0.06 * Math.sin(time * l.speed * 2.7 + l.phase * 2.1);
-      l.light.intensity = l.base * flicker * (partCleared ? 0.12 : 1);
+      l.light.intensity = l.lamp && towerLampOff ? 0 : l.base * flicker * (partCleared ? 0.12 : 1);
     }
   }
 
@@ -1686,6 +1824,13 @@ export function createArchitecture(
       if (sparkBatch) sparkBatch.mesh.setEnabled(!cleared);
       for (const s of smokes) s.mesh.setEnabled(!cleared);
     }
+    // 寨门据点：门楼两侧的「寨」字竖幅随清寨换成「义」。
+    if (campId === "stockade" && gateBannerMeshes.length && gateBannerMat) {
+      if (cleared && !gateBannerClearedMat) {
+        gateBannerClearedMat = M.banner("stockade-gate-cleared", "#2f5a3a", "#e0d6a0", "义", "gate", 256, 448);
+      }
+      for (const mesh of gateBannerMeshes) mesh.material = cleared && gateBannerClearedMat ? gateBannerClearedMat : gateBannerMat;
+    }
     const refKey = campId === "summit" ? "summit-gate" : campId;
     const refs = flagRefs.get(refKey);
     if (!refs) return;
@@ -1693,5 +1838,5 @@ export function createArchitecture(
     for (const ref of refs) ref.mesh.material = next ?? ref.mat;
   }
 
-  return { update, setCleared, casters };
+  return { update, setCleared, setGate, setTowerLampOff, casters };
 }

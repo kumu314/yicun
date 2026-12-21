@@ -455,7 +455,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
           ? "enemy-tag shield"
           : f.kind === "swift-bandit"
             ? "enemy-tag swift"
-            : "enemy-tag";
+            : f.kind === "gong-ringer"
+              ? "enemy-tag ringer"
+              : "enemy-tag";
       tag.innerHTML = `<span>${f.name}</span><u></u><i><b></b></i><em><b></b></em>`;
       tagLayer.appendChild(tag);
       actor.tag = tag;
@@ -542,7 +544,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   // —— 练习木人：木桩 + 横臂 + 头，外加一块小木牌 ——
   let dummyRoot: TransformNode | null = null;
   let propPreview: Mesh[] = [];
-  const gongMeshes = new Map<string, { root: TransformNode; disc: Mesh }>();
+  const gongMeshes = new Map<string, { root: TransformNode; disc: Mesh; halo: Mesh; beam: Mesh; beamMat: StandardMaterial }>();
   function ensureGongs(world: World) {
     for (const gong of world.gongs) {
       if (gongMeshes.has(gong.campId)) continue;
@@ -556,7 +558,32 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       disc.rotation.x = Math.PI / 2;
       disc.material = M.gold;
       disc.parent = root;
-      gongMeshes.set(gong.campId, { root, disc });
+      // WP3 静音可见：望楼/铜锣高亮光柱 + 柔光晕（加性、无光照；默认关时隐藏）。
+      const beamMat = new StandardMaterial(`gong-beam-mat-${gong.campId}`, scene);
+      beamMat.diffuseColor = Color3.Black();
+      beamMat.specularColor = Color3.Black();
+      beamMat.emissiveColor = Color3.FromHexString("#ffd27a");
+      beamMat.disableLighting = true;
+      beamMat.backFaceCulling = false;
+      beamMat.alpha = 0.22;
+      beamMat.alphaMode = Engine.ALPHA_ADD;
+      beamMat.disableDepthWrite = true;
+      const beam = CreateCylinder(`gong-beam-${gong.campId}`, { height: 11, diameterTop: 0.16, diameterBottom: 0.95, tessellation: 10 }, scene);
+      beam.position.y = 5.2;
+      beam.material = beamMat;
+      beam.parent = root;
+      beam.isPickable = false;
+      beam.alwaysSelectAsActiveMesh = true;
+      beam.setEnabled(false);
+      const halo = CreatePlane(`gong-halo-${gong.campId}`, { size: 2.3, sideOrientation: Mesh.DOUBLESIDE }, scene);
+      halo.material = M.spark;
+      halo.billboardMode = Mesh.BILLBOARDMODE_ALL;
+      halo.parent = root;
+      halo.isPickable = false;
+      halo.alwaysSelectAsActiveMesh = true;
+      halo.setEnabled(false);
+      for (const m of [rope, disc]) m.isPickable = false;
+      gongMeshes.set(gong.campId, { root, disc, halo, beam, beamMat });
     }
   }
   function ensureDummy(world: World) {
@@ -738,6 +765,57 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   const hitDirEl = document.createElement("div");
   hitDirEl.className = "hit-direction";
   tagLayer.appendChild(hitDirEl);
+  // WP3 静音可见：屏幕上的铜锣方位标（不在画面内时贴屏幕边缘，带朝向环）。
+  const gongEdgeEl = document.createElement("div");
+  gongEdgeEl.id = "gong-edge";
+  gongEdgeEl.innerHTML = `<i></i><span>锣</span>`;
+  document.body.appendChild(gongEdgeEl);
+  const gongEdgeRing = gongEdgeEl.querySelector("i") as HTMLElement;
+
+  function updateGongEdge(
+    world: World,
+    view: View,
+    active: { x: number; y: number; z: number; alerted: boolean; channel: number } | null,
+  ) {
+    if (!active) {
+      gongEdgeEl.classList.remove("show", "alerted", "ringing");
+      delete gongEdgeEl.dataset.state;
+      return;
+    }
+    const w = canvas.clientWidth || window.innerWidth;
+    const h = canvas.clientHeight || window.innerHeight;
+    const p = project(active.x, active.y, active.z);
+    const dx = active.x - world.player.body.x;
+    const dz = active.z - world.player.body.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const fwd = (dx * Math.sin(view.yaw) + dz * Math.cos(view.yaw)) / len;
+    const right = (dx * Math.cos(view.yaw) - dz * Math.sin(view.yaw)) / len;
+    const mx = 52;
+    const my = 52;
+    let sx: number;
+    let sy: number;
+    const onScreen = p.visible && p.x > mx && p.x < w - mx && p.y > my + 22 && p.y < h - my;
+    if (onScreen) {
+      // 已在画面内：标在铜锣上方，不挡锣面。
+      sx = p.x;
+      sy = p.y - 62;
+    } else {
+      // 不在画面内：按镜头朝向投到安全矩形边缘。
+      const kx = (w / 2 - mx) / Math.max(0.001, Math.abs(right));
+      const ky = (h / 2 - my) / Math.max(0.001, Math.abs(fwd));
+      const k = Math.min(kx, ky);
+      sx = w / 2 + right * k;
+      sy = h / 2 - fwd * k;
+    }
+    const deg = (Math.atan2(right, fwd) * 180) / Math.PI;
+    gongEdgeEl.style.left = `${sx.toFixed(1)}px`;
+    gongEdgeEl.style.top = `${sy.toFixed(1)}px`;
+    gongEdgeRing.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+    gongEdgeEl.classList.add("show");
+    gongEdgeEl.classList.toggle("alerted", active.alerted);
+    gongEdgeEl.classList.toggle("ringing", active.channel > 0);
+    gongEdgeEl.dataset.state = active.alerted ? "alerted" : active.channel > 0 ? "ringing" : "silent";
+  }
 
   // —— 跟随镜头 ——
   const pivot = new Vector3();
@@ -839,21 +917,55 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     } else {
       buildArchitectureNear(world, world.player.body.x, world.player.body.z);
     }
+    const siege = world.siege;
+    const summitCleared = world.camps.some((c) => c.id === "summit" && c.cleared);
     for (const part of architectures) part.update(world.time, dt);
     for (const part of architectures) {
-      for (const camp of world.camps) part.setCleared(camp.id, camp.cleared);
+      for (const camp of world.camps) {
+        part.setCleared(camp.id, camp.cleared);
+        // WP3 寨门：门板开合 + 门闩倒下（只有寨门据点的 camps 批次有门）。
+        if (camp.id === "stockade") part.setGate(siege.enabled, siege.gate.open, siege.gate.barBroken);
+      }
+      // WP4 望楼灯：清寨后单独熄灭，不跟着火盆只压暗。
+      part.setTowerLampOff(siege.enabled && summitCleared);
     }
 
     const player = world.player;
     applyWeather(player, dt);
     ensureDummy(world);
     ensureGongs(world);
+    const ringerInfo = siege.enabled ? siege.ringer : null;
+    let edgeGong: { x: number; y: number; z: number; alerted: boolean; channel: number } | null = null;
+    let edgeDist = Infinity;
     for (const gong of world.gongs) {
       const m = gongMeshes.get(gong.campId);
       if (!m) continue;
+      const camp = world.camps.find((c) => c.id === gong.campId);
+      const campCleared = !!camp?.cleared;
+      const channel = gong.campId === "stockade" && ringerInfo && ringerInfo.alive ? ringerInfo.channel : 0;
+      const alerted = gong.state === "alerted";
       m.root.setEnabled(gong.state !== "broken");
-      m.disc.rotation.z = gong.state === "alerted" ? Math.sin(world.time * 7) * 0.35 : 0;
+      m.disc.rotation.z = alerted ? Math.sin(world.time * 7) * 0.35 : 0;
+      const gd = Math.hypot(gong.x - player.body.x, gong.z - player.body.z);
+      // WP3 静音可见：默认关不显示；开启后 60 m 内未破的锣/望楼有高亮光柱与光晕（响锣/读条时更急）。
+      // 7.5 m 内铜锣本身已在眼前，收起光柱/光晕，免得贴脸时糊住门楼。
+      const highlight = siege.enabled && gong.state !== "broken" && !campCleared && gd <= 60;
+      const showBeacon = highlight && gd >= 7.5;
+      m.beam.setEnabled(showBeacon);
+      m.halo.setEnabled(showBeacon);
+      if (showBeacon) {
+        const urgent = alerted || channel > 0;
+        m.beamMat.alpha = urgent ? 0.36 + 0.1 * Math.sin(world.time * 9) : 0.17 + 0.04 * Math.sin(world.time *2.4);
+        const pulse = urgent ? 0.9 + 0.14 * Math.sin(world.time * 8.5) : 0.62 + 0.06 * Math.sin(world.time * 3.1);
+        m.halo.scaling.set(pulse, pulse, pulse);
+        m.halo.rotation.z = world.time * (urgent ? 1.6 : 0.5);
+      }
+      if (highlight && gd < edgeDist) {
+        edgeDist = gd;
+        edgeGong = { x: gong.x, y: gong.y, z: gong.z, alerted, channel };
+      }
     }
+    updateGongEdge(world, view, edgeGong);
     if (dummyRoot && world.training) {
       dummyRoot.position.set(world.training.body.x, world.training.body.y, world.training.body.z);
       dummyRoot.setEnabled(!world.training.dead);
@@ -911,6 +1023,17 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
               actor.tag.classList.toggle("combo", f.comboLeft > 0 || finisher);
               actor.tag.classList.toggle("finisher", finisher);
             }
+          }
+        }
+        // WP3 锣手头顶标记：守锣 / 敲锣读条（秒）/ 锣破——文字信号，不只靠声音。
+        if (f.kind === "gong-ringer") {
+          const state = actor.tag.querySelector("u");
+          if (state) {
+            const info = world.siege.ringer;
+            const broken = world.gongs.find((g) => g.campId === "stockade")?.state === "broken";
+            const channeling = !!info && info.alive && info.channel > 0 && !broken;
+            state.textContent = broken ? "锣破" : channeling ? `敲锣 ${info.channel.toFixed(1)}` : "守锣";
+            actor.tag.classList.toggle("ringing", channeling);
           }
         }
       }

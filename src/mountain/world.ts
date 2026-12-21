@@ -7,7 +7,9 @@
 
 import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import {
+  angleGap,
   makeFighter,
+  meleeReach,
   pickTarget,
   launchArrow,
   stepArrows,
@@ -21,6 +23,7 @@ import {
   type CombatWorld,
   type Fighter,
 } from "./combat.ts";
+import { weapons } from "../engine/weapons.ts";
 import {
   createDirector,
   resetDirector,
@@ -67,7 +70,64 @@ const SAVE_VERSION = 3;
 export const ENDINGS = ["give", "burn", "read"] as const;
 export type Ending = (typeof ENDINGS)[number];
 
-export type EnemyKind = "spear-guard" | "saber-bandit" | "archer" | "shield-bandit" | "swift-bandit";
+export type EnemyKind = "spear-guard" | "saber-bandit" | "archer" | "shield-bandit" | "swift-bandit" | "gong-ringer";
+
+/** WP3：寨门打开的方式——破门闩 / 破锣 / 侧路潜入 / 清光守军后自行开门。 */
+export type GateReason = "bar" | "gong" | "stealth" | "cleared";
+
+export type SiegeGateView = Readonly<{
+  campId: "stockade";
+  x: number;
+  z: number;
+  halfWidth: number;
+  hp: number;
+  maxHp: number;
+  barBroken: boolean;
+  open: boolean;
+  openReason: GateReason | null;
+  openAt: number | null;
+}>;
+
+export type SiegeReinforceView = Readonly<{
+  campId: "stockade" | "summit";
+  state: "idle" | "pending" | "arrived" | "cancelled";
+  remaining: number;
+  delay: number;
+  count: number;
+  arrived: number;
+}>;
+
+/** WP3/WP4 只读快照：寨门/门闩、锣手读条、援兵、侧路潜行与逃散计数（探针与测试用）。 */
+export type SiegeView = Readonly<{
+  enabled: boolean;
+  gate: SiegeGateView;
+  ringer: Readonly<{ id: string; alive: boolean; channel: number; ringDelay: number }> | null;
+  reinforcements: readonly SiegeReinforceView[];
+  stealth: Readonly<{
+    xMin: number;
+    zMin: number;
+    zMax: number;
+    zoneX: number;
+    zoneZ: number;
+    zoneR: number;
+    hidden: boolean;
+    hintShown: boolean;
+  }>;
+  flee: Readonly<{ fleeing: number; despawned: number }>;
+}>;
+
+/** 寨门门闩耐久与伤害：轻击 4 下、重击 2 下破闩。 */
+export const SIEGE_BAR_MAX_HP = 80;
+export const SIEGE_BAR_LIGHT = 20;
+export const SIEGE_BAR_HEAVY = 45;
+/** 锣手读条：3.2 s 内杀死/射伤锣手或射落铜锣都能打断（留出两箭/两刀的补刀窗口）。 */
+export const SIEGE_RING_DELAY = 3.2;
+/** 锣响后援兵到场时间与人数；锣破即取消未到场的援兵。 */
+export const SIEGE_REINFORCE_DELAY = 7;
+export const SIEGE_REINFORCE_COUNT = 2;
+/** 清寨后逃散敌跑多远/多久消失。 */
+export const SIEGE_FLEE_SECONDS = 5;
+export const SIEGE_GATE_HALF_WIDTH = 2.1;
 
 export type EnemySpec = Readonly<{
   kind: EnemyKind;
@@ -201,6 +261,12 @@ export type WorldEvent =
   | Readonly<{ kind: "message"; text: string }>
   | Readonly<{ kind: "fragment"; id: string; title: string; text: string }>
   | Readonly<{ kind: "gong"; campId: string; state: GongState }>
+  | Readonly<{ kind: "gongChannel"; campId: "stockade"; id: string; seconds: number }>
+  | Readonly<{ kind: "gongDefused"; campId: "stockade" }>
+  | Readonly<{ kind: "gate"; campId: "stockade"; reason: GateReason }>
+  | Readonly<{ kind: "bar"; campId: "stockade"; hp: number; maxHp: number }>
+  | Readonly<{ kind: "reinforce"; campId: string; count: number }>
+  | Readonly<{ kind: "sidepath" }>
   | Readonly<{ kind: "weapon"; weapon: WeaponId }>
   | Readonly<{ kind: "relic"; id: string; name: string; relicKind: RelicKind; lines: readonly string[] }>
   | Readonly<{ kind: "shrine"; id: string; name: string; first: boolean; pending: boolean }>;
@@ -250,9 +316,14 @@ export type World = Readonly<{
   secretsEnabled: boolean;
   /** WP6：盾匪/快刀手与群战导演（feature flag）；关时编组/行为与旧版一致。 */
   enemiesEnabled: boolean;
+  /** WP3/WP4：寨门门闩/侧路/锣手/援兵/逃散（feature flag）；关时寨门、铜锣、清寨与旧版一致。 */
+  siegeEnabled: boolean;
   /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
   director: DirectorView;
+  /** 寨门/铜锣/援兵只读快照（探针/测试用）。 */
+  siege: SiegeView;
   setEnemiesEnabled(on: boolean): void;
+  setSiegeEnabled(on: boolean): void;
   /** 玩家箭袋：当前可发箭数与上限（神龛「箭袋」升级抬高上限）。 */
   quiver: Readonly<{ count: number; cap: number }>;
   update(dt: number, control: Control): WorldEvent[];
@@ -275,20 +346,26 @@ export type World = Readonly<{
   reset(): void;
 }>;
 
-function makeWorldTerrain(scatter: Scatter, outpost: Outpost): CombatWorld {
+type TerrainGate = Readonly<{
+  blocked(x: number, z: number, radius: number): boolean;
+  blocksSight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean;
+}>;
+
+function makeWorldTerrain(scatter: Scatter, outpost: Outpost, gate?: TerrainGate): CombatWorld {
   return {
     heightAt,
     slopeAt,
     walkableAt,
     waterDepthAt,
     waterLevel: LAKE.level,
-    // 树石与寨墙都要挡人：两边的碰撞是同一份数据生成出来的。
-    blockedAt: (x, z, radius) => scatter.blockedAt(x, z, radius) || outpost.blockedAt(x, z, radius),
+    // 树石与寨墙都要挡人：两边的碰撞是同一份数据生成出来的。寨门（siege）关着时也挡人。
+    blockedAt: (x, z, radius) => scatter.blockedAt(x, z, radius) || outpost.blockedAt(x, z, radius) || !!gate?.blocked(x, z, radius),
     bounds: { minX: -WORLD_HALF + 6, maxX: WORLD_HALF - 6, minZ: -WORLD_HALF + 6, maxZ: WORLD_HALF - 6 },
     blocksSight(ax, ay, az, bx, by, bz) {
-      // 山脊挡刀/挡箭，寨墙与厅堂的木石也挡；门洞按真实几何留空。
+      // 山脊挡刀/挡箭，寨墙与厅堂的木石也挡；门洞按真实几何留空（寨门关着时门板挡低处箭矢，锣位仍可射）。
       return raycastTerrain(ax, ay, az, bx, by, bz) !== null
-        || outpostBlocksSegment(outpost, ax, ay, az, bx, by, bz);
+        || outpostBlocksSegment(outpost, ax, ay, az, bx, by, bz)
+        || !!gate?.blocksSight(ax, ay, az, bx, by, bz);
     },
   };
 }
@@ -327,17 +404,37 @@ function enemyName(spec: EnemySpec) {
   if (spec.kind === "spear-guard") return "枪手";
   if (spec.kind === "shield-bandit") return "盾匪";
   if (spec.kind === "swift-bandit") return "快刀手";
+  if (spec.kind === "gong-ringer") return "锣手";
   return "刀匪";
 }
 
+/** WP3 锣手站位（相对寨门据点中心）：在门内一侧、铜锣正下方附近；出生前仍走 spawnPoint 的可走校验。 */
+const RINGER_SPEC: EnemySpec = { kind: "gong-ringer", dx: 1.0, dz: 4.3, hp: 40 };
+
+/** WP3 援兵到场位置（相对据点中心）与兵种：从上山方向赶到，锣破即取消。 */
+const REINFORCE_SPOTS: Readonly<Record<"stockade" | "summit", readonly { dx: number; dz: number; kind: EnemyKind; hp: number }[]>> = {
+  stockade: [
+    { dx: 2, dz: 18, kind: "saber-bandit", hp: 90 },
+    { dx: -2, dz: 14, kind: "saber-bandit", hp: 90 },
+  ],
+  summit: [
+    { dx: 0, dz: 30, kind: "spear-guard", hp: 90 },
+    { dx: 4, dz: 28, kind: "archer", hp: 60 },
+  ],
+};
+
 /** 按据点编组（受 WP6 开关影响）填满敌人列表；createWorld / respawn / 运行时开关共用。 */
-function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, enemiesEnabled: boolean): void {
+function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, enemiesEnabled: boolean, siegeEnabled = false): void {
   out.length = 0;
   let seq = 0;
   for (const camp of camps) {
     if (camp.cleared) continue;
-    for (const spec of campEnemies(camp, enemiesEnabled)) {
+    const specs: EnemySpec[] = [...campEnemies(camp, enemiesEnabled)];
+    // WP3：寨门多一名锣手；默认关时编组保持原样。
+    if (siegeEnabled && camp.id === "stockade") specs.push(RINGER_SPEC);
+    for (const spec of specs) {
       const point = spawnPoint(camp, spec, outpost);
+      const ringer = spec.kind === "gong-ringer";
       const enemy = makeFighter({
         id: `${camp.id}-${seq++}`,
         kind: spec.kind,
@@ -350,7 +447,8 @@ function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, e
         // 驿站原版的敌人一下 18-20 伤：匪首比杂兵重一点，但不能两下打死满血玩家。
         // 快刀手是「攻高血薄」的连斩型：一套三刀（前两刀可弹反/格挡，第三刀红刀收尾）约 96 伤，
         // 站着对砍或拿慢兵器硬拼会死；弹反/翻滚零伤，长兵器（枪）或远程（弓）能抢死它。
-        damageScale: spec.boss ? 0.4 : spec.kind === "swift-bandit" ? 1.1 : 0.34,
+        // 锣手血薄、不追人，只负责读条敲锣：打断/击杀他就是「偷锣」路线。
+        damageScale: spec.boss ? 0.4 : spec.kind === "swift-bandit" ? 1.1 : ringer ? 0.2 : 0.34,
         aggro: camp.radius + 10,
         // 追出据点 2 m 就回头：玩家退到圈外能脱战回血，而不是被一路追杀到山脚。
         leash: camp.radius + 2,
@@ -420,6 +518,7 @@ export function createWorld(
   save: SaveData | null = readSave(),
   secretsEnabled: boolean = flags.secrets,
   enemiesEnabled: boolean = flags.enemies,
+  siegeEnabled: boolean = flags.siege,
 ): World {
   const camps: Camp[] = CAMPS.map((camp) => ({
     ...camp,
@@ -438,6 +537,51 @@ export function createWorld(
     const tw = outpost.tower;
     gongs.push({ campId: "summit", x: tw.x, y: tw.deck + 1.5, z: tw.z + 1.0, r: 0.72, state: "silent" });
   }
+  const stockadeCamp = camps.find((c) => c.id === "stockade")!;
+  const stockadeGong = gongs.find((g) => g.campId === "stockade")!;
+  // —— WP3 寨门状态：门闩耐久、开/关、开门原因与时刻（渲染层据此推门板与门闩动画） ——
+  const gate = {
+    x: stockadeCamp.x,
+    z: stockadeCamp.z + 6.2,
+    halfWidth: SIEGE_GATE_HALF_WIDTH,
+    hp: SIEGE_BAR_MAX_HP,
+    maxHp: SIEGE_BAR_MAX_HP,
+    barBroken: false,
+    open: false,
+    openReason: null as GateReason | null,
+    openAt: null as number | null,
+    announced: false,
+  };
+  // 侧路：东侧山岩外的走廊（x ≥ 寨心 + 11.5）通到寨后；寨后这块圈是“从里侧开门”的落点。
+  const stealthCorridor = { xMin: gate.x + 11.5, zMin: stockadeCamp.z - 20, zMax: stockadeCamp.z + 16 };
+  const stealthZone = { x: gate.x + 12.5, z: stockadeCamp.z - 9.5, r: 3.0 };
+  const inCorridor = (x: number, z: number) => x >= stealthCorridor.xMin && z >= stealthCorridor.zMin && z <= stealthCorridor.zMax;
+  // 寨门关着时：门洞挡人；低处（胸口以下）的箭与视线被门板挡住，锣位（门楼上）仍可射。
+  let siegeActive = siegeEnabled;
+  const gateSightTop = stockadeGong.y - 0.8;
+  const terrainGate: TerrainGate = {
+    blocked(x, z, radius) {
+      if (!siegeActive) return false;
+      const dx = Math.abs(x - gate.x);
+      const dz = Math.abs(z - gate.z);
+      // 门柱两侧的短栅翼（静态，始终挡人）：把守军和玩家都收在门洞与侧路两个入口里。
+      if (dx >= gate.halfWidth - 0.05 && dx <= 5.55 + radius * 0.5 && dz <= 0.42 + radius) return true;
+      // 门洞：门关着时门板挡人，开门后放行。
+      if (!gate.open && dx <= gate.halfWidth + radius * 0.5 && dz <= 0.45 + radius) return true;
+      return false;
+    },
+    blocksSight(ax, ay, az, bx, by, bz) {
+      if (!siegeActive || gate.open) return false;
+      const sa = az - gate.z;
+      const sb = bz - gate.z;
+      if (sa * sb >= 0) return false;
+      const t = sa / (sa - sb);
+      const x = ax + (bx - ax) * t;
+      if (Math.abs(x - gate.x) > gate.halfWidth) return false;
+      const y = ay + (by - ay) * t;
+      return y < gateSightTop;
+    },
+  };
   // 出生点留一块空地：一睁眼先看见主峰，而不是先撞上一堵树墙。
   // 山顶寨要留出整个寨子加院子的空地，否则树会从栅栏里长出来。
   const clearings = [
@@ -449,7 +593,7 @@ export function createWorld(
     { x: START.x, z: START.z, radius: 13 },
   ];
   const scatter = scatterProps(clearings);
-  const terrain = makeWorldTerrain(scatter, outpost);
+  const terrain = makeWorldTerrain(scatter, outpost, terrainGate);
 
   const startX = save?.x ?? START.x;
   const startZ = save?.z ?? START.z;
@@ -477,7 +621,7 @@ export function createWorld(
   player.body.stamina = bonuses.maxStamina;
 
   const enemies: Fighter[] = [];
-  fillEnemies(enemies, camps, outpost, enemiesEnabled);
+  fillEnemies(enemies, camps, outpost, enemiesEnabled, siegeEnabled);
   const director: Director = createDirector();
 
   // 山脚寨门外的练习木人：只给玩家试招，不进据点清剿/存档，也打不死。
@@ -495,6 +639,29 @@ export function createWorld(
     leash: 0,
   });
   training.ai = "camp";
+
+  type Reinforce = {
+    campId: "stockade" | "summit";
+    state: "idle" | "pending" | "arrived" | "cancelled";
+    timer: number;
+    delay: number;
+    count: number;
+    arrived: number;
+  };
+  type FleeState = { t: number; dirX: number; dirZ: number; gone: boolean };
+  const reinforce: Reinforce[] = [
+    { campId: "stockade", state: "idle", timer: 0, delay: SIEGE_REINFORCE_DELAY, count: SIEGE_REINFORCE_COUNT, arrived: 0 },
+    { campId: "summit", state: "idle", timer: 0, delay: SIEGE_REINFORCE_DELAY, count: SIEGE_REINFORCE_COUNT, arrived: 0 },
+  ];
+  if (siegeEnabled && stockadeCamp.cleared) {
+    // 读档时寨门已通：门保持打开，避免玩家读档后被关在寨门外。
+    gate.open = true;
+    gate.openReason = "cleared";
+    gate.openAt = 0;
+    gate.barBroken = true;
+    gate.hp = 0;
+    gate.announced = true;
+  }
 
   const state = {
     player,
@@ -522,13 +689,97 @@ export function createWorld(
     gongs,
     secretsEnabled,
     enemiesEnabled,
+    siegeEnabled,
     quiver: quiverCap,
     shrineInside: new Set<string>(),
+    ringerChannel: 0,
+    reinforce,
+    flee: new Map<string, FleeState>(),
+    stealthHidden: false,
+    stealthHintShown: false,
   };
   (terrain as CombatWorld & { gongs?: readonly Gong[] }).gongs = gongs;
 
   // 体力耗尽/撞墙/上岸的提示做节流，避免贴着墙走时每帧弹一条。
   let lastFeedbackAt = -99;
+
+  // —— WP3 寨门/援兵/逃散：共用小工具 ——
+  function openGate(reason: GateReason): boolean {
+    if (gate.open) return false;
+    gate.open = true;
+    gate.openReason = reason;
+    gate.openAt = state.time;
+    if (reason === "bar" || reason === "cleared") {
+      gate.barBroken = true;
+      gate.hp = 0;
+    }
+    return true;
+  }
+
+  function cancelReinforce(campId: string) {
+    for (const r of reinforce) {
+      if (r.campId === campId && r.state === "pending") {
+        r.state = "cancelled";
+        r.timer = 0;
+      }
+    }
+  }
+
+  function resetSiegeRuntime(keepOpen: boolean) {
+    state.ringerChannel = 0;
+    state.flee.clear();
+    state.stealthHidden = false;
+    state.stealthHintShown = false;
+    for (const r of reinforce) {
+      r.state = "idle";
+      r.timer = 0;
+      r.arrived = 0;
+    }
+    if (!keepOpen) {
+      gate.hp = gate.maxHp;
+      gate.barBroken = false;
+      gate.open = false;
+      gate.openReason = null;
+      gate.openAt = null;
+      gate.announced = false;
+    }
+  }
+
+  function clearCamp(camp: Camp, events: WorldEvent[]) {
+    if (camp.cleared) return;
+    camp.cleared = true;
+    if (state.engaged === camp) state.engaged = null;
+    state.checkpoint = { x: camp.x, z: camp.z };
+    player.hp = Math.min(player.maxHp, player.hp + 25);
+    cancelReinforce(camp.id);
+    // 清光守军也是寨门的开门方式之一：门开了，没倒下的敌人才谈得上“逃散”。
+    if (state.siegeEnabled && camp.id === "stockade" && !gate.open) {
+      gate.open = true;
+      gate.openReason = "cleared";
+      gate.openAt = state.time;
+      gate.barBroken = true;
+      gate.hp = 0;
+    }
+    if (state.siegeEnabled) {
+      for (const e of enemies) {
+        if (e.dead || !e.id.startsWith(camp.id + "-")) continue;
+        let dx = e.body.x - player.body.x;
+        let dz = e.body.z - player.body.z;
+        if (Math.hypot(dx, dz) < 0.2) {
+          dx = e.body.x - camp.x;
+          dz = e.body.z - camp.z;
+        }
+        const len = Math.hypot(dx, dz) || 1;
+        state.flee.set(e.id, { t: 0, dirX: dx / len, dirZ: dz / len, gone: false });
+      }
+    }
+    events.push({ kind: "camp", camp, state: "cleared" });
+    if (api.awardFragment(camp.id)) {
+      const f = FRAGMENTS[camp.id];
+      if (f) events.push({ kind: "fragment", id: camp.id, title: f.title, text: f.text });
+    }
+    api.save();
+  }
 
   const api: World = {
     get player() {
@@ -590,6 +841,59 @@ export function createWorld(
     },
     get enemiesEnabled() {
       return state.enemiesEnabled;
+    },
+    get siegeEnabled() {
+      return state.siegeEnabled;
+    },
+    get siege() {
+      const ringer = enemies.find((e) => e.kind === "gong-ringer" && e.id.startsWith("stockade-")) ?? null;
+      let fleeing = 0;
+      let despawned = 0;
+      for (const [id, fl] of state.flee) {
+        if (fl.gone) {
+          despawned++;
+        } else {
+          const e = enemies.find((x) => x.id === id);
+          if (e && !e.dead) fleeing++;
+        }
+      }
+      return {
+        enabled: state.siegeEnabled,
+        gate: {
+          campId: "stockade" as const,
+          x: gate.x,
+          z: gate.z,
+          halfWidth: gate.halfWidth,
+          hp: gate.hp,
+          maxHp: gate.maxHp,
+          barBroken: gate.barBroken,
+          open: gate.open,
+          openReason: gate.openReason,
+          openAt: gate.openAt,
+        },
+        ringer: ringer
+          ? { id: ringer.id, alive: !ringer.dead, channel: state.ringerChannel, ringDelay: SIEGE_RING_DELAY }
+          : null,
+        reinforcements: reinforce.map((r) => ({
+          campId: r.campId,
+          state: r.state,
+          remaining: Math.max(0, r.timer),
+          delay: r.delay,
+          count: r.count,
+          arrived: r.arrived,
+        })),
+        stealth: {
+          xMin: stealthCorridor.xMin,
+          zMin: stealthCorridor.zMin,
+          zMax: stealthCorridor.zMax,
+          zoneX: stealthZone.x,
+          zoneZ: stealthZone.z,
+          zoneR: stealthZone.r,
+          hidden: state.stealthHidden,
+          hintShown: state.stealthHintShown,
+        },
+        flee: { fleeing, despawned },
+      };
     },
     get director() {
       return snapshotDirector(director);
@@ -702,11 +1006,62 @@ export function createWorld(
         tickDirector(director, dt);
         updateRing(director, enemies, player);
       }
+      // WP3 侧路：玩家藏在东侧走廊里且铜锣未响、守军未惊动时，寨门守军看不见也听不见。
+      state.stealthHidden = state.siegeEnabled
+        && !stockadeCamp.cleared
+        && stockadeGong.state === "silent"
+        && state.engaged !== stockadeCamp
+        && inCorridor(player.body.x, player.body.z);
       for (const enemy of enemies) {
         if (enemy.dead) continue;
         if (Math.hypot(enemy.body.x - player.body.x, enemy.body.z - player.body.z) > 70) continue;
+        const flee = state.flee.get(enemy.id);
+        if (flee) {
+          // WP4：清寨后残敌逃散——不还手，朝远离玩家的方向跑，出圈或超时后消失。
+          stepFighter(enemy, fighters, terrain, dt, combat);
+          enemy.phase = "idle";
+          enemy.timer = 0;
+          enemy.guard = false;
+          if (!flee.gone) {
+            flee.t += dt;
+            const beforeX = enemy.body.x;
+            const beforeZ = enemy.body.z;
+            const yaw = Math.atan2(flee.dirX, flee.dirZ);
+            stepBody(enemy.body, { forward: 0.62, right: 0, yaw, jump: false, climb: false, sprint: false }, terrain, dt);
+            enemy.yaw = yaw;
+            const moved = Math.hypot(enemy.body.x - beforeX, enemy.body.z - beforeZ);
+            if (moved < 0.62 * 4.2 * dt * 0.3) {
+              // 撞树/撞岩：偏转一个角度继续逃。
+              const a = yaw + (enemy.id.length % 2 ? 1.05 : -1.05);
+              flee.dirX = Math.sin(a);
+              flee.dirZ = Math.cos(a);
+            }
+            const camp = camps.find((c) => enemy.id.startsWith(c.id + "-"));
+            const cx = camp ? camp.x : enemy.home.x;
+            const cz = camp ? camp.z : enemy.home.z;
+            const away = Math.hypot(enemy.body.x - cx, enemy.body.z - cz);
+            const limit = camp ? camp.radius + 24 : 30;
+            if (flee.t >= SIEGE_FLEE_SECONDS || away > limit) {
+              flee.gone = true;
+              enemy.dead = true;
+              enemy.hp = 0;
+            }
+          }
+          continue;
+        }
+        // WP3 锣手：守在锣下不追人，只负责读条；被打断/击杀由下面的据点逻辑结算。
+        if (state.siegeEnabled && enemy.kind === "gong-ringer") {
+          stepFighter(enemy, fighters, terrain, dt, combat);
+          enemy.phase = "idle";
+          enemy.timer = 0;
+          enemy.cooldown = 0;
+          enemy.guard = false;
+          continue;
+        }
         stepFighter(enemy, fighters, terrain, dt, combat);
-        updateAI(enemy, player, fighters, terrain, dt, combat, state.enemiesEnabled ? director : undefined);
+        // 潜行中寨门守军不追不看；被看见/打出声响后 engaged 置位，立刻恢复追击。
+        const skipAI = state.siegeEnabled && state.stealthHidden && enemy.id.startsWith("stockade-");
+        if (!skipAI) updateAI(enemy, player, fighters, terrain, dt, combat, state.enemiesEnabled ? director : undefined);
       }
       stepFighter(player, fighters, terrain, dt, combat);
       stepArrows(state.arrows, fighters, terrain, dt, combat);
@@ -735,8 +1090,36 @@ export function createWorld(
           state.quiver -= 1;
         }
         const target = pickTarget(owner, [player, ...enemies], terrain);
-        let aim: { x: number; y: number; z: number };
+        // WP3：玩家瞄准铜锣时优先射锣——按距离+偏角打分，比最近的敌人更靠前就射锣。
+        let gongAim: Gong | null = null;
+        let gongScore = Infinity;
+        if (owner === player) {
+          for (const g of state.gongs) {
+            if (g.state === "broken") continue;
+            const dx = g.x - owner.body.x;
+            const dz = g.z - owner.body.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 22) continue;
+            const gap = angleGap(Math.atan2(dx, dz), owner.yaw);
+            if (gap > 0.75) continue;
+            if (terrain.blocksSight(owner.body.x, owner.body.y + 1.05, owner.body.z, g.x, g.y, g.z)) continue;
+            const score = dist + gap * 8;
+            if (score < gongScore) {
+              gongScore = score;
+              gongAim = g;
+            }
+          }
+        }
+        let targetScore = Infinity;
         if (target) {
+          const dx = target.body.x - owner.body.x;
+          const dz = target.body.z - owner.body.z;
+          targetScore = Math.hypot(dx, dz) + angleGap(Math.atan2(dx, dz), owner.yaw) * 8;
+        }
+        let aim: { x: number; y: number; z: number };
+        if (gongAim && gongScore <= targetScore) {
+          aim = { x: gongAim.x, y: gongAim.y, z: gongAim.z };
+        } else if (target) {
           aim = { x: target.body.x, y: target.body.y + 1.05, z: target.body.z };
         } else {
           aim = {
@@ -749,12 +1132,91 @@ export function createWorld(
       }
       for (const event of combat) events.push(event);
 
+      // —— WP3 寨门：门闩近战（面朝寨门、兵器够得着才砍得到；轻击 20 / 重击 45） ——
+      if (state.siegeEnabled && !gate.open && !gate.barBroken) {
+        for (const event of combat) {
+          if (event.kind !== "swing" || event.fighter !== player.id || player.weapon === "bow") continue;
+          const bx = gate.x;
+          const bz = gate.z - 0.15;
+          const dx = bx - player.body.x;
+          const dz = bz - player.body.z;
+          const horizontal = Math.hypot(dx, dz);
+          const barY = heightAt(gate.x, gate.z) + 1.35;
+          const reach = meleeReach(player.weapon, barY - (player.body.y + 1.05)) + 0.65;
+          const spec = weapons[player.weapon];
+          if (horizontal > reach || angleGap(Math.atan2(dx, dz), player.yaw) > spec.halfAngle + 0.25) continue;
+          const damage = event.attackKind === "normal" ? SIEGE_BAR_LIGHT : SIEGE_BAR_HEAVY;
+          gate.hp = Math.max(0, gate.hp - damage);
+          events.push({ kind: "bar", campId: "stockade", hp: gate.hp, maxHp: gate.maxHp });
+          if (gate.hp <= 0) openGate("bar");
+        }
+      }
+
+      // 寨门被惊动的来源：打中寨门守军；一击没打死锣手 = 偷锣失败，锣手挨打会重读条。
+      let siegeNoise = false;
+      if (state.siegeEnabled) {
+        for (const event of combat) {
+          if (event.kind !== "hit" && event.kind !== "arrowHit") continue;
+          if (!event.target.startsWith("stockade-")) continue;
+          const target = enemies.find((e) => e.id === event.target);
+          if (!target) continue;
+          if (target.kind === "gong-ringer") {
+            // 锣手挨打（没死）：他会立刻扑向铜锣读条；不直接惊动全寨，给“偷锣”留 3.2 s 补刀窗口。
+            if (!target.dead) state.ringerChannel = SIEGE_RING_DELAY;
+          } else {
+            siegeNoise = true;
+          }
+        }
+        for (const event of combat) {
+          if (event.kind !== "kill") continue;
+          const target = enemies.find((e) => e.id === event.target);
+          if (target?.kind === "gong-ringer" && stockadeGong.state === "silent") {
+            events.push({ kind: "gongDefused", campId: "stockade" });
+          }
+        }
+      }
+
       // —— 据点触发与清剿 ——
       let nearCamp: Camp | null = null;
+      const zoneDist = Math.hypot(player.body.x - stealthZone.x, player.body.z - stealthZone.z);
       for (const camp of camps) {
         if (camp.cleared) continue;
         const d = Math.hypot(player.body.x - camp.x, player.body.z - camp.z);
         const alive = enemies.some((e) => e.id.startsWith(camp.id + "-") && !e.dead);
+        const siegeStockade = state.siegeEnabled && camp.id === "stockade";
+        if (siegeStockade) {
+          const hidden = state.stealthHidden;
+          if (d < camp.radius && (!hidden || state.engaged === camp)) nearCamp = camp;
+          // 侧路：藏在东侧走廊里绕到寨后，不惊动守军就从里侧把门打开。
+          if (!gate.open && stockadeGong.state === "silent" && state.engaged !== camp && !siegeNoise && hidden && zoneDist <= stealthZone.r) {
+            openGate("stealth");
+          }
+          // 被看见或打出声响 → 惊动守军；锣手开始读条（没锣手则没人敲锣）。
+          if (!gate.open && state.engaged !== camp) {
+            const detected = siegeNoise || (d < camp.radius && !hidden);
+            if (detected) {
+              state.engaged = camp;
+              events.push({ kind: "camp", camp, state: "engaged" });
+              if (stockadeGong.state === "silent") {
+                const ringer = enemies.find((e) => e.kind === "gong-ringer" && e.id.startsWith("stockade-") && !e.dead);
+                if (ringer) {
+                  state.ringerChannel = SIEGE_RING_DELAY;
+                  events.push({ kind: "gongChannel", campId: "stockade", id: ringer.id, seconds: SIEGE_RING_DELAY });
+                } else {
+                  feedback("锣手已倒：铜锣没人敲了", 3);
+                }
+              }
+            }
+          }
+          // 门开即通关（破门闩/破锣/侧路/清光开门）；清光守军也通关（可选）。
+          if (gate.open || (!alive && d < camp.radius + 6)) clearCamp(camp, events);
+          // 侧路提示只弹一次。
+          if (!camp.cleared && !state.engaged && stockadeGong.state === "silent" && hidden && !state.stealthHintShown) {
+            state.stealthHintShown = true;
+            events.push({ kind: "sidepath" });
+          }
+          continue;
+        }
         if (d < camp.radius) {
           nearCamp = camp;
           if (alive && state.engaged !== camp) {
@@ -766,36 +1228,72 @@ export function createWorld(
           }
         }
         // 收官判定比触发放宽 6 m：最后一刀常常把敌人推倒在圈外，不该因为差半步就白打。
-        if (!alive && d < camp.radius + 6) {
-          camp.cleared = true;
-          state.engaged = null;
-          state.checkpoint = { x: camp.x, z: camp.z };
-          player.hp = Math.min(player.maxHp, player.hp + 25);
-          events.push({ kind: "camp", camp, state: "cleared" });
-          if (api.awardFragment(camp.id)) {
-            const f = FRAGMENTS[camp.id];
-            if (f) events.push({ kind: "fragment", id: camp.id, title: f.title, text: f.text });
-          }
-          api.save();
-        }
-        // 寨门替代通关：破锣后从门洞穿过，不必把寨里人清光。
+        if (!alive && d < camp.radius + 6) clearCamp(camp, events);
+        // 寨门替代通关（仅 siege 关闭时保留旧行为）：破锣后从门洞穿过，不必把寨里人清光。
         if (!camp.cleared && camp.id === "stockade") {
-          const gong = state.gongs.find((g) => g.campId === "stockade");
-          if (gong?.state === "broken" && Math.abs(player.body.x - camp.x) < 5.5 && player.body.z < camp.z - 4) {
-            camp.cleared = true;
-            state.engaged = null;
-            state.checkpoint = { x: camp.x, z: camp.z };
-            player.hp = Math.min(player.maxHp, player.hp + 25);
-            events.push({ kind: "camp", camp, state: "cleared" });
-            if (api.awardFragment(camp.id)) {
-              const f = FRAGMENTS[camp.id];
-              if (f) events.push({ kind: "fragment", id: camp.id, title: f.title, text: f.text });
-            }
-            api.save();
+          if (stockadeGong.state === "broken" && Math.abs(player.body.x - camp.x) < 5.5 && player.body.z < camp.z - 4) {
+            clearCamp(camp, events);
           }
         }
       }
       if (!nearCamp) state.engaged = null;
+
+      // —— WP3 锣手读条 / 援兵到场 / 寨门开启事件（每 tick 一次） ——
+      if (state.siegeEnabled) {
+        if (state.ringerChannel > 0) {
+          const ringer = enemies.find((e) => e.kind === "gong-ringer" && e.id.startsWith("stockade-") && !e.dead);
+          if (stockadeGong.state !== "silent" || !ringer || stockadeCamp.cleared) {
+            state.ringerChannel = 0;
+          } else if ((ringer.lastHitAt >= 0 && ringer.lastHitAt < 0.45) || ringer.stagger > 0) {
+            // 挨打/硬直：读条暂停（命中处理里已把读条重置为满条）。
+          } else {
+            state.ringerChannel = Math.max(0, state.ringerChannel - dt);
+            if (state.ringerChannel <= 0) {
+              if (api.ringGong("stockade")) events.push({ kind: "gong", campId: "stockade", state: "alerted" });
+            }
+          }
+        }
+        for (const r of reinforce) {
+          if (r.state !== "pending") continue;
+          r.timer -= dt;
+          if (r.timer > 0) continue;
+          const camp = camps.find((c) => c.id === r.campId);
+          if (!camp || camp.cleared) {
+            r.state = "cancelled";
+            r.timer = 0;
+            continue;
+          }
+          r.state = "arrived";
+          r.timer = 0;
+          let added = 0;
+          for (const spot of REINFORCE_SPOTS[r.campId]) {
+            if (added >= r.count - r.arrived) break;
+            const x = camp.x + spot.dx;
+            const z = camp.z + spot.dz;
+            const enemy = makeFighter({
+              id: `${camp.id}-rein-${r.arrived + added}`,
+              kind: spot.kind,
+              name: spot.kind === "archer" ? "弓手" : spot.kind === "spear-guard" ? "枪手" : "刀匪",
+              team: "bandit",
+              x, z, y: heightAt(x, z),
+              weapon: weaponOf(spot.kind),
+              hp: spot.hp,
+              damageScale: 0.34,
+              aggro: camp.radius + 18,
+              leash: camp.radius + 18,
+            });
+            enemy.home = { x: camp.x, z: camp.z };
+            enemies.push(enemy);
+            added++;
+          }
+          r.arrived += added;
+          events.push({ kind: "reinforce", campId: r.campId, count: added });
+        }
+        if (gate.open && !gate.announced) {
+          gate.announced = true;
+          events.push({ kind: "gate", campId: "stockade", reason: gate.openReason ?? "bar" });
+        }
+      }
 
       // —— WP5 隐藏点/神龛（开关打开时；main 不依赖这里，主线不要求发现任何隐藏点） ——
       if (state.secretsEnabled && !player.dead) {
@@ -880,7 +1378,30 @@ export function createWorld(
       if (state.enemiesEnabled === on) return;
       state.enemiesEnabled = on;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, on);
+      fillEnemies(enemies, camps, outpost, on, state.siegeEnabled);
+      state.arrows.length = 0;
+      state.engaged = null;
+      state.flee.clear();
+      state.ringerChannel = 0;
+    },
+    setSiegeEnabled(on) {
+      if (state.siegeEnabled === on) return;
+      state.siegeEnabled = on;
+      siegeActive = on;
+      resetSiegeRuntime(false);
+      if (on) {
+        for (const g of gongs) g.state = "silent";
+        if (stockadeCamp.cleared) {
+          gate.open = true;
+          gate.openReason = "cleared";
+          gate.openAt = state.time;
+          gate.barBroken = true;
+          gate.hp = 0;
+          gate.announced = true;
+        }
+      }
+      resetDirector(director);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, on);
       state.arrows.length = 0;
       state.engaged = null;
     },
@@ -930,6 +1451,16 @@ export function createWorld(
           }
         }
       }
+      if (state.siegeEnabled) {
+        if (campId === "stockade") state.ringerChannel = 0;
+        // 锣响 → 援兵 7 s 后到场；这 7 s 内射落铜锣即取消（strikeGong 里处理）。
+        const r = reinforce.find((x) => x.campId === campId);
+        if (r) {
+          r.state = "pending";
+          r.timer = r.delay;
+          r.arrived = 0;
+        }
+      }
       return true;
     },
     strikeGong(campId) {
@@ -945,6 +1476,12 @@ export function createWorld(
             e.giveUp = Math.max(e.giveUp, 3);
           }
         }
+      }
+      if (state.siegeEnabled) {
+        if (campId === "stockade") state.ringerChannel = 0;
+        cancelReinforce(campId);
+        // 破锣即开寨门（三选一里的“破锣”）；门开后的通关与逃散在下一帧据点逻辑里结算。
+        if (campId === "stockade") openGate("gong");
       }
       return true;
     },
@@ -984,12 +1521,17 @@ export function createWorld(
       player.body = makeBody(x, heightAt(x, z), z, player.maxHp);
       player.body.radius = 0.3;
       // 未清掉的据点全部复原：死亡要有代价，但不能把已清的战果清零。
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled);
       resetDirector(director);
       state.arrows.length = 0;
       state.engaged = null;
       state.shrineInside.clear();
       state.quiver = quiverCap;
+      if (state.siegeEnabled) {
+        // 寨门未开时重来：门闩复原、铜锣回静音；已开的寨门保持打开。
+        resetSiegeRuntime(stockadeCamp.cleared);
+        if (!stockadeCamp.cleared) stockadeGong.state = "silent";
+      }
       const respawnBonuses = shrineBonuses(state.shrine);
       player.body.maxStamina = respawnBonuses.maxStamina;
       player.body.stamina = respawnBonuses.maxStamina;
@@ -1004,6 +1546,9 @@ export function createWorld(
       const x = START.x;
       const z = START.z;
       state.checkpoint = { x, z };
+      // WP3/WP4：重新开始时寨门、门闩、铜锣、援兵、逃散一并复原。
+      resetSiegeRuntime(false);
+      for (const g of gongs) g.state = "silent";
       // WP5：重新开始时，路引/笔记/隐藏点/神龛升级/结局与箭袋一并清空。
       state.fragments.length = 0;
       state.notes.length = 0;

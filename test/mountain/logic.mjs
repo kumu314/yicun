@@ -1933,6 +1933,327 @@ test("WP8 配乐状态机：标题/平静/战斗/匪首/胜利/败北的优先�
   assert.equal(/Math\s*\.\s*random/.test(strip("../../src/mountain/music.ts")), false);
 });
 
+console.log("WP3/WP4 寨门（siege 默认关）");
+
+const SIEGE_IDLE = { forward: 0, right: 0, sprint: false, jump: false, climb: false, attack: false, guard: false, aimYaw: 0, weapon: null };
+
+function siegeWorld() {
+  const w = createWorld(null, false, false, true);
+  w.player.maxHp = 100000;
+  w.player.hp = 100000;
+  w.player.body.maxHp = 100000;
+  w.player.body.hp = 100000;
+  return w;
+}
+
+function placePlayer(w, x, z) {
+  const p = w.player.body;
+  p.x = x;
+  p.z = z;
+  p.y = heightAt(x, z);
+  p.vx = 0;
+  p.vy = 0;
+  p.vz = 0;
+}
+
+function runIdle(w, seconds, extra = {}) {
+  const out = [];
+  const frames = Math.round(seconds * 60);
+  for (let i = 0; i < frames; i++) out.push(...w.update(1 / 60, { ...SIEGE_IDLE, ...extra }));
+  return out;
+}
+
+test("siege 默认关：无锣手、无门闩碰撞、进寨即响锣（旧行为不变）", () => {
+  const w = createWorld(null);
+  assert.equal(w.siegeEnabled, false);
+  assert.equal(w.siege.enabled, false);
+  assert.equal(w.siege.gate.open, false);
+  assert.equal(w.enemies.some((e) => e.kind === "gong-ringer"), false);
+  assert.equal(w.world.blockedAt(18, -85.8, 0.42), false, "默认关时寨门不挡人");
+  placePlayer(w, 18, -82);
+  const ev = w.update(1 / 60, SIEGE_IDLE);
+  assert.equal(w.gongs.find((g) => g.campId === "stockade").state, "alerted", "旧逻辑进圈立刻响锣");
+  assert.equal(ev.some((e) => e.kind === "gongChannel"), false);
+  assert.equal(w.siege.reinforcements.every((r) => r.state === "idle"), true);
+  // 旧“破锣后穿门”仍只在破锣后生效。
+  assert.equal(w.siege.gate.open, false);
+});
+
+test("siege：寨门关着挡人；轻击 4 下破门闩开门，记检查点并发路引", () => {
+  const w = siegeWorld();
+  placePlayer(w, 18, -84.3);
+  w.player.yaw = Math.PI;
+  const ringer = w.enemies.find((e) => e.kind === "gong-ringer");
+  ringer.dead = true; // 隔离门闩：不让锣响干扰
+  // 朝门走 40 帧应被门板挡住（门在 z=-85.8，门洞挡到约 z=-85.05）。
+  for (let i = 0; i < 40; i++) w.update(1 / 60, { ...SIEGE_IDLE, forward: 1, aimYaw: Math.PI });
+  assert.ok(w.player.body.z > -85.3, `应被寨门挡住，实际 z=${w.player.body.z.toFixed(2)}`);
+  assert.ok(w.player.body.z < -84.5, "玩家应已贴近寨门");
+  assert.equal(w.siege.gate.open, false);
+  assert.equal(w.world.blockedAt(22, -85.8, 0.42), true, "寨门短栅翼挡人（不能贴门边绕过去）");
+  assert.equal(w.world.blockedAt(24.2, -85.8, 0.42), false, "短栅翼之外可绕行（但会惊动守军）");
+
+  // 面朝寨门连砍 4 刀轻击：门闩 80 → 60 → 40 → 20 → 0。
+  const hpLog = [];
+  const kinds = [];
+  let gateEvents = 0;
+  let cleared = false;
+  for (let i = 0; i < 60 * 6 && !w.siege.gate.open; i++) {
+    const ev = w.update(1 / 60, { ...SIEGE_IDLE, attack: i % 54 < 3, aimYaw: Math.PI });
+    for (const e of ev) {
+      if (e.kind === "bar") hpLog.push(e.hp);
+      if (e.kind === "gate") gateEvents++;
+      if (e.kind === "camp" && e.state === "cleared" && e.camp.id === "stockade") cleared = true;
+      kinds.push(e.kind);
+    }
+  }
+  assert.deepEqual(hpLog, [60, 40, 20, 0], "4 下轻击正好破 80 耐久门闩");
+  assert.equal(w.siege.gate.open, true);
+  assert.equal(w.siege.gate.openReason, "bar");
+  assert.equal(w.siege.gate.barBroken, true);
+  assert.equal(gateEvents, 1, "开门事件只报一次");
+  const camp = w.camps.find((c) => c.id === "stockade");
+  assert.equal(camp.cleared, true, "门开即通关");
+  assert.equal(cleared, true);
+  assert.ok(kinds.includes("fragment"));
+  assert.ok(w.fragments.includes("stockade"));
+  assert.deepEqual(w.checkpoint, { x: camp.x, z: camp.z }, "开门后检查点记在寨门据点");
+  assert.equal(w.world.blockedAt(18, -85.8, 0.42), false, "门开后门洞放行");
+  assert.equal(w.world.blockedAt(22, -85.8, 0.42), true, "门开后短栅翼仍挡人");
+  // 门开后可以从门洞穿过去。
+  for (let i = 0; i < 150; i++) w.update(1 / 60, { ...SIEGE_IDLE, forward: 1, aimYaw: Math.PI });
+  assert.ok(w.player.body.z < -89, `门开后应能穿过门洞，实际 z=${w.player.body.z.toFixed(2)}`);
+  // 重击 2 下也能破闩（另开一局验证）。
+  const w2 = siegeWorld();
+  placePlayer(w2, 18, -84.3);
+  w2.player.yaw = Math.PI;
+  w2.enemies.find((e) => e.kind === "gong-ringer").dead = true;
+  const heavyHp = [];
+  for (let i = 0; i < 60 * 5 && !w2.siege.gate.open; i++) {
+    const ev = w2.update(1 / 60, { ...SIEGE_IDLE, attack: i % 70 < 3, heavy: i % 70 < 3, aimYaw: Math.PI });
+    for (const e of ev) if (e.kind === "bar") heavyHp.push(e.hp);
+  }
+  assert.deepEqual(heavyHp, [35, 0], "2 下重击（45+45）破闩");
+  assert.equal(w2.siege.gate.openReason, "bar");
+});
+
+test("siege：锣手读条 3.2 s 响锣并排援兵；7 s 内破锣取消援兵、门开", () => {
+  const w = siegeWorld();
+  placePlayer(w, 18, -82);
+  let ev = w.update(1 / 60, SIEGE_IDLE);
+  assert.equal(w.engaged?.id, "stockade");
+  assert.ok(ev.some((e) => e.kind === "camp" && e.state === "engaged"));
+  assert.ok(ev.some((e) => e.kind === "gongChannel" && e.campId === "stockade"));
+  assert.equal(w.gongs.find((g) => g.campId === "stockade").state, "silent", "刚进圈锣还没响，先读条");
+  const s0 = w.siege.ringer;
+  assert.ok(s0 && s0.alive && s0.channel > 3.0 && s0.channel <= 3.2);
+
+  ev = runIdle(w, 3.1);
+  assert.equal(w.gongs.find((g) => g.campId === "stockade").state, "silent", "3.1 s 还没到点");
+  assert.equal(w.siege.ringer.channel > 0, true);
+  ev = runIdle(w, 0.2);
+  assert.equal(w.gongs.find((g) => g.campId === "stockade").state, "alerted");
+  assert.ok(ev.some((e) => e.kind === "gong" && e.state === "alerted"));
+  const r1 = w.siege.reinforcements.find((r) => r.campId === "stockade");
+  assert.equal(r1.state, "pending");
+  assert.ok(r1.remaining > 6.7 && r1.remaining <= 7);
+  assert.equal(r1.count, 2);
+  assert.equal(w.enemies.some((e) => e.id.startsWith("stockade-rein-")), false, "援兵还没到场");
+
+  // 7 s 内破锣：门开、通关、援兵取消，之后也不会再刷出来。
+  assert.equal(w.strikeGong("stockade"), true);
+  ev = runIdle(w, 0.05);
+  assert.equal(w.siege.gate.open, true);
+  assert.equal(w.siege.gate.openReason, "gong");
+  assert.equal(w.camps.find((c) => c.id === "stockade").cleared, true);
+  assert.ok(ev.some((e) => e.kind === "gate" && e.reason === "gong"));
+  assert.ok(ev.some((e) => e.kind === "camp" && e.state === "cleared"));
+  const r2 = w.siege.reinforcements.find((r) => r.campId === "stockade");
+  assert.equal(r2.state, "cancelled");
+  assert.equal(r2.arrived, 0);
+  const later = runIdle(w, 7.5);
+  assert.equal(later.some((e) => e.kind === "reinforce"), false, "取消后不再来援兵");
+  assert.equal(w.enemies.some((e) => e.id.startsWith("stockade-rein-")), false);
+  assert.equal(later.filter((e) => e.kind === "gate").length, 0, "开门事件不重复");
+});
+
+test("siege：援兵到场 2 人；随后破锣/开门，残敌逃散且 5 s 内消失", () => {
+  const w = siegeWorld();
+  placePlayer(w, 18, -82);
+  w.update(1 / 60, SIEGE_IDLE);
+  runIdle(w, 3.3);
+  const arrived = runIdle(w, 7.2);
+  const r = w.siege.reinforcements.find((x) => x.campId === "stockade");
+  assert.equal(r.state, "arrived");
+  assert.equal(r.arrived, 2);
+  assert.ok(arrived.some((e) => e.kind === "reinforce" && e.campId === "stockade" && e.count === 2));
+  const rein = w.enemies.filter((e) => e.id.startsWith("stockade-rein-"));
+  assert.equal(rein.length, 2);
+  assert.ok(rein.every((e) => !e.dead && e.team === "bandit" && e.kind === "saber-bandit"));
+
+  // 破锣：门开、通关；活着的 6 名寨门守军（含 2 援兵）全部转入逃散。
+  w.strikeGong("stockade");
+  runIdle(w, 0.1);
+  assert.equal(w.camps.find((c) => c.id === "stockade").cleared, true);
+  assert.equal(w.siege.flee.fleeing, 6);
+  assert.equal(w.siege.flee.despawned, 0);
+  // 逃散期间不再出手：记录清寨后 1 s 内寨门系敌人的 swing/shot 事件数应为 0。
+  const after = runIdle(w, 1.0);
+  const attacks = after.filter((e) => (e.kind === "swing" || e.kind === "shot") && String(e.fighter ?? e.owner).startsWith("stockade-"));
+  assert.equal(attacks.length, 0, "逃散敌不还手");
+  assert.ok(w.siege.flee.fleeing > 0, "1 s 时还在逃");
+  runIdle(w, 4.4);
+  assert.equal(w.siege.flee.fleeing, 0);
+  assert.equal(w.siege.flee.despawned, 6, "5 s 后逃散敌全部消失");
+  assert.equal(w.enemies.filter((e) => e.id.startsWith("stockade-") && !e.dead).length, 0);
+});
+
+test("siege：侧路潜行——走廊里守军不追不看，绕到寨后从里侧开门", () => {
+  const w = siegeWorld();
+  placePlayer(w, 31, -80);
+  let ev = runIdle(w, 0.5);
+  assert.equal(w.siege.stealth.hidden, true);
+  assert.equal(w.siege.stealth.hintShown, true);
+  assert.equal(ev.filter((e) => e.kind === "sidepath").length, 1, "侧路提示只弹一次");
+  assert.equal(w.engaged, null);
+  assert.equal(w.gongs.find((g) => g.campId === "stockade").state, "silent");
+  assert.equal(w.siege.ringer.channel, 0);
+  const posBefore = w.enemies.filter((e) => e.id.startsWith("stockade-")).map((e) => [e.body.x, e.body.z]);
+  const ev2 = runIdle(w, 1.0);
+  const posAfter = w.enemies.filter((e) => e.id.startsWith("stockade-")).map((e) => [e.body.x, e.body.z]);
+  assert.deepEqual(posAfter, posBefore, "潜行中守军原地不动、不追人");
+  assert.equal(ev2.some((e) => e.kind === "camp" || e.kind === "gong" || e.kind === "gongChannel"), false);
+  assert.equal(ev2.filter((e) => e.kind === "sidepath").length, 0, "侧路提示不重复");
+
+  // 绕到寨后落点：从里侧开门（不破锣、不破门闩、不杀一人）。
+  placePlayer(w, 30.5, -101.5);
+  ev = runIdle(w, 0.1);
+  assert.equal(w.siege.gate.open, true);
+  assert.equal(w.siege.gate.openReason, "stealth");
+  assert.equal(w.siege.gate.barBroken, false, "侧路开门不靠砍门闩");
+  const camp = w.camps.find((c) => c.id === "stockade");
+  assert.equal(camp.cleared, true);
+  assert.ok(w.fragments.includes("stockade"));
+  assert.deepEqual(w.checkpoint, { x: camp.x, z: camp.z });
+  assert.ok(ev.some((e) => e.kind === "gate" && e.reason === "stealth"));
+  assert.ok(ev.some((e) => e.kind === "camp" && e.state === "cleared"));
+  assert.equal(w.siege.flee.fleeing, 4, "4 名守军逃散");
+  runIdle(w, 5.3);
+  assert.equal(w.siege.flee.despawned, 4);
+  assert.equal(w.enemies.filter((e) => e.id.startsWith("stockade-") && !e.dead).length, 0);
+});
+
+test("siege：偷锣——潜行两箭射杀锣手，锣始终不响；再射落铜锣开门", () => {
+  const w = siegeWorld();
+  placePlayer(w, 31, -82.5);
+  const ringer = w.enemies.find((e) => e.kind === "gong-ringer");
+  const yaw = Math.atan2(ringer.body.x - w.player.body.x, ringer.body.z - w.player.body.z);
+  w.player.yaw = yaw;
+  w.setWeapon("bow");
+  const ev = [];
+  for (let i = 0; i < 240; i++) {
+    ev.push(...w.update(1 / 60, { ...SIEGE_IDLE, attack: i === 2 || i === 100, aimYaw: yaw, weapon: "bow" }));
+  }
+  assert.equal(ringer.dead, true, "两箭（24×2）应射杀 40 血锣手");
+  assert.ok(ev.some((e) => e.kind === "gongDefused"), "杀锣手给出静音提示事件");
+  assert.equal(ev.some((e) => e.kind === "camp" || e.kind === "gongChannel"), false, "全程没惊动守军");
+  assert.equal(ev.some((e) => e.kind === "gong"), false, "锣没响");
+  assert.equal(w.gongs.find((g) => g.campId === "stockade").state, "silent");
+  assert.equal(w.engaged, null);
+  assert.equal(w.siege.stealth.hidden, true, "仍在潜行");
+  assert.equal(w.siege.gate.open, false, "杀锣手本身不开门");
+
+  // 再对准门楼铜锣射一箭（自动瞄准铜锣、抛物线解算）。
+  const gong = w.gongs.find((g) => g.campId === "stockade");
+  const yawG = Math.atan2(gong.x - w.player.body.x, gong.z - w.player.body.z);
+  w.player.yaw = yawG;
+  const ev2 = [];
+  for (let i = 0; i < 150; i++) {
+    ev2.push(...w.update(1 / 60, { ...SIEGE_IDLE, attack: i === 2, aimYaw: yawG, weapon: "bow" }));
+  }
+  assert.equal(gong.state, "broken");
+  assert.ok(ev2.some((e) => e.kind === "gongHit" && e.campId === "stockade"));
+  assert.equal(w.siege.gate.open, true);
+  assert.equal(w.siege.gate.openReason, "gong");
+  assert.equal(w.camps.find((c) => c.id === "stockade").cleared, true);
+  assert.ok(ev2.some((e) => e.kind === "gate" && e.reason === "gong"));
+});
+
+test("siege：山顶铜锣响后排援兵，破锣取消；读档已通寨门保持打开", () => {
+  const w = siegeWorld();
+  placePlayer(w, 0, -140);
+  let ev = w.update(1 / 60, SIEGE_IDLE);
+  assert.equal(w.engaged?.id, "summit");
+  assert.equal(w.gongs.find((g) => g.campId === "summit").state, "alerted");
+  assert.ok(ev.some((e) => e.kind === "gong" && e.campId === "summit" && e.state === "alerted"));
+  const r = w.siege.reinforcements.find((x) => x.campId === "summit");
+  assert.equal(r.state, "pending");
+  assert.equal(w.siege.gate.open, false, "山顶响锣不应开寨门");
+  assert.equal(w.strikeGong("summit"), true);
+  assert.equal(w.siege.reinforcements.find((x) => x.campId === "summit").state, "cancelled");
+  const later = runIdle(w, 7.3);
+  assert.equal(later.some((e) => e.kind === "reinforce" && e.campId === "summit"), false);
+  assert.equal(w.enemies.some((e) => e.id.startsWith("summit-rein-")), false);
+
+  // 存档里 stockade 已清：读档后门保持打开、无锣手、不再弹开门事件。
+  const save = migrateSave({
+    version: 3, x: 18, z: -80, hp: 100, weapon: "sword",
+    cleared: ["stockade"], checkpoint: { x: 18, z: -92 }, playSeconds: 30,
+  });
+  const loaded = createWorld(save, false, false, true);
+  assert.equal(loaded.siege.gate.open, true);
+  assert.equal(loaded.siege.gate.openReason, "cleared");
+  assert.equal(loaded.siege.gate.barBroken, true);
+  assert.equal(loaded.enemies.some((e) => e.kind === "gong-ringer"), false);
+  const evLoaded = runIdle(loaded, 0.2);
+  assert.equal(evLoaded.some((e) => e.kind === "gate"), false);
+  assert.equal(loaded.world.blockedAt(18, -85.8, 0.42), false, "已开的寨门不再挡人");
+});
+
+test("siege：死亡重生/重开复原寨门、门闩与铜锣；reset 后锣手重新出现", () => {
+  const w = siegeWorld();
+  placePlayer(w, 18, -82);
+  w.update(1 / 60, SIEGE_IDLE);
+  assert.ok(w.siege.ringer.channel > 0);
+  w.respawn();
+  assert.equal(w.siege.gate.open, false);
+  assert.equal(w.siege.gate.hp, w.siege.gate.maxHp);
+  assert.equal(w.siege.ringer.channel, 0);
+  assert.equal(w.siege.ringer.alive, true, "重生后锣手重新站岗");
+  assert.equal(w.gongs.find((g) => g.campId === "stockade").state, "silent");
+  assert.equal(w.siege.reinforcements.every((r) => r.state === "idle"), true);
+
+  // 侧路开门通关后 reset：全部复原。
+  placePlayer(w, 31, -80);
+  runIdle(w, 0.1);
+  placePlayer(w, 30.5, -101.5);
+  runIdle(w, 0.1);
+  assert.equal(w.siege.gate.open, true);
+  w.reset();
+  assert.equal(w.camps.find((c) => c.id === "stockade").cleared, false);
+  assert.equal(w.siege.gate.open, false);
+  assert.equal(w.siege.gate.hp, w.siege.gate.maxHp);
+  assert.equal(w.gongs.find((g) => g.campId === "stockade").state, "silent");
+  assert.equal(w.enemies.some((e) => e.kind === "gong-ringer" && !e.dead), true, "重开后锣手重新站岗");
+  assert.deepEqual(w.siege.flee, { fleeing: 0, despawned: 0 });
+});
+
+test("siege：运行时开关切换补/撤锣手且不改默认关状态；新事件不误触发旧音效", () => {
+  const w = createWorld(null);
+  assert.equal(w.enemies.some((e) => e.kind === "gong-ringer"), false);
+  w.setSiegeEnabled(true);
+  assert.equal(w.siegeEnabled, true);
+  assert.equal(w.enemies.some((e) => e.kind === "gong-ringer"), true);
+  assert.equal(w.world.blockedAt(18, -85.8, 0.42), true);
+  w.setSiegeEnabled(false);
+  assert.equal(w.enemies.some((e) => e.kind === "gong-ringer"), false);
+  assert.equal(w.world.blockedAt(18, -85.8, 0.42), false);
+  assert.equal(soundForWorldEvent({ kind: "gate", campId: "stockade", reason: "bar" }), null);
+  assert.equal(soundForWorldEvent({ kind: "bar", campId: "stockade", hp: 60, maxHp: 80 }), null);
+  assert.equal(soundForWorldEvent({ kind: "sidepath" }), null);
+  assert.equal(soundForWorldEvent({ kind: "gong", campId: "stockade", state: "alerted" }), "gong");
+});
+
 console.log("");
 
 if (failures.length) {

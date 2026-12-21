@@ -315,7 +315,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **验证**：`node test/mountain/logic.mjs` **52/52**（新增铜锣响/破/箭中/敌人散开；破锣后过门算清寨且不必清光）；`tsc --noEmit` 0 错；`MOUNTAIN_HEADED=1 node scripts/mountain-gong.mjs http://127.0.0.1:5392` 通过：进寨前 `silent`、mesh 存在；进寨后 `alerted`、提示可见；破锣后 `broken`、mesh 隐藏；把玩家移到门内后 `stockade.cleared=true` 且仍有 3 名敌人存活，零报错。`dist/mountain.html` raw 3,356,871 B、gzip-6 846,660 B、SHA-256 `99f3274c70a8…`。
 
-**未做**：寨门“破门闩”与侧路潜入还没做；援兵实体、弓手上墙、锣手独立敌人也未做。目前是“破锣后过门”与“清光”两条路，WP3 仍未整项完成。
+**后续（2026-12-21 已补齐，默认关）**：寨门“破门闩”、侧路潜入、锣手独立敌人（读条/打断/偷锣）、援兵实体、射锣自动瞄准与静音可见已随 `siege` 开关落地，见 §2.10；默认关时仍是本节的旧行为（进圈立刻响锣、破锣后过门/清光两条路），`mountain-gong.mjs` 回归通过。
 
 ### 2.3 清寨三变化（WP4，2026-12-20）
 
@@ -323,7 +323,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **验证**：`tsc --noEmit` 0 错，逻辑 52/52；`MOUNTAIN_HEADED=1 node scripts/mountain-clear.mjs http://127.0.0.1:5392` 通过：清寨前无 `banner-cleared-camp`，把山脚哨卡设为 cleared 后旗材质切换、`ember-flames-foothill` 关闭、全图打开且截图可见「哨卡已清：挑夫重新上路」注脚，零报错。`dist/mountain.html` raw 3,358,181 B、gzip-6 846,796 B、SHA-256 `3ea268aff3d6…`。全山 `mountain-campaign.mjs 4 600` 六据点全清、0 死亡、零报错；240 s/寨版本在宿主负载下松林段超时，已给 campaign 加 5 s 定时 `bringToFront` 防窗口遮挡。
 
-**未做**：寨门开/逃散敌减少、望楼灯单独熄灭还没做；WP4 的三处可见变化已落地（旗、火/灯、地图注脚）。
+**后续（2026-12-21 已补齐，默认关）**：寨门开/残敌逃散、门楼竖幅换「义」、望楼灯单独熄灭已随 `siege` 开关落地，见 §2.10；默认关时仍保持本节行为（旗/火/灯压暗/地图注脚），`mountain-clear.mjs` 回归通过。
 
 ### 2.4 隐藏点与神龛（WP5，2026-12-21）
 
@@ -507,12 +507,54 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 
 **边界**：零外部资产/贴图仍保持；人物手指是分段圆柱收握、不是雕刻级；暗调后默认档可读性由 `cg-*.png` 与回归截图确认，未重跑 WP6/WP7 性能轮；共享负载仍高，WP0 干净整轮与真机/试玩门状态同 §已知限制。
 
+### 2.10 寨门：WP3 完整 + WP4 余项（`siege`，默认关，2026-12-21）
+
+**开关**：`features.ts` 扩为 `{ secrets, enemies, weather, siege }`，默认全关；URL `?flags=siege|all`、`?wp3=1`、`?wp4=1` 或运行时 `window.__mountain.flags.set("siege", on)`。默认关时：寨门据点仍是 3 人、进圈立刻响锣、寨门/短栅翼不挡人、无门板/门闩网格、无锣手标记/方位标/援兵/逃散；`?flags=siege` 才启用整套 WP3/WP4 余项（两件都落在寨门据点，合成一个开关避免半截状态）。
+
+**决策（为什么这样做）**：
+- 寨门目标从“清光”改为“打开寨门”四选一：**破门闩 / 破锣 / 侧路潜入 / 清光守军**。门开即 `stockade.cleared=true`、检查点记寨心 `(18,-92)`、发路引、写档、`gate` 事件只报一次；地图沿用 `CAMP_NOTES.stockade = "寨门已开：山路通了"`。
+- 门洞与两翼短栅（`|x-18| ∈ [2.05, 5.55]`、门平面 ±0.42 m）在 `siege` 下挡人：门关时门洞 `|x-18| ≤ 2.1+0.5r` 也挡；门开后只放行门洞。这样守军不能贴着门边绕到玩家背后，玩家也不能从门缝边挤过去；短栅翼外仍可绕行，但进寨半径会惊动守军。寨门关着时还挡低处（低于锣位 0.8 m）的箭与视线，锣位本身可射。
+- 门闩 80 耐久：轻击 20（4 下）、重击 45（2 下）；只认玩家近战 `swing`，面朝寨门且兵器 `meleeReach + 0.65` 够得着；弓不能砸门闩。
+- 铜锣状态机保持 `silent → alerted → broken`；`siege` 下寨门据点多一名 `gong-ringer`（锣手，40 血、第 4 人、不追人、只读条）。被发现/打中非锣手守军 → 惊动，锣手开始 **3.2 s** 读条；读条中挨打重置为 3.2 s（并暂停 0.45 s），击杀锣手或射落铜锣即打断。未响锣前击杀锣手 → 锣保持 `silent`、发 `gongDefused`；响锣后不再接受“补偷”。
+- 只有玩家队伍的箭能触发 `gongHit`（`combat.ts`）：此前敌方弓手的箭也会把自家铜锣射落，探针实测抓到，已修。
+- 玩家弓自动瞄准：候选 = `pickTarget` 的敌人目标与 22 m 内、正前 0.75 rad、视线可达的未破铜锣，按 `距离 + 偏角×8` 取小者；射锣用同一套抛物线解算。贴脸敌人优先于锣（合理），想射锣得拉开半步或先清近身。
+- 锣响 → 援兵 `pending` **7 s** 后到场 2 人（寨门：南面 `(20,-74)/(16,-78)` 刀匪；山顶：`(0,-118)/(4,-120)` 枪手+弓手）；7 s 内破锣即 `cancelled`，之后不再刷。`strikeGong("stockade")` 同时开门（reason `gong`）。
+- 侧路：东侧走廊 `x ≥ 29.5`、`z ∈ [-112,-76]`；满足 `siege` 开启、寨门未清、锣 `silent`、未惊动、人在走廊 → `stealth.hidden=true`，寨门守军跳过 AI（不追不看、原地不动），首次给一次 `sidepath` 提示。走到寨后落点 `(30.5,-101.5)` 半径 3.0 m 且仍未被发现 → 从里侧开门（reason `stealth`，门闩不破）。离开走廊进寨半径、打中守军（非致命）或锣响 → 惊动，潜行失效。
+- 清寨后逃散：`siege` 下清寨时仍活着的守军（含已到场援兵）进入逃散——不还手、朝远离玩家方向跑（撞树石偏转），5 s 或离寨心超过 `radius+24` 后消失；`siege.flee = { fleeing, despawned }` 可观测。
+- 重生/重开：未开寨门时 `respawn()` 复原门闩/寨门/寨门铜锣为静音/取消援兵/清逃散；`reset()` 全复原并重新生成锣手；读档时若 `stockade` 已清则门保持打开（`openReason: "cleared"`），不刷锣手。
+- 静音可见：`siege` 下 60 m 内未破的锣有加性光柱 `gong-beam-<camp>` + 柔光晕 `gong-halo-<camp>`（`M.spark`，7.5 m 内收起免得贴脸糊屏；响锣/读条更急）；锣手头顶名牌用 `.enemy-tag.ringer`，`<u>` 写「守锣 / 敲锣 x.x / 锣破」；屏幕方位标 `#gong-edge`（`render.ts` 动态建，`style.css` 样式）在画面内浮在锣上方 62 px、画面外贴安全矩形边缘，朝向环旋转指向锣，状态 `silent / ringing / alerted`。
+- WP4 余项：门板/门闩只在 `siege` 首次 `setGate(true)` 时懒建（每扇门 3 个合并网格：竖板/横档/铁带；门闩 2 个网格），开门 1.15 s 内两扇向内旋 1.85 rad，门闩 0.7 s 倒下后隐藏；门楼两侧「寨」字竖幅随清寨换「义」；望楼灯笼拆成独立网格 `summit-tower-lamp-paper` 并给 `tower-light` 打 `lamp` 标记，`siege` 下清寨后灯强度归 0、灯笼隐藏（默认关仍只按旧逻辑压暗到 12%）。
+- UI/事件：新增 `gongChannel / gongDefused / gate / bar / reinforce / sidepath` 事件与 `bar` 伤害提示、`寨门已开（门闩断了/铜锣已破/侧路潜入/守军清光）`、援兵到场、侧路提示；`showBanner` 在 `siege` 下把寨门交战的说明改成「…锣手守在门楼下：破门闩、破锣，或走东侧小路。」；`__mountain.siege = { enabled, state }` 暴露只读快照。
+
+**验证**：
+- 逻辑：`node test/mountain/logic.mjs` **74/74**（原 65 + 新增 9：默认关旧行为、寨门/短栅翼碰撞与 4 轻/2 重破闩、3.2 s 读条与 7 s 内破锣取消援兵、援兵到场 2 人+6 人逃散 5 s 清空、侧路潜行不追不动+寨后开门、偷锣两箭杀锣手+射锣开门、山顶援兵取消+读档已开门、重生/重开复原、运行时开关与新事件音效）。`tsc --noEmit` 0 错。
+- 构建：`npm run build` 通过；`dist/mountain.html` raw **3,774,552 B**、gzip-6 **958,569 B**、SHA-256 `a0d1556a1bbcc6e784fb9cc7dfba0f95d1eb9e947efbdf38cb4ab1f66f0a0ae7`（记 `a0d1556a1bbc`）；距 1,048,576 B 封顶余量 **90,007 B**；相对 2.9 的 gzip 增量 **+4,951 B**。
+- 浏览器探针 `MOUNTAIN_HEADED=1 node scripts/mountain-siege.mjs http://127.0.0.1:5392`（headed Chrome，1280×720、DPR 1；报告 `D:/opencode_temp/shots/mountain-siege-report.json`，含脚本路径、构建 SHA/raw/gzip、日期、环境/档位/渲染器/帧数/可见性、视口/DPR、种子、负载、阈值、截图 sha256）：**8 个 act 全过、零 pageerror**：
+  - A 默认关：`flags.siege=false`、无锣手（寨门 3 人）、进圈即 `alerted`、无门板/门闩节点、方位标隐藏、光柱禁用、寨门不挡人。
+  - B `?flags=siege` 偷锣线：走廊 `hidden=true`、锣手名牌「锣手/守锣」、方位标 silent、光柱/光晕开、门板/门闩节点各就位；真实换弓两箭杀锣手（`engaged=null`、`gong=silent`、`toast` 含「锣手已倒」）；再射一箭落锣 → `gate.open=true / reason=gong`、`stockade.cleared=true`、路引 `stockade`、方位标隐藏、光柱/铜锣网格隐藏、门楼竖幅 `banner-stockade-gate-cleared ×2`、据点旗 `banner-cleared-camp`、火苗网格禁用、残敌逃散；门板 `leftRotY=1.85 / rightRotY=-1.85`、门闩禁用；逃散 5 s 后全部 `despawned`、存活 0；山海图打开。
+  - C `?wp3=1` 强攻线：进圈读条 → `alerted` + 援兵 `pending` → 7 s 内真实射落铜锣 → 门开 `reason=gong`、通关、援兵 `cancelled`、无援兵实体。
+  - G 强攻视觉：读条帧 `#gong-edge.ringing` + 名牌「敲锣 x.x」；响锣帧 `.alerted` + toast。
+  - D1 `?wp4=1` 门闩线：寨门关时 `blockedAt(18,-85.8,0.42)=true`、玩家在门外停住、门板 0 rad、门闩可见、方位标 ringing、名牌「敲锣 x.x」；真实四刀后 `gate.hp=0 / barBroken=true / reason=bar`、通关、路引、援兵未到场或取消、4 人逃散 5 s 后 `despawned=4`；门板全开、门闩禁用。
+  - F 关门外观机位：`siege-gate-closed.png`（整门 + 门闩 + 锣手标记 + 方位标 + 新横幅说明）。
+  - D2 援兵到场：`alerted` 后 7 s 到场 2 名刀匪（`arrived=2`、存活 6、toast「援兵到了」）→ 射落铜锣 → 门开、6 人逃散、5 s 后 `despawned=6`、存活 0。
+  - E WP4 望楼灯：清寨前 `tower-light=0.58`、灯笼网格启用、火苗启用；置 `summit.cleared=true` 后 `tower-light=0`、灯笼禁用、`banner-summit-cleared-gate ×2`、火苗禁用；同机位截图 `siege-summit-lamp-on/off.png`。
+  - 截图（sha256 前 12）：`siege-corridor.png` `772eaa897ed5`、`siege-gate-open.png` `69358cd006a0`、`siege-map-open.png` `193c27c4e34b`、`siege-front-channel.png` `5221bce5a6e6`、`siege-alerted.png` `f5f7907e3940`、`siege-gate-closed.png` `623da069c0f6`、`siege-summit-lamp-on.png` `db7bfd62fcea`、`siege-summit-lamp-off.png` `0312091bf736`。
+- 默认关回归（headed，构建 `a0d1556a1bbc`）：`mountain-gong.mjs` ok、`mountain-clear.mjs` ok、`mountain-check.mjs` 通过、`mountain-outpost.mjs` pass、`mountain-cg.mjs` 9 机位 pass、`mountain-character.mjs` verdict ok（glb 801,912 B / buildGzip 958,569 B）；`mountain-campaign.mjs 4 600` 见下方回归记录。
+
+**边界/未做**：
+- WP3/WP4 的真人试玩门未做：3 名新玩家中 ≥2 人能说出清寨后多了什么、强攻/偷锣两条路线真人手感与难度、侧路提示是否足够显眼。
+- 探针为让确定性状态机在慢机子上跑完，C/D1/D2/E 临时调高玩家气血（见各 act 读数）；键鼠输入与状态判定是真实的，但读数不用于声称难度/手感。
+- 低负载性能轮（四场景+冷启动）、iOS 真机、10 分钟首局/冷启动 ≤2 s 仍未做；本轮只记录 gzip 增量 +4,951 B 与功能/回归证据。
+- 守军被关在寨门内（两翼短栅挡人）后会局部绕行尝试从翼端绕出，可能被 `giveUp` 逻辑放弃；没有为寨门做专门寻路。
+- 默认关也受 `stepArrows` 修复影响：敌方箭不再射落铜锣（旧探针未依赖此错误行为）。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
 - 一次攀爬在 46° 以上陡坡只能上约 4.6 m（体力 100、消耗 16/s），掉下崖必须沿山路绕回。
 - 没有音乐/环境声，没有任务与对话；据点清除有横幅、锣声与 HUD 文本。隐藏点（神龛/遗物）默认关，需 `?wp5=1` 或运行时 `flags.set("secrets", true)` 打开。盾匪/快刀手默认关，需 `?wp6=1` 或 `flags.set("enemies", true)` 打开；默认关仍是 16 人原编组、259 网格。
 - WP6 的「盾匪教换解法、快刀手教弹反/翻滚」目前由逻辑矩阵与浏览器探针验证，**3 名新玩家 ≥2 人能复述的试玩门仍未做**；导演环位只用于走位，画面不画可视圆环；WP6 预算轮采样负载 56–100%，按停止规则只记受污染读数，性能门待低负载复测。
+- 寨门（WP3 完整 + WP4 余项）默认关，需 `?flags=siege` / `?wp3=1` / `?wp4=1` 或 `flags.set("siege", true)`；开时寨门据点 4 人（含锣手）、门洞+两翼短栅挡人、门闩 80 耐久、锣手 3.2 s 读条、援兵 7 s 到场 2 人、侧路走廊潜行、清寨残敌 5 s 内逃散、望楼灯单独熄灭。真人试玩（3 人里 2 人能说出清寨变化/强攻与偷锣手感）未做；`mountain-siege.mjs` 为跑完确定性状态机在部分 act 临时调高玩家气血，只作功能/视觉证据。
 - 天气（WP7）默认关，需 `?wp7=1` 或 `flags.set("weather", true)`；只改视觉，不改弓手视野/体力/巡逻；按区域与海拔切换，无昼夜循环；雪是程序化薄实例球，不是粒子/贴图资产；松林 fps 轮的开关侧负载 84%，严格低负载复测待补（同轮 60/60、draw +0）。
 - WP8 字体只覆盖 32 个标题/匾额用字，正文与长文本仍走系统宋体；配乐是程序化短循环，不是完整配乐；转场是 CSS 墨迹；10 分钟首局/3 名新玩家试玩与冷启动 ≤2 s 仍未做。
 - 行者建模仍是程序化几何模型：手部有掌骨/指节棱与三节收握但仍是分段圆柱团握、没有雕刻级手指或布料模拟；四兵器均由 `scripts/build-arms-offline.py` 重建为 48 部件 GLB 并从 `arms.glb` 挂接（`weapon-*.png` 特写）；`art/preview/` 三张仍是首轮图，最新六机位看 `char-*.png`。
@@ -527,7 +569,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 ## 下一步（若继续）
 
 1. 决定是否把 `engine/` 的武器表与山地共用，还是各自维护。
-2. 据点清掉之后换成己方旗帜，现在旗色不随战况变。
+2. 据点清掉之后换己方旗帜（WP4 已做：旗→「义」、火弱/灯灭、地图注脚；寨门开/逃散/望楼灯在 `siege` 开关下）；剩余是真人试玩门与低负载性能整轮。
 3. 敌人绕行只做局部切线，长断崖仍会放弃；要更远的追击需要一张导航图。
 4. 真机（iOS Safari / Android Chrome）各跑一遍触屏。
 5. 玩法扩建方案（数量换节奏、弹反/翻滚、铜锣警报、信筒主线等，**提案未实施**）：见 [mountain-plan.md](mountain-plan.md)。
