@@ -792,23 +792,29 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     const colors: number[] = [];
     const indices: number[] = [];
     const snowCol = [0.9, 0.94, 0.97];
-    for (let i = 0; i <= seg; i++) {
+    // 四频脊线噪声：主峰 + 侧脊 + 岩棱 + 碎峰；幂次不宜过低，否则 1-|sin| 尖点会拉出竖直薄崖。
+    const ns: number[] = [];
+    for (let i = 0; i < seg; i++) {
       const a = (i / seg) * Math.PI * 2;
-      // 四频脊线噪声：主峰 + 侧脊 + 岩棱 + 碎峰，峰顶带明暗与积雪过渡；
-      // 幂次不宜过低，否则 1-|sin| 的尖点会在屏幕上拉出竖直薄崖。
-      const n =
+      ns.push(
         0.46 * Math.pow(1 - Math.abs(Math.sin(a * 2 + ridge.seed)), 1.5) +
         0.28 * Math.pow(1 - Math.abs(Math.sin(a * 5 + ridge.seed * 1.9)), 1.7) +
         0.16 * Math.pow(1 - Math.abs(Math.sin(a * 11 + ridge.seed * 2.7)), 1.9) +
-        0.10 * Math.pow(1 - Math.abs(Math.sin(a * 23 + ridge.seed * 3.3)), 2.0);
+        0.10 * Math.pow(1 - Math.abs(Math.sin(a * 23 + ridge.seed * 3.3)), 2.0),
+      );
+    }
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const n = ns[i % seg];
+      // 颜色用邻域平滑后的 n：避免单个尖峰顶点在环上拉出一条竖直雪白条。
+      const nSmooth = (ns[(i - 1 + seg) % seg] + n * 2 + ns[(i + 1) % seg]) / 4;
       const h = ridge.minH + (ridge.maxH - ridge.minH) * n;
       const x = Math.cos(a) * ridge.radius;
       const z = Math.sin(a) * ridge.radius;
       positions.push(x, -70, z);
       colors.push(ridge.bottom[0], ridge.bottom[1], ridge.bottom[2], 1);
-      // 宽缓的积雪过渡：避免单个尖峰顶点拉出一条竖直雪白条。
-      const snowT = ridge.snow * 0.72 * clamp((n - 0.32) / 0.68, 0, 1);
-      const shade = 0.92 + 0.16 * n;
+      const snowT = ridge.snow * 0.62 * clamp((nSmooth - 0.3) / 0.7, 0, 1);
+      const shade = 0.92 + 0.16 * nSmooth;
       const top = mix(ridge.top, snowCol, snowT).map((v) => v * shade);
       positions.push(x, h, z);
       colors.push(top[0], top[1], top[2], 1);

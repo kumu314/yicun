@@ -35,10 +35,11 @@ try {
   });
   await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
   await page.waitForFunction(() => !document.getElementById("start-go").disabled, undefined, { timeout: 180000 });
-  await page.evaluate(() => {
+  await page.evaluate((tier) => {
     localStorage.clear();
     localStorage.setItem("yicun.mountain.trainingHint", "1");
-  });
+    if (tier) localStorage.setItem("yicun.mountain.quality", tier);
+  }, process.env.VISUAL_TIER ?? "");
   await page.reload({ waitUntil: "load", timeout: 180000 });
   await page.waitForFunction(() => !document.getElementById("start-go").disabled, undefined, { timeout: 180000 });
   await page.click("#start-go");

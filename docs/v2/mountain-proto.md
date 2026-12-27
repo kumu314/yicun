@@ -628,7 +628,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 ### 2.14 视觉切片：引导风草浪 / 山岚云海 / 岸线泡沫（2026-12-28）
 
 - `environment.ts`：注入 default 顶点着色器的 `uWindTime`/`uWindStrength`，仅草/花材质在 `onBindObservable` 开风（西南→东北同向草浪，卡高平方衰减）；草卡尺寸 0.72×0.52→0.92×0.72、取样 4.0/0.30→3.4/0.42；远山环 168→320 段、四频脊线+宽缓积雪、新增 `mist-0/1` 两层三行淡出雾带；湖面/泡沫步长 1.6→1.2 m、泡沫双侧淡出、浅/深水色与水法线强度微调（`materials.ts` 2.0→2.4）。不改高度场、人物模型、既有材质名与文案。
-- 验收：`scripts/mountain-visual.mjs` 4 截图零报错（`visual-foothill-a/b.png` 双时刻、`visual-lake.png`、`visual-summit.png`）；`mountain-full.mjs` 4/4、`mountain-check`、`logic.mjs` 99/99、基线 5/5、HTTP==磁盘；构建 gzip-6 968,744 B / SHA `6b5858c34f62…`。`mountain-perf.mjs` 为 100% 负载污染轮，不作性能结论；`mountain-enemies.mjs` 仅两项既有过期阈值仍红。详见 [mountain-fun-plan.md](mountain-fun-plan.md) §12.8。
+- 验收：`scripts/mountain-visual.mjs` 4 截图零报错（`visual-foothill-a/b.png` 双时刻、`visual-lake.png`、`visual-summit.png`；`VISUAL_TIER=high` 复核高密度草浪）；`mountain-full.mjs` 4/4、`mountain-check`、`logic.mjs` 99/99、基线 5/5、HTTP==磁盘；构建 gzip-6 968,761 B / SHA `74230f184985…`。`mountain-perf.mjs` 为 100% 负载污染轮，不作性能结论；`mountain-enemies.mjs` 仅两项既有过期阈值仍红。详见 [mountain-fun-plan.md](mountain-fun-plan.md) §12.8。
 
 ## 已知限制
 

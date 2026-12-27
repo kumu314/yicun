@@ -458,6 +458,7 @@
 **验收读数**
 - 视觉探针 `MOUNTAIN_HEADED=1 node scripts/mountain-visual.mjs http://127.0.0.1:5392`（报告 `D:/opencode_temp/shots/mountain-visual-report.json`，截图 `visual-foothill-a/b.png` 双时刻、`visual-lake.png`、`visual-summit.png`）：**4/4 图、零 console/pageerror、ok=true**；双时刻草尖相位变化可见，湖岸泡沫由锯齿硬边变为柔和浅水带，远山竖直雪白条消除。`VISUAL_DIAG=1` 可逐组关远景做隔离诊断。
 - 功能回归：`mountain-full.mjs` **4/4 act 全过**（负载 56%）、`mountain-check` 通过、`logic.mjs` **99/99**、`mountain-baseline-guard` 5/5、`mountain-build-guard` HTTP==磁盘；`mountain-enemies.mjs` 功能项全过，仅 `baselineMeshes`（259）与 `buildWithinWp6Budget`（15,360 B）两项**此前已过期的阈值**仍红，未借本轮改门。
-- 构建：`dist/mountain.html` raw **3,794,532 B** / gzip-6 **968,744 B**（较基线 959,037 +9,707 B，距 1,048,576 封顶余 **79,832 B**），SHA-256 `6b5858c34f62213d0cb92e4724abd1e15e7ce4905380148febcababad1418d00`。
+- 高画质复核：`VISUAL_TIER=high`（草 1.0、后处理 full、阴影/点光开）截图确认高密度草浪与柔化岸线；远山颜色改用邻域平滑后的脊线值，消掉最后一条单顶点积雪亮条。`mountain-full.mjs` 最终构建复跑 **4/4、ok=true**（负载 51%）。
+- 构建：`dist/mountain.html` raw **3,794,642 B** / gzip-6 **968,761 B**（较基线 959,037 +9,724 B，距 1,048,576 封顶余 **79,815 B**），SHA-256 `74230f1849856493c07cebe527a578639ff1b68a70f817534575b474b7aa3448`。
 - 性能：`mountain-perf.mjs` 在宿主 100% 负载污染轮记录 `foothill-start 53.9 fps / camp-melee 37.7 fps / summit-boss 37.8 fps / cold 4716 ms / glError=0 / pageErrors=0`，判据标记 `contention:true, validCleanBaseline:false`——**不作性能通过结论**，待低负载窗口复测。
 
