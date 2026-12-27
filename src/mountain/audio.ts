@@ -8,7 +8,7 @@ import { PENTATONIC, musicStepSeconds, type MusicState } from "./music.ts";
 
 export type SoundName =
   | "whoosh" | "heavyWhoosh" | "telegraph"
-  | "hit" | "hurt" | "block" | "shieldBlock" | "shieldBreak" | "parry" | "guardBreak" | "execute"
+  | "hit" | "hurt" | "block" | "shieldBlock" | "shieldBreak" | "disarm" | "parry" | "guardBreak" | "execute"
   | "roll" | "kill" | "bow" | "arrow" | "arrowMiss"
   | "campEngaged" | "campCleared" | "death" | "respawn" | "weapon"
   | "gong" | "drum" | "step"
@@ -28,6 +28,8 @@ export function soundForWorldEvent(event: WorldEvent): SoundName | null {
       return "shieldBlock";
     case "shieldBreak":
       return "shieldBreak";
+    case "disarm":
+      return "disarm";
     case "parry":
       return "parry";
     case "guardBreak":
@@ -213,6 +215,12 @@ export function createAudio(): Audio {
         noise(0.2, 0.24, 1400, 0.9, "bandpass");
         tone(180, 0.24, "sawtooth", 0.16, -120);
         noise(0.1, 0.12, 360, 0.7, "lowpass", 0.05);
+        break;
+      // v2 缴械：鞭梢抽落兵器的金属回弹（两段下行的清脆铁音 + 落地短噪）。
+      case "disarm":
+        tone(1240, 0.08, "square", 0.1);
+        tone(820, 0.14, "triangle", 0.14, -260, 0.06);
+        noise(0.12, 0.12, 2600, 2.2, "bandpass", 0.1);
         break;
       case "parry": tone(1760, 0.18, "sine", 0.16); tone(2640, 0.22, "sine", 0.1, 0, 0.01); noise(0.06, 0.12, 5000, 1.6); break;
       case "guardBreak": tone(140, 0.2, "sawtooth", 0.2, -80); noise(0.18, 0.2, 500, 0.6, "lowpass"); break;

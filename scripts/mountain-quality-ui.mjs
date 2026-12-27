@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { launchGameBrowser } from "./browser-support.mjs";
 
-const url = (process.argv[2] ?? "http://127.0.0.1:5391") + "/mountain.html";
+const url = (process.argv[2] ?? "http://127.0.0.1:5391") + "/mountain.html?classic=1";
 const outFile = process.argv[3] ?? "D:/opencode_temp/shots/mountain-quality-ui-report.json";
 mkdirSync("D:/opencode_temp/shots", { recursive: true });
 

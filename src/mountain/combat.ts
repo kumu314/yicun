@@ -114,6 +114,10 @@ export type Fighter = {
   slipDirZ: number;
   slipExposed: number;
   slipReady: boolean;
+  /** full/v2：剑弹反后的反击窗口（秒）；窗口内下一记命中加伤并额外削破绽。 */
+  riposte: number;
+  /** full/v2：被鞭重击缴械的剩余秒数；> 0 时不能起手，近战后撤。 */
+  disarmed: number;
 };
 
 export type Arrow = {
@@ -128,6 +132,8 @@ export type Arrow = {
   vz: number;
   ttl: number;
   damage: number;
+  /** full/v2：长按重射的箭（更高伤害、更强打断）。 */
+  heavy?: boolean;
 };
 
 export type CombatWorld = TerrainWorld &
@@ -140,21 +146,24 @@ export type CombatWorld = TerrainWorld &
     tempo?: boolean;
     /** 坡地失衡开关（slope）：缺省/undefined 等价于关。 */
     slope?: boolean;
+    /** full/v2 战斗重制（武器独有动词/敌人压力/玩家断招）：缺省/undefined 等价于关。 */
+    v2?: boolean;
   }>;
 
 export type CombatEvent =
   | Readonly<{ kind: "swing"; fighter: string; weapon: WeaponId; attackKind: AttackKind }>
-  | Readonly<{ kind: "hit"; fighter: string; target: string; damage: number; x: number; y: number; z: number; unblockable?: boolean; fromBack?: boolean }>
+  | Readonly<{ kind: "hit"; fighter: string; target: string; damage: number; x: number; y: number; z: number; unblockable?: boolean; fromBack?: boolean; riposte?: boolean }>
   | Readonly<{ kind: "block"; fighter: string; target: string; x: number; y: number; z: number; damage?: number }>
   | Readonly<{ kind: "shieldBlock"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "shieldBreak"; fighter: string; target: string; x: number; y: number; z: number }>
+  | Readonly<{ kind: "disarm"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "parry"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "guardBreak"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "execute"; fighter: string; target: string; x: number; y: number; z: number }>
   | Readonly<{ kind: "roll"; fighter: string }>
   | Readonly<{ kind: "kill"; target: string; by: string }>
   | Readonly<{ kind: "shot"; owner: string; weapon: WeaponId }>
-  | Readonly<{ kind: "arrowHit"; owner: string; target: string; damage: number }>
+  | Readonly<{ kind: "arrowHit"; owner: string; target: string; damage: number; interrupt?: boolean }>
   | Readonly<{ kind: "arrowMiss"; x: number; y: number; z: number }>
   | Readonly<{ kind: "gongHit"; campId: string }>
   | Readonly<{ kind: "sidestep"; fighter: string; dir: 1 | -1; attackSeq: number }>;
@@ -179,6 +188,59 @@ export const SWIFT_CHAIN_GAP = 0.06;
 export const SWIFT_COOLDOWN = 1.15;
 /** 盾匪举盾时的转身速度（rad/s）：低于玩家冲刺绕圈的角速度，绕后才有窗口。 */
 export const SHIELD_TURN = 2.6;
+
+// —— full/v2 战斗重制（缺省/关时不进入任何分支） ——
+// 目标：玩家不再是「挨打继续挥刀」的霸体，四件兵器各有一手不可替代的活：
+//   剑：弹反后 2.2 s 反击窗（下一击 ×1.6、削破绽 +25），举守可拨箭并反射；
+//   枪：重刺破盾更久（盾落 3.4 s）、击退 + 削破绽，长杆拒马；
+//   鞭：重扫缴械（非首领近战 3.2 s 不能起手、后撤），横扫大扇面；
+//   弓：箭矢打断一切起手（含快刀手连斩与首领红刀），重箭 ×1.55、打断更狠。
+export const V2_PLAYER_STAGGER = 0.22;
+export const V2_SWIFT_STAGGER = 0.34;
+export const V2_PLAYER_INTERRUPT_COOLDOWN = 0.22;
+export const V2_RIPOSTE_WINDOW = 2.2;
+export const V2_RIPOSTE_DAMAGE = 1.6;
+export const V2_RIPOSTE_POSTURE = 25;
+export const V2_ARROW_DEFLECT_POSTURE = 20;
+export const V2_ARROW_DEFLECT_DAMAGE = 24;
+export const V2_DISARM_TIME = 3.2;
+export const V2_DISARM_STAGGER = 0.45;
+export const V2_SPEAR_BREAK_SCALE = 1.3;
+export const V2_SPEAR_POSTURE = 20;
+export const V2_SPEAR_SHOVE = 0.9;
+export const V2_ARROW_HEAVY_SCALE = 1.55;
+export const V2_ARROW_INTERRUPT_STAGGER = 0.45;
+export const V2_ARROW_HEAVY_STAGGER = 0.7;
+export const V2_ARROW_INTERRUPT_POSTURE = 20;
+export const V2_ARROW_HEAVY_POSTURE = 30;
+export const V2_ARROW_INTERRUPT_COOLDOWN = 0.5;
+export const V2_ENEMY_COOLDOWN_SWORD = 0.65;
+export const V2_ENEMY_COOLDOWN_SWIFT = 0.95;
+export const V2_ENEMY_COOLDOWN_OTHER = 0.85;
+
+/** v2 枪重刺的击退：沿刺击方向推 dist 米，只推到可走、无水深、没障碍的落点。 */
+function shoveTarget(world: CombatWorld, target: Fighter, ux: number, uz: number, dist: number) {
+  const bounds = world.bounds ?? { minX: -250, maxX: 250, minZ: -250, maxZ: 250 };
+  const free = (x: number, z: number) => {
+    if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) return false;
+    if (!world.walkableAt(x, z)) return false;
+    if (world.waterDepthAt(x, z) > 0.35) return false;
+    if (world.blockedAt?.(x, z, 0.42)) return false;
+    if (Math.abs(world.heightAt(x, z) - target.body.y) > 0.9) return false;
+    return true;
+  };
+  for (const frac of [1, 0.6, 0.3]) {
+    const nx = target.body.x + ux * dist * frac;
+    const nz = target.body.z + uz * dist * frac;
+    if (free(nx, nz)) {
+      target.body.x = nx;
+      target.body.z = nz;
+      target.body.y = world.heightAt(nx, nz);
+      return true;
+    }
+  }
+  return false;
+}
 
 // —— tempo：读枪·滑步（Wave 1；默认关不进入任何分支） ——
 export const SLIP_RANGE_MIN = 0.9;
@@ -378,11 +440,15 @@ export function makeFighter(input: {
     slipDirZ: 0,
     slipExposed: 0,
     slipReady: false,
+    riposte: 0,
+    disarmed: 0,
   };
 }
 
 export function startAttack(fighter: Fighter, yaw: number, kind: AttackKind = "normal", heavy = false): boolean {
   if (fighter.dead || fighter.stagger > 0 || fighter.rollTimer > 0) return false;
+  // v2：被鞭缴械期间不能起手（默认值恒 0，旧行为不变）。
+  if (fighter.disarmed > 0) return false;
   // tempo：滑步中/露出期不能起手（默认值恒 0，不影响旧行为）。
   if (fighter.slipT > 0 || fighter.slipExposed > 0) return false;
   if (fighter.phase !== "idle" || fighter.cooldown > 0) return false;
@@ -450,6 +516,7 @@ export function resolveMelee(
   // 敌我枪手同一规则（startAttack 已把 yaw 对准目标，这里统一按结算瞬间的扇面判）。
   const slopeScale = world.slope && spec.kind === "thrust" ? spearSlopeScale(world.slopeAt(ax, az)) : 1;
   const halfAngle = spec.halfAngle * slopeScale;
+  const v2 = !!world.v2;
   let hits = 0;
   for (const target of fighters) {
     if (target === attacker || target.dead || target.team === attacker.team) continue;
@@ -476,6 +543,9 @@ export function resolveMelee(
     const facing = angleGap(toAttackerYaw, target.yaw) < 1.25;
     // 真后锥（约背后 ±54°）：只用于死亡复盘证据；侧面不算背后。
     const fromBack = angleGap(toAttackerYaw, target.yaw) > 2.2;
+    // v2：剑弹反后的反击窗——窗口内下一记命中 ×1.6 并额外削破绽（只在真正打中时消耗）。
+    const riposteHit = v2 && attacker.weapon === "sword" && attacker.riposte > 0;
+    if (riposteHit) damage *= V2_RIPOSTE_DAMAGE;
     // 盾匪（WP6）：盾还举着、且攻击者在其正面盾弧内时——
     //   轻击（非重击/非破防招/非鞭）被完全挡下，攻击者反震顿一下；
     //   重击（长按斩，heavy 或 attackKind=break）与鞭扫破防：盾落下 SHIELD_BREAK_TIME 秒，伤害照常结算；
@@ -492,8 +562,10 @@ export function resolveMelee(
           hits++;
           continue;
         }
-        target.shieldBroken = SHIELD_BREAK_TIME;
-        target.stagger = Math.max(target.stagger, breaker ? 0.5 : 0.32);
+        const spearBreak = v2 && breaker && attacker.weapon === "spear";
+        target.shieldBroken = SHIELD_BREAK_TIME * (spearBreak ? V2_SPEAR_BREAK_SCALE : 1);
+        target.stagger = Math.max(target.stagger, breaker ? (spearBreak ? 0.75 : 0.5) : 0.32);
+        if (spearBreak) target.posture = Math.min(target.postureMax, target.posture + V2_SPEAR_POSTURE);
         events.push({ kind: "shieldBreak", fighter: attacker.id, target: target.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
       }
     }
@@ -510,6 +582,7 @@ export function resolveMelee(
           target.executable = 2.2;
           target.stagger = Math.max(target.stagger, 1.2);
         }
+        if (v2 && target.weapon === "sword") target.riposte = V2_RIPOSTE_WINDOW;
         events.push({ kind: "parry", fighter: target.id, target: attacker.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
         hits++;
         continue;
@@ -538,18 +611,63 @@ export function resolveMelee(
     } else {
       target.hp = Math.max(0, target.hp - Math.round(damage));
       target.lastHitAt = 0;
-      // 玩家有霸体：挨打不被自己的起手打断，否则两名匪徒轮刀会把玩家锁死。
-      // 快刀手连斩中也有霸体：轻击命中不会打断连斩，断连要靠弹反、翻滚或拉开距离（failure case：无脑连打）。
-      // 快刀手每一刀都会把玩家打出 0.3 s 硬直（压制慢兵器/无脑连打）；弹反和翻滚则完全不吃这一下。
+      // 旧版（v2 关）玩家有 0.05 s 霸体；v2 开时改为 0.22 s 硬直 + 起手中被打断招（轻松模式仍保留旧霸体）。
+      // 快刀手连斩中仍有霸体：轻击命中不会打断连斩，断连要靠弹反、翻滚或拉开距离（failure case：无脑连打）。
+      // 快刀手每一刀都会把玩家打出 0.34 s 硬直（压制慢兵器/无脑连打）；弹反和翻滚则完全不吃这一下。
       const swiftPoise = target.kind === "swift-bandit" && (target.comboLeft > 0 || target.phase !== "idle");
       const swiftHit = attacker.kind === "swift-bandit" && target.team === "player";
-      target.stagger = Math.max(target.stagger, target.team === "player" ? (swiftHit ? 0.3 : 0.05) : swiftPoise ? 0 : 0.22);
+      if (v2) {
+        if (target.team === "player") {
+          // v2：玩家不再有霸体——轻击 0.22 s、快刀手 0.34 s 硬直；正在起手时还会被断招（轻松模式保持旧霸体）。
+          const easy = target.damageTaken < 1;
+          target.stagger = Math.max(target.stagger, easy ? (swiftHit ? 0.3 : 0.05) : swiftHit ? V2_SWIFT_STAGGER : V2_PLAYER_STAGGER);
+          if (!easy && target.phase === "windup") {
+            target.phase = "idle";
+            target.timer = 0;
+            target.cooldown = Math.max(target.cooldown, V2_PLAYER_INTERRUPT_COOLDOWN);
+            target.heavy = false;
+            target.attackKind = "normal";
+          }
+        } else {
+          target.stagger = Math.max(target.stagger, swiftPoise ? 0 : attacker.heavy ? 0.36 : 0.24);
+        }
+      } else {
+        target.stagger = Math.max(target.stagger, target.team === "player" ? (swiftHit ? 0.3 : 0.05) : swiftPoise ? 0 : 0.22);
+      }
+      if (riposteHit) {
+        attacker.riposte = 0;
+        target.posture = Math.min(target.postureMax, target.posture + V2_RIPOSTE_POSTURE);
+        if (target.posture >= target.postureMax) {
+          target.executable = 2.2;
+          target.stagger = Math.max(target.stagger, 1.0);
+        }
+      }
       events.push({
         kind: "hit", fighter: attacker.id, target: target.id, damage: Math.round(damage),
         x: target.body.x, y: target.body.y + CHEST, z: target.body.z,
         unblockable: attacker.attackKind === "red" ? true : undefined,
         fromBack: fromBack ? true : undefined,
+        riposte: riposteHit ? true : undefined,
       });
+      if (v2 && target.team !== "player" && !target.dead) {
+        // v2 枪重刺：击退 + 削破绽（长杆拒马，把贴身敌人推回枪尖）。
+        if (attacker.weapon === "spear" && (attacker.heavy || attacker.attackKind === "break")) {
+          target.posture = Math.min(target.postureMax, target.posture + V2_SPEAR_POSTURE);
+          target.stagger = Math.max(target.stagger, 0.5);
+          shoveTarget(world, target, dx / horizontal, dz / horizontal, V2_SPEAR_SHOVE);
+        }
+        // v2 鞭：重扫缴械非首领近战；轻扫抽中正在起手/出招的敌人也能打落兵器。
+        const canDisarmKind = !target.boss && target.kind !== "gong-ringer" && target.kind !== "posted-archer" && target.weapon !== "bow";
+        if (attacker.weapon === "whip" && canDisarmKind && (attacker.heavy || target.phase === "windup" || target.phase === "active")) {
+          target.disarmed = Math.max(target.disarmed, V2_DISARM_TIME);
+          target.phase = "idle";
+          target.timer = 0;
+          target.comboLeft = 0;
+          target.cooldown = Math.max(target.cooldown, 0.6);
+          target.stagger = Math.max(target.stagger, V2_DISARM_STAGGER);
+          events.push({ kind: "disarm", fighter: attacker.id, target: target.id, x: target.body.x, y: target.body.y + CHEST, z: target.body.z });
+        }
+      }
     }
     if (target.hp <= 0) {
       target.dead = true;
@@ -607,6 +725,9 @@ export function stepFighter(
   f.invulnerable = Math.max(0, f.invulnerable - dt);
   f.rollTimer = Math.max(0, f.rollTimer - dt);
   f.shieldBroken = Math.max(0, f.shieldBroken - dt);
+  // v2 状态计时（旧版默认恒 0，无副作用）。
+  f.riposte = Math.max(0, f.riposte - dt);
+  f.disarmed = Math.max(0, f.disarmed - dt);
   f.bufferTimer = Math.max(0, f.bufferTimer - dt);
   if (f.bufferTimer <= 0) f.buffer = null;
   f.guardBuffer = Math.max(0, f.guardBuffer - dt);
@@ -641,8 +762,11 @@ export function stepFighter(
       f.cooldown = SWIFT_CHAIN_GAP;
     } else {
       // 敌人收招后留出读招窗口：玩家一次挥砍 0.35 s，匪徒若也只歇 0.1 s 会被两人夹死。
+      // v2：敌人收招更短（剑 0.65、快刀 0.95、其他 0.85），配合导演 3 人 / 0.45 s，逼玩家弹反、断招、缴械。
       f.cooldown = f.team === "bandit"
-        ? (f.weapon === "sword" ? (f.kind === "swift-bandit" ? SWIFT_COOLDOWN : 1.0) : 1.25)
+        ? (world.v2
+          ? (f.weapon === "sword" ? (f.kind === "swift-bandit" ? V2_ENEMY_COOLDOWN_SWIFT : V2_ENEMY_COOLDOWN_SWORD) : V2_ENEMY_COOLDOWN_OTHER)
+          : (f.weapon === "sword" ? (f.kind === "swift-bandit" ? SWIFT_COOLDOWN : 1.0) : 1.25))
         : (f.weapon === "sword" ? 0.1 : 0.22);
     }
   }
@@ -670,6 +794,7 @@ export function launchArrow(
   owner: Fighter,
   target: Readonly<{ x: number; y: number; z: number }>,
   damage: number,
+  heavy = false,
 ): Arrow {
   const ox = owner.body.x;
   const oy = owner.body.y + CHEST + 0.25;
@@ -693,6 +818,7 @@ export function launchArrow(
     vz: Math.cos(yaw) * horizontal,
     ttl: ARROW_TTL,
     damage,
+    heavy: heavy || undefined,
   };
 }
 
@@ -703,6 +829,7 @@ export function stepArrows(
   dt: number,
   events: CombatEvent[],
 ) {
+  const v2 = !!world.v2;
   for (let i = arrows.length - 1; i >= 0; i--) {
     const arrow = arrows[i];
     arrow.ttl -= dt;
@@ -773,15 +900,60 @@ export function stepArrows(
             consumed = true;
             break;
           }
+          const incomingYaw = Math.atan2(px - sx, pz - sz);
+          // v2 剑：面朝来箭举守可拨箭——窗口内 = 完美拨箭（攒破绽 + 开反击窗，箭原路弹回）；否则只是挡下。
+          if (v2 && target.weapon === "sword" && target.guard && angleGap(incomingYaw, target.yaw) < 1.15) {
+            if (target.guardAge <= target.parryWindow) {
+              target.posture = Math.min(target.postureMax, target.posture + V2_ARROW_DEFLECT_POSTURE);
+              if (target.team === "player") target.riposte = V2_RIPOSTE_WINDOW;
+              events.push({ kind: "parry", fighter: target.id, target: arrow.owner, x: sx, y: sy, z: sz });
+              // 箭弹回：改换阵营、原路折返，飞得稳一点。
+              arrow.team = target.team;
+              arrow.owner = target.id;
+              arrow.damage = target.team === "player" ? V2_ARROW_DEFLECT_DAMAGE : arrow.damage;
+              arrow.heavy = undefined;
+              arrow.vx = -arrow.vx * 0.9;
+              arrow.vz = -arrow.vz * 0.9;
+              arrow.vy = 2.4;
+              arrow.ttl = Math.max(arrow.ttl, 1.2);
+              // 从脚下挪开一小步，免得下一帧又撞回自己（已同队，仅防卡在墙里）。
+              arrow.x = px;
+              arrow.y = py;
+              arrow.z = pz;
+            } else {
+              events.push({ kind: "block", fighter: arrow.owner, target: target.id, x: sx, y: sy, z: sz, damage: 0 });
+              consumed = true;
+              break;
+            }
+            continue;
+          }
           const damage = arrow.damage * target.damageTaken;
           target.hp = Math.max(0, target.hp - damage);
           target.lastHitAt = 0;
           const swiftPoise = target.kind === "swift-bandit" && (target.comboLeft > 0 || target.phase !== "idle");
-          if (!swiftPoise) target.stagger = Math.max(target.stagger, 0.2);
+          let interrupt = false;
+          if (v2) {
+            // v2 弓：箭矢打断起手——快刀手连斩、首领红刀、锣手读条都怕这一箭（重箭打断更久、破绽更多）。
+            if (target.phase === "windup" || target.phase === "active") {
+              interrupt = true;
+              target.phase = "idle";
+              target.timer = 0;
+              target.comboLeft = 0;
+              target.cooldown = Math.max(target.cooldown, V2_ARROW_INTERRUPT_COOLDOWN);
+              target.stagger = Math.max(target.stagger, arrow.heavy ? V2_ARROW_HEAVY_STAGGER : V2_ARROW_INTERRUPT_STAGGER);
+              target.posture = Math.min(target.postureMax, target.posture + (arrow.heavy ? V2_ARROW_HEAVY_POSTURE : V2_ARROW_INTERRUPT_POSTURE));
+              if (target.posture >= target.postureMax) target.executable = 2.2;
+            } else if (!swiftPoise) {
+              target.stagger = Math.max(target.stagger, arrow.heavy ? 0.35 : 0.2);
+            }
+          } else if (!swiftPoise) {
+            target.stagger = Math.max(target.stagger, 0.2);
+          }
           target.giveUp = 0;
-          events.push({ kind: "arrowHit", owner: arrow.owner, target: target.id, damage });
+          events.push({ kind: "arrowHit", owner: arrow.owner, target: target.id, damage, interrupt: interrupt ? true : undefined });
           if (target.hp <= 0) {
             target.dead = true;
+            target.phase = "idle";
             events.push({ kind: "kill", target: target.id, by: arrow.owner });
           }
           consumed = true;
@@ -860,6 +1032,16 @@ export function updateAI(
     f.slipReady = slipReadiness(f, player, fighters, world).ready;
   } else if (f.slipReady) {
     f.slipReady = false;
+  }
+  // v2：被鞭缴械期间不能起手，靠近了就后撤拉开（缴械给的是「安全窗口」而不是白送击杀）。
+  if (f.disarmed > 0) {
+    f.guard = false;
+    const pdx = player.body.x - f.body.x;
+    const pdz = player.body.z - f.body.z;
+    const pdist = Math.hypot(pdx, pdz);
+    turnTo(f, Math.atan2(pdx, pdz), dt, AI_TURN);
+    if (!player.dead && pdist < 4.6) walkFighter(f, awayPoint(f, player), world, dt, 0.85);
+    return;
   }
   const dx = player.body.x - f.body.x;
   const dz = player.body.z - f.body.z;

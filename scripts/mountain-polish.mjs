@@ -100,7 +100,7 @@ const browser = await launchGameBrowser({ headless: !headed, args: CHROME_ARGS }
 const report = {
   script: "scripts/mountain-polish.mjs",
   date: new Date().toISOString(),
-  url: `${base}/mountain.html`,
+  url: `${base}/mountain.html?classic=1`,
   environment: {
     platform: process.platform,
     arch: process.arch,
@@ -154,7 +154,7 @@ async function newContextPage(tag) {
   page.on("console", (m) => {
     if (m.type() === "error" && !/favicon/.test(m.text())) errs.push(`${tag} console: ${m.text()}`);
   });
-  await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+  await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
   await page.waitForFunction(() => { const b = document.getElementById("start-go"); return b && !b.disabled; }, undefined, { timeout: 180000 });
   return { context, page, errs };
 }

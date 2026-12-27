@@ -607,7 +607,7 @@ try {
   await A.context.close();
 
   // ============ B) 默认关：16 人原编组、无盾/头巾网格 ============
-  const B = await newContextPage("B", "");
+  const B = await newContextPage("B", "?classic=1");
   const pageB = B.page;
   await pageB.evaluate((key) => localStorage.removeItem(key), SAVE_KEY);
   await pageB.reload({ waitUntil: "load", timeout: 180000 });
@@ -667,7 +667,7 @@ try {
 
   async function measureScene(name, mode) {
     const spec = SCENES[name];
-    const C = await newContextPage(`budget-${name}-${mode}`, mode === "on" ? "?wp6=1" : "");
+    const C = await newContextPage(`budget-${name}-${mode}`, mode === "on" ? "?wp6=1" : "?classic=1");
     const pg = C.page;
     await startGame(pg);
     const placed = await pg.evaluate(([cx, cz]) => {

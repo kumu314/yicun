@@ -29,7 +29,7 @@ const page = await browser.newPage({ viewport: { width: 1000, height: 1000 } });
 const report = {
   script: "scripts/mountain-character.mjs",
   date: new Date().toISOString(),
-  url: `${base}/mountain.html`,
+  url: `${base}/mountain.html?classic=1`,
   environment: { browser: browser.version(), node: process.version, platform: process.platform },
   viewport: { width: 1000, height: 1000, deviceScaleFactor: 1 },
   build,
@@ -42,7 +42,7 @@ page.on("pageerror", (e) => report.pageErrors.push(e.message));
 page.on("console", (m) => { if (m.type() === "error" && !/favicon/.test(m.text())) report.pageErrors.push(m.text()); });
 
 try {
-  await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 120000 });
+  await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 120000 });
   await page.waitForFunction(() => { const b = document.getElementById("start-go"); return b && !b.disabled; }, undefined, { timeout: 120000 });
   await page.evaluate(() => localStorage.removeItem("yicun.mountain.save.v3"));
   await page.reload({ waitUntil: "load", timeout: 120000 });

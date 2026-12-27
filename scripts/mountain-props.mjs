@@ -11,7 +11,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, dev
 const errors = [];
 page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
 page.on("console", (m) => { if (m.type() === "error" && !/favicon/.test(m.text())) errors.push("console: " + m.text()); });
-const report = { url: `${base}/mountain.html`, ok: false, errors };
+const report = { url: `${base}/mountain.html?classic=1`, ok: false, errors };
 
 const sample = async (label) => page.evaluate(async (label) => {
   const r = window.__mountain.renderer;
@@ -31,7 +31,7 @@ const sample = async (label) => page.evaluate(async (label) => {
 }, label);
 
 try {
-  await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+  await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
   await page.waitForFunction(() => !document.getElementById("start-go").disabled, undefined, { timeout: 180000 });
   await page.click("#start-go");
   await page.waitForFunction(() => window.__mountain?.running && window.__mountain.world.time > 0.3, undefined, { timeout: 60000, polling: 50 });

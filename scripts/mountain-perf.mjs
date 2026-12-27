@@ -30,7 +30,7 @@ import { launchGameBrowser } from "./browser-support.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const base = process.argv[2] ?? process.env.MOUNTAIN_URL ?? "http://127.0.0.1:5391";
-const url = `${base}/mountain.html`;
+const url = `${base}/mountain.html?classic=1`;
 const headed = process.env.MOUNTAIN_HEADED !== "0";
 const seconds = Number(process.env.PERF_SECONDS || 30);
 const width = Number(process.env.PERF_WIDTH || 1280);

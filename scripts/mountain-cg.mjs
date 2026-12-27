@@ -32,7 +32,7 @@ page.on("console", (m) => {
   if (m.type() === "error" && !/favicon/.test(m.text())) errors.push("console: " + m.text());
 });
 
-await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
 await page.waitForFunction(
   () => {
     const b = document.getElementById("start-go");
@@ -120,7 +120,7 @@ const valid = out.every((s) => s.variance > 2 && s.glError === 0 && s.activeMesh
 const report = {
   date: new Date().toISOString(),
   script: "scripts/mountain-cg.mjs",
-  url: `${base}/mountain.html`,
+  url: `${base}/mountain.html?classic=1`,
   viewport: { width: 1280, height: 800, deviceScaleFactor: 1 },
   mode: process.env.MOUNTAIN_HEADED === "1" ? "headed" : "headless",
   browser: browser.version(),

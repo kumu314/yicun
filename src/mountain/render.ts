@@ -59,10 +59,12 @@ export type Renderer = Readonly<{
   debugCamera(position: Readonly<{ x: number; y: number; z: number }> | null, target?: Readonly<{ x: number; y: number; z: number }>): void;
   /** 1.3 打击反馈：命中停顿、镜头轻震、刀光、受击方向、慢镜/定格。 */
   feedback(event: Readonly<{
-    kind: "swing" | "hit" | "block" | "shieldBlock" | "shieldBreak" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
+    kind: "swing" | "hit" | "block" | "shieldBlock" | "shieldBreak" | "disarm" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
     x?: number; y?: number; z?: number;
     damage?: number;
     fromX?: number; fromZ?: number;
+    riposte?: boolean;
+    interrupt?: boolean;
   }>): void;
   /** 推进视觉反馈计时，返回本帧世界时间缩放（0=命中停顿/定格）。 */
   feedbackStep(dt: number): number;
@@ -1049,6 +1051,14 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
           if (state) state.textContent = "墙上";
           actor.tag.classList.add("posted");
         }
+        // v2 鞭缴械：状态字显示「缴械」（文字信号，不只靠颜色）；结束后还原为空。
+        if (f.disarmed > 0 && f.kind !== "shield-bandit" && f.kind !== "swift-bandit" && f.kind !== "gong-ringer" && !f.posted) {
+          const state = actor.tag.querySelector("u");
+          if (state) state.textContent = "缴械";
+          actor.tag.classList.add("disarmed");
+        } else {
+          actor.tag.classList.remove("disarmed");
+        }
         // tempo：读枪·滑步准备态/滑步中显示独立药丸；不占用状态字 <u>，默认关恒空。
         const slipEl = actor.tag.querySelector("s.slip-word") as HTMLElement | null;
         if (slipEl) {
@@ -1139,10 +1149,12 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   }
 
   function feedback(event: Readonly<{
-    kind: "swing" | "hit" | "block" | "shieldBlock" | "shieldBreak" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
+    kind: "swing" | "hit" | "block" | "shieldBlock" | "shieldBreak" | "disarm" | "parry" | "guardBreak" | "execute" | "kill" | "campCleared" | "bossIntro" | "hurt";
     x?: number; y?: number; z?: number;
     damage?: number;
     fromX?: number; fromZ?: number;
+    riposte?: boolean;
+    interrupt?: boolean;
   }>) {
     const strong = isTouch;
     const shake = (amount: number) => {
@@ -1154,11 +1166,21 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
         fx.trail = Math.max(fx.trail, 0.12);
         break;
       case "hit":
-        fx.hitstop = Math.max(fx.hitstop, 0.035);
-        shake(0.12);
-        fx.trail = 0.14;
-        if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
-          floatText(event.x, event.y + 0.35, event.z, `-${Math.round(event.damage ?? 0)}`, "hit");
+        if (event.riposte) {
+          // v2 剑反击：更重的顿帧 + 飘字「反击」，让弹反后的那一刀有回报感。
+          fx.hitstop = Math.max(fx.hitstop, 0.08);
+          shake(0.3);
+          fx.trail = 0.22;
+          if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
+            floatText(event.x, event.y + 0.55, event.z, `反击 -${Math.round(event.damage ?? 0)}`, "riposte");
+          }
+        } else {
+          fx.hitstop = Math.max(fx.hitstop, event.interrupt ? 0.055 : 0.035);
+          shake(event.interrupt ? 0.2 : 0.12);
+          fx.trail = 0.14;
+          if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
+            floatText(event.x, event.y + 0.35, event.z, event.interrupt ? `打断 -${Math.round(event.damage ?? 0)}` : `-${Math.round(event.damage ?? 0)}`, event.interrupt ? "interrupt" : "hit");
+          }
         }
         break;
       case "hurt":
@@ -1185,6 +1207,14 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
         shake(0.24);
         if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
           floatText(event.x, event.y + 0.55, event.z, "破盾", "shield");
+        }
+        break;
+      case "disarm":
+        // v2 鞭缴械：短促顿帧 + 飘字「缴械」。
+        fx.hitstop = Math.max(fx.hitstop, 0.07);
+        shake(0.24);
+        if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
+          floatText(event.x, event.y + 0.6, event.z, "缴械", "disarm");
         }
         break;
       case "parry":

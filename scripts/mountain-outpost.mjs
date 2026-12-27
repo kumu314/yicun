@@ -23,7 +23,7 @@ page.on("console", (m) => {
   if (m.type() === "error" && !/favicon/.test(m.text())) errors.push("console: " + m.text());
 });
 
-await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
 await page.waitForFunction(
   () => {
     const b = document.getElementById("start-go");
@@ -41,7 +41,7 @@ await page.waitForFunction(() => window.__mountain?.running && window.__mountain
 const report = {
   date: new Date().toISOString(),
   script: "scripts/mountain-outpost.mjs",
-  url: `${base}/mountain.html`,
+  url: `${base}/mountain.html?classic=1`,
   viewport: VIEW,
   mode: process.env.MOUNTAIN_HEADED === "1" ? "headed" : "headless",
   browser: browser.version(),

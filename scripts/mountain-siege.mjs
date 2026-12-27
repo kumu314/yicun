@@ -188,7 +188,7 @@ const browser = await launchGameBrowser({ headless: !headed, args: CHROME_ARGS }
 try {
   // ───────────────────────── A. 默认关 ─────────────────────────
   {
-    const a = await newAct("A", `${base}/mountain.html`);
+    const a = await newAct("A", `${base}/mountain.html?classic=1`);
     // 环境/帧数采样（证据字段：档位、渲染器、可见性、帧数、采样时长、负载）。
     report.env.sample = await a.page.evaluate(async () => {
       const m = window.__mountain;

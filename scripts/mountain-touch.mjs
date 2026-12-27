@@ -64,7 +64,7 @@ const center = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 const report = {
   date: new Date().toISOString(),
   script: "scripts/mountain-touch.mjs",
-  url: `${base}/mountain.html`,
+  url: `${base}/mountain.html?classic=1`,
   viewport: VIEW,
   deviceScaleFactor: DPR,
   mode: process.env.MOUNTAIN_HEADED === "1" ? "headed" : "headless",
@@ -82,7 +82,7 @@ const report = {
   pass: false,
 };
 
-await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
 await page.waitForFunction(
   () => {
     const b = document.getElementById("start-go");

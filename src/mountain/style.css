@@ -834,6 +834,10 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 .float-number.block { color: #b9c8d6; }
 .float-number.heal { color: #a9cf9f; }
 .float-number.shield { color: #ffd764; font-weight: 700; }
+/* v2：反击 / 打断 / 缴械 飘字——各有独立色，文字本身已区分。 */
+.float-number.riposte { color: #ffe08a; font-weight: 700; font-size: 17px; }
+.float-number.interrupt { color: #9fe0ff; font-weight: 700; }
+.float-number.disarm { color: #ffb066; font-weight: 700; font-size: 16px; }
 
 /* WP6 盾匪/快刀手：状态字（举盾/破盾/连斩）与名号样式，文字+形状双重提示，不只靠颜色。 */
 .enemy-tag u {
@@ -853,6 +857,9 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 .enemy-tag.swift u { color: #f0a37c; }
 .enemy-tag.swift.finisher u { color: #ff6a4d; font-weight: 700; animation: stagger-glow 360ms ease-in-out infinite alternate; }
 .enemy-tag.swift span { letter-spacing: 0.14em; }
+/* v2：被鞭缴械的敌人——名牌状态字「缴械」+ 名号压暗。 */
+.enemy-tag.disarmed u { color: #ffb066; font-weight: 700; animation: stagger-glow 520ms ease-in-out infinite alternate; }
+.enemy-tag.disarmed span { color: #c9b79a; }
 
 /* —— WP8 水墨转场：清寨/结局时墨迹扩散后收住，纯 CSS，不额外建 Canvas —— */
 #ink {

@@ -72,7 +72,7 @@ const specs = {
 
 try {
   for (const [name, spec] of Object.entries(specs)) {
-    await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+    await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
     await active();
     await page.waitForFunction(() => !document.getElementById("start-go").disabled, undefined, { timeout: 180000 });
     const start = await page.evaluate(() => { const r = document.getElementById("start-go").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });

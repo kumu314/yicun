@@ -487,7 +487,7 @@ try {
   await A.context.close();
 
   // ============ B) 开关默认关 + 运行时开关 ============
-  const B = await newContextPage("B", "");
+  const B = await newContextPage("B", "?classic=1");
   const pageB = B.page;
   await pageB.evaluate((key) => localStorage.removeItem(key), SAVE_KEY);
   await pageB.reload({ waitUntil: "load", timeout: 180000 });

@@ -11,14 +11,14 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, dev
 const errors = [];
 page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
 page.on("console", (m) => { if (m.type() === "error" && !/favicon/.test(m.text())) errors.push("console: " + m.text()); });
-const report = { url: `${base}/mountain.html`, ok: false, errors };
+const report = { url: `${base}/mountain.html?classic=1`, ok: false, errors };
 
 try {
   await page.addInitScript(() => {
     localStorage.setItem("yicun.mountain.trainingHint", "0");
     localStorage.setItem("yicun.mountain.easy", "0");
   });
-  await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+  await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
   await page.waitForFunction(() => !document.getElementById("start-go").disabled, undefined, { timeout: 180000 });
   report.easyBefore = await page.evaluate(() => ({ pressed: document.getElementById("easy-toggle").getAttribute("aria-pressed"), text: document.getElementById("easy-toggle").textContent }));
   await page.click("#easy-toggle");

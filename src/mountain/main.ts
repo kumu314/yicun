@@ -346,6 +346,15 @@ let relicTimer = 0;
 let shrinePendingId: string | null = null;
 let saveFlash = 0;
 let trainingHintShown = (() => { try { return localStorage.getItem("yicun.mountain.trainingHint") === "1"; } catch { return false; } })();
+
+// v2 完整版：四件兵器各有一手不可替代的活——首次在平静时刻持某兵器时提示一次（新文案，不改旧提示）。
+const V2_WEAPON_TIPS: Record<WeaponId, string> = {
+  sword: "剑 · 弹反与拨箭：看准来招举守弹反，下一刀反击更重；箭到眼前举守可弹回",
+  spear: "枪 · 破盾与拒马：长按重刺破盾更久、把人推开；坡陡时枪势会偏，平地最稳",
+  whip: "鞭 · 缴械：长按重扫打落近战兵器；趁敌起手时轻扫也能抽落，首领不吃缴械",
+  bow: "弓 · 断招：箭射中正在起手的敌人可打断连斩与红刀；长按可蓄重箭",
+};
+const v2TipShown = new Set<WeaponId>();
 let mapAtlas: HTMLCanvasElement | null = null;
 let mapOpen = false;
 let endingOpen = false;
@@ -838,13 +847,17 @@ function handle(events: readonly WorldEvent[]) {
           const src = world.enemies.find((e) => e.id === event.fighter);
           renderer.feedback({ kind: "hurt", x: event.x, y: event.y, z: event.z, fromX: src?.body.x, fromZ: src?.body.z });
         } else {
-          renderer.feedback({ kind: "hit", x: event.x, y: event.y, z: event.z, damage: event.damage });
+          renderer.feedback({ kind: "hit", x: event.x, y: event.y, z: event.z, damage: event.damage, riposte: !!event.riposte });
         }
+      }
+      if (event.kind === "arrowHit" && event.target !== world.player.id) {
+        renderer.feedback({ kind: "hit", x: world.enemies.find((e) => e.id === event.target)?.body.x ?? 0, y: (world.enemies.find((e) => e.id === event.target)?.body.y ?? 0) + 1.05, z: world.enemies.find((e) => e.id === event.target)?.body.z ?? 0, damage: event.damage, interrupt: !!event.interrupt });
       }
       if (
         event.kind === "block" ||
         event.kind === "shieldBlock" ||
         event.kind === "shieldBreak" ||
+        event.kind === "disarm" ||
         event.kind === "parry" ||
         event.kind === "guardBreak" ||
         event.kind === "execute"
@@ -992,6 +1005,15 @@ function updateHud(dt: number) {
     toastTimer -= dt;
     if (toastTimer <= 0) toastEl.classList.remove("show");
   }
+  // v2 兵器提示：只在完整版、脱战、待机、提示槽空闲时各兵器提示一次。
+  if (
+    world.fullEnabled && running && !player.dead && !world.engaged
+    && player.phase === "idle" && player.rollTimer <= 0 && toastTimer <= 0
+    && !v2TipShown.has(player.weapon)
+  ) {
+    v2TipShown.add(player.weapon);
+    showToast(V2_WEAPON_TIPS[player.weapon], 5.5);
+  }
   if (bannerTimer > 0) {
     bannerTimer -= dt;
     if (bannerTimer <= 0) banner.classList.remove("show");
@@ -1093,6 +1115,7 @@ async function boot() {
   world.setTempoEnabled(flags.tempo);
   world.setLearningEnabled(flags.learning);
   world.setSlopeEnabled(flags.slope);
+  world.setFullEnabled(flags.full);
   syncSecretsUi();
   syncLessonsUi();
   applyEasy();
@@ -1220,6 +1243,7 @@ Object.assign(window, {
           world.setTempoEnabled(flags.tempo);
           world.setLearningEnabled(flags.learning);
           world.setSlopeEnabled(flags.slope);
+          world.setFullEnabled(flags.full);
           syncWeaponSlots();
         }
         renderer?.setWeatherEnabled(flags.weather);
@@ -1261,9 +1285,29 @@ Object.assign(window, {
           slipSeq: e.slipSeq,
           slipMoved: e.slipMoved,
           slipExposed: e.slipExposed,
+          riposte: e.riposte,
+          disarmed: e.disarmed,
         }));
       },
       get director() { return world ? world.director : null; },
+    },
+    /** v2 战斗重制验收用：开关与只读战斗读数（反击窗、缴械、玩家硬直/断招）。 */
+    combat: {
+      get enabled() { return !!world && world.fullEnabled; },
+      get state() {
+        if (!world) return null;
+        const p = world.player;
+        return {
+          playerRiposte: p.riposte,
+          playerStagger: p.stagger,
+          playerPhase: p.phase,
+          playerHeavy: p.heavy,
+          playerAttackKind: p.attackKind,
+          disarmed: world.enemies.filter((e) => e.disarmed > 0).map((e) => ({ id: e.id, kind: e.kind, disarmed: e.disarmed })),
+          directorMax: world.director.maxAttackers,
+          directorGap: world.director.gap,
+        };
+      },
     },
     /** WP7 验收用：天气开关与只读快照（雾/雪只影响视觉）。 */
     weather: {

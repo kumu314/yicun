@@ -60,6 +60,25 @@ import {
   stepFighter,
   tryExecute,
   updateAI,
+  V2_PLAYER_STAGGER,
+  V2_SWIFT_STAGGER,
+  V2_RIPOSTE_WINDOW,
+  V2_RIPOSTE_DAMAGE,
+  V2_RIPOSTE_POSTURE,
+  V2_DISARM_TIME,
+  V2_SPEAR_BREAK_SCALE,
+  V2_SPEAR_POSTURE,
+  V2_SPEAR_SHOVE,
+  V2_ARROW_HEAVY_SCALE,
+  V2_ARROW_INTERRUPT_STAGGER,
+  V2_ARROW_HEAVY_STAGGER,
+  V2_ARROW_INTERRUPT_POSTURE,
+  V2_ARROW_HEAVY_POSTURE,
+  V2_ENEMY_COOLDOWN_SWORD,
+  V2_ENEMY_COOLDOWN_SWIFT,
+  V2_ENEMY_COOLDOWN_OTHER,
+  V2_ARROW_DEFLECT_DAMAGE,
+  V2_ARROW_INTERRUPT_COOLDOWN,
 } from "../../src/mountain/combat.ts";
 import {
   DIRECTOR_ATTACK_GAP,
@@ -3274,6 +3293,364 @@ test("坡地失衡：flag 接线、默认关零变化、真实陡坡/平地对�
   assert.equal(rt.world.slope, true);
   assert.equal(realHitOn(rt).hit, false, "再开 slope：恢复收窄");
   assert.deepEqual(rt.enemies.map((e) => [e.body.x, e.body.z, e.rngState, e.strafe]), before, "反复切换仍不动敌人/rng");
+});
+
+// —— full/v2 战斗重制（武器独有动词 + 敌人压力） ——
+function v2FlatWorld(extra = {}) {
+  return {
+    heightAt: () => 0,
+    slopeAt: () => 0,
+    walkableAt: () => true,
+    waterDepthAt: () => 0,
+    waterLevel: -100,
+    blockedAt: () => false,
+    blocksSight: () => false,
+    ...extra,
+  };
+}
+
+test("v2 剑：弹反开 2.2 s 反击窗，反击命中 ×1.6 并额外削破绽；非剑不触发", () => {
+  const world = v2FlatWorld({ v2: true });
+  const off = v2FlatWorld();
+  const parrySetup = (w, weapon = "sword") => {
+    const a = makeFighter({ id: "a", team: "bandit", x: 0, z: 0, y: 0, weapon: "sword" });
+    a.yaw = 0;
+    a.attackKind = "normal";
+    const t = makeFighter({ id: "t", team: "player", x: 0, z: 1.5, y: 0, weapon });
+    t.yaw = Math.PI;
+    t.guard = true;
+    t.guardAge = 0.05;
+    t.parryWindow = PARRY_WINDOW_DESKTOP;
+    const events = [];
+    resolveMelee(a, [a, t], w, events);
+    return { a, t, events };
+  };
+  const on = parrySetup(world);
+  assert.ok(on.events.some((e) => e.kind === "parry"));
+  assert.equal(on.t.riposte, V2_RIPOSTE_WINDOW, "剑弹反成功应开反击窗");
+  assert.equal(on.a.stagger >= 0.9, true);
+  // 非剑（枪/鞭/弓）弹反不开反击窗。
+  assert.equal(parrySetup(world, "spear").t.riposte, 0);
+  assert.equal(parrySetup(world, "whip").t.riposte, 0);
+  // 旧版（v2 关）弹反不开窗。
+  assert.equal(parrySetup(off).t.riposte, 0);
+
+  const strike = (w, riposte) => {
+    const p = makeFighter({ id: "p", team: "player", x: 0, z: 1.5, y: 0, weapon: "sword" });
+    p.yaw = Math.PI;
+    p.riposte = riposte;
+    const e = makeFighter({ id: "e", team: "bandit", x: 0, z: 0, y: 0, weapon: "sword", hp: 100 });
+    e.yaw = 0;
+    const events = [];
+    resolveMelee(p, [p, e], w, events);
+    const hit = events.find((ev) => ev.kind === "hit");
+    return { p, e, events, hit };
+  };
+  const normal = strike(world, 0);
+  const riposte = strike(world, V2_RIPOSTE_WINDOW);
+  assert.equal(normal.hit.damage, 26, "无反击窗的剑击 26");
+  assert.equal(Math.round(26 * V2_RIPOSTE_DAMAGE), 42);
+  assert.equal(riposte.hit.damage, 42, "反击命中 ×1.6");
+  assert.equal(riposte.hit.riposte, true);
+  assert.equal(riposte.p.riposte, 0, "反击命中后窗口清零");
+  assert.equal(riposte.e.posture, V2_RIPOSTE_POSTURE, "反击额外削破绽");
+  assert.equal(normal.e.posture, 0);
+  // 旧版即使有 riposte 值也不生效（零回归）。
+  const old = strike(off, V2_RIPOSTE_WINDOW);
+  assert.equal(old.hit.damage, 26);
+  assert.equal(old.e.posture, 0);
+});
+
+test("v2 剑：举守拨箭——完美窗口弹回箭矢并开反击窗，普通举守只挡下；侧背无效", () => {
+  const shoot = (w, guardAge, yaw = 0) => {
+    const archer = makeFighter({ id: "archer", team: "bandit", x: 0, z: 10, y: 0, weapon: "bow" });
+    const p = makeFighter({ id: "player", team: "player", x: 0, z: 0, y: 0, weapon: "sword" });
+    p.yaw = yaw;
+    p.guard = true;
+    p.guardAge = guardAge;
+    p.parryWindow = PARRY_WINDOW_DESKTOP;
+    const arrows = [launchArrow("arr", archer, { x: 0, y: 1.05, z: 0 }, 8)];
+    const events = [];
+    for (let i = 0; i < 40 && arrows.length && !events.some((e) => e.kind === "parry" || e.kind === "block"); i++) {
+      stepArrows(arrows, [p, archer], w, 1 / 60, events);
+    }
+    return { p, arrows, events };
+  };
+  const w = v2FlatWorld({ v2: true });
+  const perfect = shoot(w, 0.05);
+  assert.ok(perfect.events.some((e) => e.kind === "parry"), "窗口内拨箭算完美弹反");
+  assert.equal(perfect.p.hp, 100, "拨箭不掉血");
+  assert.equal(perfect.p.riposte, V2_RIPOSTE_WINDOW, "拨箭也开反击窗");
+  assert.equal(perfect.p.posture, 20, "拨箭攒破绽");
+  assert.equal(perfect.arrows.length, 1, "箭被弹回而不是消失");
+  assert.equal(perfect.arrows[0].team, "player", "弹回的箭换阵营帮玩家打");
+  assert.equal(perfect.arrows[0].owner, "player");
+  assert.equal(perfect.arrows[0].damage, V2_ARROW_DEFLECT_DAMAGE);
+  assert.ok(perfect.arrows[0].vz > 0, "箭折返朝来向飞");
+
+  const held = shoot(w, 0.5);
+  assert.ok(held.events.some((e) => e.kind === "block"), "窗口外只是普通挡下");
+  assert.equal(held.arrows.length, 0, "普通挡下的箭被消耗");
+  assert.equal(held.p.hp, 100);
+  assert.equal(held.p.riposte, 0);
+
+  const back = shoot(w, 0.05, Math.PI);
+  assert.equal(back.arrows.length, 0, "背对来箭挡不住");
+  assert.ok(back.p.hp < 100);
+
+  const old = shoot(v2FlatWorld(), 0.05);
+  assert.equal(old.arrows.length, 0, "旧版剑不能拨箭");
+  assert.ok(old.p.hp < 100);
+  assert.equal(old.events.some((e) => e.kind === "parry"), false);
+});
+
+test("v2 枪：重刺破盾更久、削破绽并击退，轻刺仍被盾挡；非枪重击不击退", () => {
+  const world = v2FlatWorld({ v2: true });
+  const thrust = (w, heavy, weapon = "spear") => {
+    const p = makeFighter({ id: "p", team: "player", x: 0, z: 0, y: 0, weapon });
+    p.yaw = 0;
+    p.heavy = heavy;
+    p.attackKind = heavy ? "break" : "normal";
+    const s = makeFighter({ id: "s", team: "bandit", kind: "shield-bandit", x: 0, z: 1.6, y: 0, weapon: "sword", hp: 100 });
+    s.yaw = Math.PI;
+    s.shield = true;
+    const events = [];
+    resolveMelee(p, [p, s], w, events);
+    return { s, events };
+  };
+  const light = thrust(world, false);
+  assert.ok(light.events.some((e) => e.kind === "shieldBlock"), "轻刺被盾挡");
+  assert.equal(light.s.hp, 100);
+  assert.equal(light.s.shieldBroken, 0);
+  assert.equal(light.s.body.z, 1.6, "被挡不击退");
+
+  const heavy = thrust(world, true);
+  assert.ok(heavy.events.some((e) => e.kind === "shieldBreak"));
+  assert.ok(Math.abs(heavy.s.shieldBroken - SHIELD_BREAK_TIME * V2_SPEAR_BREAK_SCALE) < 1e-6, "枪破盾时间 ×1.3");
+  assert.ok(heavy.s.hp < 100, "破盾同帧伤害照常结算");
+  assert.ok(Math.abs(heavy.s.body.z - (1.6 + V2_SPEAR_SHOVE)) < 1e-6, "枪重刺把盾匪推退 0.9 m");
+  assert.ok(heavy.s.posture >= V2_SPEAR_POSTURE * 2, "破盾 + 命中各削一次破绽");
+  assert.ok(heavy.s.stagger >= 0.75);
+
+  // 旧版枪重刺破盾不延时、不击退。
+  const old = thrust(v2FlatWorld(), true);
+  assert.ok(Math.abs(old.s.shieldBroken - SHIELD_BREAK_TIME) < 1e-6);
+  assert.equal(old.s.body.z, 1.6);
+  // 剑重击破盾不击退（击退是枪的专属）。
+  const sword = thrust(world, true, "sword");
+  assert.equal(sword.s.body.z, 1.6);
+  assert.equal(sword.s.posture, 0);
+});
+
+test("v2 箭：打断起手（快刀连斩/首领红刀/普通兵），重箭更痛、破绽更多；旧版不打断", () => {
+  const world = v2FlatWorld({ v2: true });
+  const shootAt = (w, kind, opts = {}) => {
+    const { heavy = false, phase = "windup", comboLeft = 0, boss = false, hp = 200 } = opts;
+    const p = makeFighter({ id: "p", team: "player", x: 0, z: 0, y: 0, weapon: "bow" });
+    const e = makeFighter({ id: "e", team: "bandit", kind, x: 0, z: 5, y: 0, weapon: "sword", hp, boss });
+    e.yaw = Math.PI;
+    e.phase = phase;
+    e.timer = 0.2;
+    e.comboLeft = comboLeft;
+    const arrows = [launchArrow("arr", p, { x: 0, y: 1.05, z: 5 }, 24 * (heavy ? V2_ARROW_HEAVY_SCALE : 1), heavy)];
+    const events = [];
+    for (let i = 0; i < 60 && arrows.length; i++) stepArrows(arrows, [p, e], w, 1 / 60, events);
+    return { e, events, hit: events.find((ev) => ev.kind === "arrowHit") };
+  };
+  const normal = shootAt(world, "swift-bandit", { comboLeft: 2 });
+  assert.ok(normal.hit, "箭应命中");
+  assert.equal(normal.hit.interrupt, true, "命中起手 → 打断");
+  assert.equal(normal.e.phase, "idle", "打断起手回到待机");
+  assert.equal(normal.e.comboLeft, 0, "快刀连斩被打断");
+  assert.ok(normal.e.stagger >= V2_ARROW_INTERRUPT_STAGGER - 1e-6);
+  assert.equal(normal.e.posture, V2_ARROW_INTERRUPT_POSTURE);
+  assert.equal(normal.e.cooldown >= V2_ARROW_INTERRUPT_COOLDOWN, true);
+
+  const heavy = shootAt(world, "saber-bandit", { heavy: true, boss: true, phase: "windup" });
+  assert.equal(heavy.hit.interrupt, true, "重箭同样打断首领红刀起手");
+  assert.equal(Math.round(heavy.hit.damage), Math.round(24 * V2_ARROW_HEAVY_SCALE));
+  assert.ok(heavy.e.stagger >= V2_ARROW_HEAVY_STAGGER - 1e-6);
+  assert.equal(heavy.e.posture, V2_ARROW_HEAVY_POSTURE);
+
+  const recovering = shootAt(world, "saber-bandit", { phase: "recover" });
+  assert.equal(recovering.hit.interrupt, undefined, "收招中不打断");
+  assert.equal(recovering.e.phase, "recover");
+
+  const old = shootAt(v2FlatWorld(), "swift-bandit", { comboLeft: 2 });
+  assert.equal(old.hit.interrupt, undefined, "旧版箭不打断");
+  assert.equal(old.e.phase, "windup");
+  assert.equal(old.e.comboLeft, 2);
+});
+
+test("v2 鞭：重扫缴械非首领近战（3.2 s 不能起手），轻扫只抽中起手/出招者；首领免疫", () => {
+  const world = v2FlatWorld({ v2: true });
+  const lash = (w, opts = {}) => {
+    const { heavy = false, phase = "idle", boss = false, kind = "saber-bandit", weapon = "sword" } = opts;
+    const p = makeFighter({ id: "p", team: "player", x: 0, z: 0, y: 0, weapon: "whip" });
+    p.yaw = 0;
+    p.heavy = heavy;
+    p.attackKind = heavy ? "break" : "normal";
+    const e = makeFighter({ id: "e", team: "bandit", kind, x: 0, z: 1.8, y: 0, weapon, hp: 100, boss });
+    e.yaw = Math.PI;
+    e.phase = phase;
+    e.timer = 0.2;
+    const events = [];
+    resolveMelee(p, [p, e], w, events);
+    return { e, events };
+  };
+  const heavy = lash(world, { heavy: true });
+  assert.ok(heavy.events.some((ev) => ev.kind === "disarm"));
+  assert.equal(heavy.e.disarmed, V2_DISARM_TIME);
+  assert.equal(heavy.e.phase, "idle");
+  assert.equal(startAttack(heavy.e, Math.PI), false, "缴械中不能起手");
+  heavy.e.disarmed = 0;
+  heavy.e.stagger = 0;
+  heavy.e.cooldown = 0;
+  assert.equal(startAttack(heavy.e, Math.PI), true, "缴械结束后恢复起手");
+
+  const lightIdle = lash(world, {});
+  assert.equal(lightIdle.events.some((ev) => ev.kind === "disarm"), false, "轻扫满状态的敌人不缴械");
+  assert.equal(lightIdle.e.disarmed, 0);
+  const lightWindup = lash(world, { phase: "windup" });
+  assert.ok(lightWindup.events.some((ev) => ev.kind === "disarm"), "轻扫抽中起手中的敌人缴械");
+  assert.equal(lightWindup.e.phase, "idle");
+
+  const boss = lash(world, { heavy: true, boss: true });
+  assert.equal(boss.events.some((ev) => ev.kind === "disarm"), false, "首领不吃缴械");
+  assert.equal(boss.e.disarmed, 0);
+  // 弓手/锣手/墙上弓手不缴械（手里没近战兵器）。
+  assert.equal(lash(world, { heavy: true, kind: "archer", weapon: "bow" }).e.disarmed, 0);
+  assert.equal(lash(world, { heavy: true, kind: "gong-ringer" }).e.disarmed, 0);
+
+  const old = lash(v2FlatWorld(), { heavy: true });
+  assert.equal(old.events.some((ev) => ev.kind === "disarm"), false, "旧版鞭不缴械");
+  assert.equal(old.e.disarmed, 0);
+
+  assert.equal(soundForWorldEvent({ kind: "disarm", fighter: "p", target: "e", x: 0, y: 0, z: 0 }), "disarm");
+});
+
+test("v2 玩家受击：0.22 s 硬直并断招（轻松模式保留旧霸体），敌人收招更短", () => {
+  const hitPlayer = (w, opts = {}) => {
+    const { easy = false, swift = false, phase = "windup", guard = false } = opts;
+    const a = makeFighter({ id: "a", team: "bandit", kind: swift ? "swift-bandit" : "saber-bandit", x: 0, z: 0, y: 0, weapon: "sword" });
+    a.yaw = 0;
+    const p = makeFighter({ id: "p", team: "player", x: 0, z: 1.5, y: 0, weapon: "sword" });
+    p.yaw = Math.PI;
+    p.phase = phase;
+    p.timer = 0.2;
+    p.heavy = true;
+    p.attackKind = "break";
+    p.guard = guard;
+    if (easy) p.damageTaken = 0.6;
+    const events = [];
+    resolveMelee(a, [a, p], w, events);
+    return { p, events, hit: events.find((ev) => ev.kind === "hit") };
+  };
+  const world = v2FlatWorld({ v2: true });
+  const on = hitPlayer(world);
+  assert.equal(on.p.stagger, V2_PLAYER_STAGGER, "玩家轻击硬直 0.22 s");
+  assert.equal(on.p.phase, "idle", "起手中挨打被断招");
+  assert.equal(on.p.heavy, false);
+  assert.equal(on.p.attackKind, "normal");
+  assert.equal(on.p.cooldown >= 0.22, true, "断招后有短冷却");
+  assert.equal(on.hit.damage, 26, "伤害不吃玩家伤害系数（bandit 的 damageScale 在生成时）");
+  const swift = hitPlayer(world, { swift: true });
+  assert.equal(swift.p.stagger, V2_SWIFT_STAGGER, "快刀手命中 0.34 s 硬直");
+  const easy = hitPlayer(world, { easy: true });
+  assert.equal(easy.p.stagger, 0.05, "轻松模式保留 0.05 s 旧硬直");
+  assert.equal(easy.p.phase, "windup", "轻松模式不断招");
+  const old = hitPlayer(v2FlatWorld());
+  assert.equal(old.p.stagger, 0.05, "旧版霸体 0.05 s");
+  assert.equal(old.p.phase, "windup", "旧版不断招");
+  // 格挡不触发断招。
+  const blocked = hitPlayer(world, { guard: true });
+  assert.ok(blocked.events.some((ev) => ev.kind === "block"));
+  assert.equal(blocked.p.phase, "windup");
+
+  const cooldownOf = (w, weapon, kind = "saber-bandit") => {
+    const e = makeFighter({ id: "e", team: "bandit", kind, x: 0, z: 0, y: 0, weapon });
+    e.phase = "recover";
+    e.timer = 0.001;
+    stepFighter(e, [e], w, 0.01, []);
+    return e.cooldown;
+  };
+  assert.equal(cooldownOf(world, "sword"), V2_ENEMY_COOLDOWN_SWORD);
+  assert.equal(cooldownOf(world, "sword", "swift-bandit"), V2_ENEMY_COOLDOWN_SWIFT);
+  assert.equal(cooldownOf(world, "spear", "spear-guard"), V2_ENEMY_COOLDOWN_OTHER);
+  const oldWorld = v2FlatWorld();
+  assert.equal(cooldownOf(oldWorld, "sword"), 1.0);
+  assert.equal(cooldownOf(oldWorld, "sword", "swift-bandit"), SWIFT_COOLDOWN);
+  assert.equal(cooldownOf(oldWorld, "spear", "spear-guard"), 1.25);
+});
+
+test("v2 编组与开关：full 开启时导演 3 人 / 0.45 s、敌人伤害系数上调；运行时切换同一 world 不消耗 rng", () => {
+  assert.equal(DIRECTOR_MAX_ATTACKERS, 2);
+  assert.equal(DIRECTOR_ATTACK_GAP, 0.7);
+  const classic = createWorld(null, false, false, false, false, false, false, false);
+  assert.equal(classic.fullEnabled, false);
+  assert.equal(classic.world.v2, false);
+  assert.equal(classic.director.maxAttackers, 2);
+  assert.equal(classic.director.gap, 0.7);
+  const foot = (w) => w.enemies.find((e) => e.id.startsWith("foothill-"));
+  assert.equal(foot(classic).damageScale, 0.34);
+
+  const full = createWorld(null, true, true, true, true, false, true, true);
+  assert.equal(full.fullEnabled, true);
+  assert.equal(full.world.v2, true);
+  assert.equal(full.director.maxAttackers, 3);
+  assert.equal(full.director.gap, 0.45);
+  assert.ok(full.enemies.some((e) => e.kind === "shield-bandit"), "full 编组含盾匪");
+  assert.ok(full.enemies.some((e) => e.kind === "swift-bandit"), "full 编组含快刀手");
+  const kinds = new Set(full.enemies.map((e) => e.kind));
+  for (const k of ["saber-bandit", "spear-guard", "archer", "shield-bandit", "swift-bandit", "gong-ringer", "posted-archer"]) {
+    assert.ok(kinds.has(k), `full 编组应含 ${k}`);
+  }
+  assert.ok(Math.abs(foot(full).damageScale - 0.42) < 1e-9, "杂兵伤害系数 0.42");
+  assert.ok(Math.abs(full.enemies.find((e) => e.boss).damageScale - 0.5) < 1e-9, "首领伤害系数 0.5");
+
+  const rt = createWorld(null, false, false, false, false, false, false, false);
+  const sameTerrain = rt.world;
+  const ids = rt.enemies.map((e) => e.id).join(",");
+  const rngBefore = rt.enemies.map((e) => e.rngState);
+  rt.setFullEnabled(true);
+  assert.equal(rt.fullEnabled, true);
+  assert.equal(rt.world, sameTerrain, "切换不换 terrain 对象");
+  assert.equal(rt.world.v2, true);
+  assert.equal(rt.director.maxAttackers, 3);
+  assert.equal(rt.director.gap, 0.45);
+  assert.ok(Math.abs(foot(rt).damageScale - 0.42) < 1e-9);
+  assert.equal(rt.enemies.map((e) => e.id).join(","), ids, "编组 id 不变");
+  assert.deepEqual(rt.enemies.map((e) => e.rngState), rngBefore, "切换不消耗 rng");
+  rt.setFullEnabled(false);
+  assert.equal(rt.world.v2, false);
+  assert.equal(rt.director.maxAttackers, 2);
+  assert.equal(rt.director.gap, 0.7);
+  assert.ok(Math.abs(foot(rt).damageScale - 0.34) < 1e-9);
+});
+
+test("v2 缴械敌人 AI：不能起手、靠近会后撤，缴械结束恢复", () => {
+  const world = v2FlatWorld({ v2: true });
+  const p = makeFighter({ id: "p", team: "player", x: 0, z: 0, y: 0, weapon: "sword" });
+  const e = makeFighter({ id: "e", team: "bandit", x: 0, z: 1.5, y: 0, weapon: "sword", aggro: 30, leash: 40 });
+  e.disarmed = 1.0;
+  const events = [];
+  for (let i = 0; i < 30; i++) {
+    stepFighter(e, [p, e], world, 1 / 60, events);
+    updateAI(e, p, [p, e], world, 1 / 60, events);
+  }
+  assert.equal(events.filter((ev) => ev.kind === "swing").length, 0, "缴械中不出手");
+  assert.ok(e.body.z > 1.7, `缴械中会后撤：z=${e.body.z.toFixed(2)}`);
+  assert.ok(e.disarmed > 0);
+  e.disarmed = 0;
+  e.stagger = 0;
+  e.cooldown = 0;
+  e.body.x = 0;
+  e.body.z = 1.5;
+  for (let i = 0; i < 60 && !events.some((ev) => ev.kind === "swing"); i++) {
+    stepFighter(e, [p, e], world, 1 / 60, events);
+    updateAI(e, p, [p, e], world, 1 / 60, events);
+  }
+  assert.ok(events.some((ev) => ev.kind === "swing"), "缴械结束后恢复进攻");
 });
 
 console.log("");

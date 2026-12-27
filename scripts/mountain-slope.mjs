@@ -329,7 +329,7 @@ const browser = await launchGameBrowser({ headless: !headed, args: CHROME_ARGS }
 try {
   // ───────────────────────── A. 默认关 ─────────────────────────
   {
-    const a = await newAct("A", `${base}/mountain.html`);
+    const a = await newAct("A", `${base}/mountain.html?classic=1`);
     const initHud = await readHud(a.page);
     const stage = await stageAt(a.page, { ...STEEP, off: 0.44, dist: 2.4, weaponKey: "2", weapon: "spear" });
     const before = await a.page.evaluate(() => {

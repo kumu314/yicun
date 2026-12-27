@@ -62,7 +62,7 @@ const rect = (sel) => page.evaluate((s) => {
 }, sel);
 
 try {
-  await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+  await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
   await active();
   await page.waitForFunction(() => !document.getElementById("start-go").disabled, undefined, { timeout: 180000 });
   await page.screenshot({ path: `${outDir}/01-device-start.png` });
@@ -131,7 +131,7 @@ try {
   const bg0 = await page.evaluate(() => __mountain.world.time);
   adb("shell", "input", "keyevent", "3");
   await sleep(1200);
-  adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", `${base}/mountain.html`, "-n", "com.android.chrome/com.google.android.apps.chrome.Main");
+  adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", `${base}/mountain.html?classic=1`, "-n", "com.android.chrome/com.google.android.apps.chrome.Main");
   await sleep(2000);
   for (const extra of context.pages().slice(1)) await extra.close().catch(() => {});
   await active();

@@ -20,6 +20,7 @@ import {
   SLIP_RANGE_MAX,
   SLIP_RANGE_MIN,
   SLIP_SPEED,
+  V2_ARROW_HEAVY_SCALE,
   slipOffset,
   slipReadiness,
   stepArrows,
@@ -344,6 +345,8 @@ export type World = Readonly<{
   learningEnabled: boolean;
   /** slope：T2 坡地失衡；关时枪的扇面半角不按坡度收窄、HUD 不显示「坡」小标。 */
   slopeEnabled: boolean;
+  /** full：v2 战斗重制（四兵器独有动词、玩家受击断招、敌人收招更短、导演 3 人 / 0.45 s、伤害系数上调）。 */
+  fullEnabled: boolean;
   /** 已展示/学过的 id（取档恢复；Wave 1 恒为空）。 */
   learned: readonly string[];
   /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
@@ -355,6 +358,7 @@ export type World = Readonly<{
   setTempoEnabled(on: boolean): void;
   setLearningEnabled(on: boolean): void;
   setSlopeEnabled(on: boolean): void;
+  setFullEnabled(on: boolean): void;
   /** 玩家箭袋：当前可发箭数与上限（神龛「箭袋」升级抬高上限）。 */
   quiver: Readonly<{ count: number; cap: number }>;
   update(dt: number, control: Control): WorldEvent[];
@@ -466,7 +470,7 @@ const REINFORCE_SPOTS: Readonly<Record<"stockade" | "summit", readonly { dx: num
 };
 
 /** 按据点编组（受 WP6 开关影响）填满敌人列表；createWorld / respawn / 运行时开关共用。 */
-function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, enemiesEnabled: boolean, siegeEnabled = false): void {
+function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, enemiesEnabled: boolean, siegeEnabled = false, v2 = false): void {
   out.length = 0;
   let seq = 0;
   for (const camp of camps) {
@@ -487,7 +491,8 @@ function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, e
         weapon: weaponOf(spec.kind),
         hp: spec.hp ?? 100,
         boss: spec.boss,
-        damageScale: spec.boss ? 0.4 : spec.kind === "swift-bandit" ? 1.1 : ringer ? 0.2 : 0.34,
+        // v2：杂兵 0.34 → 0.42、首领 0.40 → 0.50；快刀手 1.1 与锣手 0.2 不动。
+        damageScale: spec.boss ? (v2 ? 0.5 : 0.4) : spec.kind === "swift-bandit" ? 1.1 : ringer ? 0.2 : v2 ? 0.42 : 0.34,
         aggro: camp.radius + 10,
         // 追出据点 2 m 就回头：玩家退到圈外能脱战回血，而不是被一路追杀到山脚。
         leash: camp.radius + 2,
@@ -575,6 +580,7 @@ export function createWorld(
   tempoEnabled: boolean = flags.tempo,
   learningEnabled: boolean = flags.learning,
   slopeEnabled: boolean = flags.slope,
+  fullEnabled: boolean = flags.full,
 ): World {
   const camps: Camp[] = CAMPS.map((camp) => ({
     ...camp,
@@ -677,8 +683,9 @@ export function createWorld(
   player.body.stamina = bonuses.maxStamina;
 
   const enemies: Fighter[] = [];
-  fillEnemies(enemies, camps, outpost, enemiesEnabled, siegeEnabled);
-  const director: Director = createDirector();
+  fillEnemies(enemies, camps, outpost, enemiesEnabled, siegeEnabled, fullEnabled);
+  // v2：群战导演放宽到 3 人同时进攻、起手间隔 0.45 s；旧版仍是 2 人 / 0.7 s。
+  const director: Director = fullEnabled ? createDirector(3, 0.45) : createDirector();
 
   // 山脚寨门外的练习木人：只给玩家试招，不进据点清剿/存档，也打不死。
   const trainX = 4;
@@ -749,6 +756,7 @@ export function createWorld(
     tempoEnabled,
     learningEnabled,
     slopeEnabled,
+    fullEnabled,
     learned: uniqueStrings(save?.learned ?? []),
     quiver: quiverCap,
     shrineInside: new Set<string>(),
@@ -763,6 +771,7 @@ export function createWorld(
   (terrain as CombatWorld & { gongs?: readonly Gong[] }).gongs = gongs;
   (terrain as { tempo?: boolean }).tempo = tempoEnabled;
   (terrain as { slope?: boolean }).slope = slopeEnabled;
+  (terrain as { v2?: boolean }).v2 = fullEnabled;
 
   // 体力耗尽/撞墙/上岸的提示做节流，避免贴着墙走时每帧弹一条。
   let lastFeedbackAt = -99;
@@ -955,6 +964,9 @@ export function createWorld(
     },
     get slopeEnabled() {
       return state.slopeEnabled;
+    },
+    get fullEnabled() {
+      return state.fullEnabled;
     },
     get learned() {
       return state.learned;
@@ -1308,7 +1320,10 @@ export function createWorld(
             z: owner.body.z + Math.cos(owner.yaw) * 14,
           };
         }
-        state.arrows.push(launchArrow(`arrow-${state.arrowSeq++}`, owner, aim, 24 * owner.damageScale));
+        // v2 重箭：玩家长按（heavy）射出的箭 ×1.55 伤害，并带 heavy 标记（打断更久、削破绽更多）。
+        const heavyArrow = state.fullEnabled && owner === player && owner.heavy;
+        const arrowDamage = 24 * owner.damageScale * (heavyArrow ? V2_ARROW_HEAVY_SCALE : 1);
+        state.arrows.push(launchArrow(`arrow-${state.arrowSeq++}`, owner, aim, arrowDamage, heavyArrow));
       }
       for (const event of combat) events.push(event);
 
@@ -1562,7 +1577,7 @@ export function createWorld(
       if (state.enemiesEnabled === on) return;
       state.enemiesEnabled = on;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, on, state.siegeEnabled);
+      fillEnemies(enemies, camps, outpost, on, state.siegeEnabled, state.fullEnabled);
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
@@ -1585,7 +1600,7 @@ export function createWorld(
         }
       }
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, on);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, on, state.fullEnabled);
       state.arrows.length = 0;
       state.engaged = null;
     },
@@ -1614,6 +1629,24 @@ export function createWorld(
       state.slopeEnabled = on;
       // 运行时切换只改判定开关；不重填敌人、不消费随机。
       (terrain as { slope?: boolean }).slope = on;
+    },
+    setFullEnabled(on) {
+      if (state.fullEnabled === on) return;
+      state.fullEnabled = on;
+      (terrain as { v2?: boolean }).v2 = on;
+      // 导演名额/间隔与敌人伤害系数随 v2 切换；同时清空 v2 临时状态，重填未清据点守军。
+      director.maxAttackers = on ? 3 : 2;
+      director.gap = on ? 0.45 : 0.7;
+      resetDirector(director);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, on);
+      for (const f of [player, ...enemies, ...(state.training ? [state.training] : [])]) {
+        f.riposte = 0;
+        f.disarmed = 0;
+      }
+      state.arrows.length = 0;
+      state.engaged = null;
+      state.flee.clear();
+      state.ringerChannel = 0;
     },
     upgradeShrine(id, stat) {
       const secret = secretById(id);
@@ -1732,7 +1765,7 @@ export function createWorld(
       player.body = makeBody(x, heightAt(x, z), z, player.maxHp);
       player.body.radius = 0.3;
       // 未清掉的据点全部复原：死亡要有代价，但不能把已清的战果清零。
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled);
       resetDirector(director);
       state.arrows.length = 0;
       state.engaged = null;

@@ -13,7 +13,7 @@ const errors = [];
 page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
 page.on("console", (m) => { if (m.type() === "error" && !/favicon/.test(m.text())) errors.push("console: " + m.text()); });
 
-await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
 await page.waitForFunction(() => {
   const b = document.getElementById("start-go");
   return b && !b.disabled;

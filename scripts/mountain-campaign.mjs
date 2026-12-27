@@ -215,7 +215,7 @@ async function fight(campId) {
   return { cleared: false, deaths };
 }
 
-await page.goto(`${BASE}/mountain.html`, { waitUntil: "load", timeout: 60000 });
+await page.goto(`${BASE}/mountain.html?classic=1`, { waitUntil: "load", timeout: 60000 });
 await page.waitForFunction(
   () => document.getElementById("start-go") && !document.getElementById("start-go").disabled,
   { timeout: 90000 },

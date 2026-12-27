@@ -618,11 +618,18 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - 坡地只改枪的扇面半角，没有给枪加射程/伤害/冷却补偿；是否足够「一器一动词」的武器差异化仍要等试玩判断。
 - 探针为确定性功能证据：`stageAt` 用固定地形夹具摆位（不改数值/规则），不能用于声称难度或手感。
 
+### 2.13 完整版默认体验 + v2 战斗重制（2026-12-27，默认开；`?classic=1` 旧基线）
+
+- **开关**：裸 URL = `full=true` 且 secrets/enemies/weather/siege/tempo/learning/slope 全开；`?classic=1` 全关（旧基线逐字节兼容）；其它显式参数从全关逐项解析、`full=false`。`window.__mountain.flags.set("full", on)` 同步 `world.setFullEnabled(on)`（导演名额/间隔、敌人伤害系数、`terrain.v2` 与 v2 临时状态；同一 world 对象、不消耗 rng）。
+- **四兵器独有动词**：剑弹反开 2.2 s 反击窗（×1.6、破绽 +25）+ 举守拨箭（完美窗口箭折返 24 伤）；枪重刺破盾 ×1.3、击退 0.9 m、破绽 +20；鞭重扫/趁起手轻扫缴械非首领近战 3.2 s（名牌「缴械」+ AI 后撤）；弓箭打断起手（轻 0.45 s/破绽 +20，长按重箭 ×1.55、0.7 s/破绽 +30）。玩家 v2 受击 0.22 s 硬直（快刀 0.34 s）并断招（轻松模式保留旧霸体）；敌人收招 0.65/0.95/0.85 s、导演 3 人/0.45 s、杂兵/首领伤害系数 0.42/0.5。
+- **发现性**：四兵器首次在平静时刻各弹一次新提示（不碰旧中文文案）；新增 `.riposte`/`.interrupt`/`.disarm` 飘字色、`.enemy-tag.disarmed u`「缴械」、`disarm` 音效。
+- **验收**：`logic.mjs` **99/99**（新增 8 组 v2 断言）、`tsc --noEmit` 0 错、`mountain-baseline-guard` 5/5、`mountain-build-guard` HTTP==磁盘；`scripts/mountain-full.mjs` **4/4 act 全过**（`D:/opencode_temp/shots/mountain-full-report.json`，截图 `full-default-start.png` / `full-riposte-hit.png` / `full-disarm.png`）。构建 raw 3,792,376 B / gzip-6 965,949 B / SHA `ee04dfd4c6bd…`；旧探针全部改走 `?classic=1` 保持旧基线语义。详见 [mountain-fun-plan.md](mountain-fun-plan.md) §12.7。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
 - 一次攀爬在 46° 以上陡坡只能上约 4.6 m（体力 100、消耗 16/s），掉下崖必须沿山路绕回。
-- 没有音乐/环境声，没有任务与对话；据点清除有横幅、锣声与 HUD 文本。隐藏点（神龛/遗物）默认关，需 `?wp5=1` 或运行时 `flags.set("secrets", true)` 打开。盾匪/快刀手默认关，需 `?wp6=1` 或 `flags.set("enemies", true)` 打开；默认关仍是 16 人原编组、259 网格。
+- 没有音乐/环境声，没有任务与对话；据点清除有横幅、锣声与 HUD 文本。**2026-12-27 起裸 URL 默认完整版**（隐藏点/神龛、盾匪/快刀手、寨门锣、读枪、坡地、天气、复盘与 v2 战斗全开）；旧基线（16 人原编组、259 网格、v1 战斗）改由 `?classic=1` 或 `?wpN=1` 显式参数打开，用于回归探针。
 - WP6 的「盾匪教换解法、快刀手教弹反/翻滚」目前由逻辑矩阵与浏览器探针验证，**3 名新玩家 ≥2 人能复述的试玩门仍未做**；导演环位只用于走位，画面不画可视圆环；WP6 预算轮采样负载 56–100%，按停止规则只记受污染读数，性能门待低负载复测。
 - 寨门（WP3 完整 + WP4 余项）默认关，需 `?flags=siege` / `?wp3=1` / `?wp4=1` 或 `flags.set("siege", true)`；开时寨门据点 5 人（含锣手与墙上弓手）、门洞+两翼短栅挡人、门闩 80 耐久、锣手 3.2 s 读条、援兵 7 s 到场 2 人、侧路走廊潜行、清寨残敌 5 s 内逃散、望楼灯单独熄灭。真人试玩（3 人里 2 人能说出清寨变化/强攻与偷锣手感）未做；`mountain-siege.mjs` 为跑完确定性状态机在部分 act 临时调高玩家气血，只作功能/视觉证据。
 - 天气（WP7）默认关，需 `?wp7=1` 或 `flags.set("weather", true)`；只改视觉，不改弓手视野/体力/巡逻；按区域与海拔切换，无昼夜循环；雪是程序化薄实例球，不是粒子/贴图资产；松林 fps 轮的开关侧负载 84%，严格低负载复测待补（同轮 60/60、draw +0）。

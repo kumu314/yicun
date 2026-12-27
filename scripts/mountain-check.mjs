@@ -22,7 +22,7 @@ page.on("response", (res) => {
   if (res.status() >= 400) failed.push(`${res.status()} ${res.url()}`);
 });
 
-await page.goto(`${base}/mountain.html`, { waitUntil: "load", timeout: 180000 });
+await page.goto(`${base}/mountain.html?classic=1`, { waitUntil: "load", timeout: 180000 });
 
 // 等渲染器就绪（按钮解禁）。
 await page.waitForFunction(() => {

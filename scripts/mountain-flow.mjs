@@ -261,7 +261,7 @@ const browser = await launchGameBrowser({ headless: !headed, args: CHROME_ARGS }
 try {
   // ───────────────────────── A. 默认关 ─────────────────────────
   {
-    const a = await newAct("A", `${base}/mountain.html`);
+    const a = await newAct("A", `${base}/mountain.html?classic=1`);
     report.env.sample = await a.page.evaluate(async () => {
       const m = window.__mountain;
       const t0 = performance.now();
