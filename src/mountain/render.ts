@@ -689,7 +689,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
         const px = node.x + Math.cos(a) * radius;
         const pz = node.z + Math.sin(a) * radius;
         const py = node.y + 8.5 + (i % 3) * 1.5 + Math.sin(time * 0.8 + i * 1.9) * 0.55;
-        const span = 1.35 + (i % 2) * 0.3;
+        // 翼展从 1.35–1.65 缩到 0.9–1.05：不再大过远处松树、像贴上去的蝙蝠（评审意见）。
+        const span = 0.9 + (i % 2) * 0.15;
         const flap = 0.72 + 0.28 * Math.abs(Math.sin(time * 7.2 + i * 1.7 + seed * 5));
         const yaw = Math.atan2(camX - px, camZ - pz);
         const bank = 0.28 * Math.sin(time * 0.6 + i * 2.1);

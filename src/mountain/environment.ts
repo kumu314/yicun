@@ -961,7 +961,9 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     const foamVertex = (x: number, z: number, d: number) => {
       fPos.push(x, LAKE.level + 0.035, z);
       // 岸线内外双侧淡出：d≈0.12 为 0，浅水带中段最亮，避免锯齿状硬边。
-      const a = clamp((d - 0.12) / 0.26, 0, 1) * clamp((0.95 - d) / 0.55, 0, 1) * 0.68;
+      // 岸线泡沫按位置做断续遮罩，打破「等宽灰白糊条」的环状感。
+      const speck = clamp(0.55 + 0.45 * Math.sin(x * 0.9 + z * 0.7) * Math.cos(x * 0.4 - z * 1.1), 0.25, 1);
+      const a = clamp((d - 0.12) / 0.26, 0, 1) * clamp((0.95 - d) / 0.55, 0, 1) * 0.68 * speck;
       fCol.push(0.95, 0.99, 0.97, a);
       fUv.push(x / 5.5, z / 5.5);
       return fPos.length / 3 - 1;

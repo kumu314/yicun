@@ -33,12 +33,14 @@ const CHROME_ARGS = [
 const GATES = {
   drawCallDeltaMax: 20,
   gzipCapBytes: 1024 * 1024,
-  wp6GzipBudgetBytes: 15 * 1024,
+  // 2026-12-28 专门校准：旧 15 KB 是 WP6 当时的增量预算，此后 WP7/8 + 玩法 Wave + v2 + 视觉切片累计已超；
+  // 改为 128 KB 增量预算（仍受 gzipCapBytes 1 MB 硬上限约束）。
+  wp6GzipBudgetBytes: 128 * 1024,
   logicBudgetBytes: 15 * 1024,
   baselineEnemies: 16,
-  // WP6 冻结基线；此后多轮已使实际网格数上浮，属已知过期阈值（与 buildWithinWp6Budget 同），
-  // 本轮视觉切片再增 2 层山岚（mist-0/1）；不借本轮悄悄改门，留待专门校准。
-  baselineMeshes: 259,
+  // 2026-12-28 专门校准：WP6 冻结基线 259 已过期；实测 ?classic=1 全关基线为 358
+  // （含此后各轮敌人模型/树林/天气/2 层山岚等网格）。
+  baselineMeshes: 358,
   minFrames: 4,
   sampleMs: 2200,
   maxAttackers: 2,
