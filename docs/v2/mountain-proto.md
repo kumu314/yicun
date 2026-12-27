@@ -625,6 +625,11 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - **发现性**：四兵器首次在平静时刻各弹一次新提示（不碰旧中文文案）；新增 `.riposte`/`.interrupt`/`.disarm` 飘字色、`.enemy-tag.disarmed u`「缴械」、`disarm` 音效。
 - **验收**：`logic.mjs` **99/99**（新增 8 组 v2 断言）、`tsc --noEmit` 0 错、`mountain-baseline-guard` 5/5、`mountain-build-guard` HTTP==磁盘；`scripts/mountain-full.mjs` **4/4 act 全过**（`D:/opencode_temp/shots/mountain-full-report.json`，截图 `full-default-start.png` / `full-riposte-hit.png` / `full-disarm.png`）。构建 raw 3,792,376 B / gzip-6 965,949 B / SHA `ee04dfd4c6bd…`；旧探针全部改走 `?classic=1` 保持旧基线语义。详见 [mountain-fun-plan.md](mountain-fun-plan.md) §12.7。
 
+### 2.14 视觉切片：引导风草浪 / 山岚云海 / 岸线泡沫（2026-12-28）
+
+- `environment.ts`：注入 default 顶点着色器的 `uWindTime`/`uWindStrength`，仅草/花材质在 `onBindObservable` 开风（西南→东北同向草浪，卡高平方衰减）；草卡尺寸 0.72×0.52→0.92×0.72、取样 4.0/0.30→3.4/0.42；远山环 168→320 段、四频脊线+宽缓积雪、新增 `mist-0/1` 两层三行淡出雾带；湖面/泡沫步长 1.6→1.2 m、泡沫双侧淡出、浅/深水色与水法线强度微调（`materials.ts` 2.0→2.4）。不改高度场、人物模型、既有材质名与文案。
+- 验收：`scripts/mountain-visual.mjs` 4 截图零报错（`visual-foothill-a/b.png` 双时刻、`visual-lake.png`、`visual-summit.png`）；`mountain-full.mjs` 4/4、`mountain-check`、`logic.mjs` 99/99、基线 5/5、HTTP==磁盘；构建 gzip-6 968,744 B / SHA `6b5858c34f62…`。`mountain-perf.mjs` 为 100% 负载污染轮，不作性能结论；`mountain-enemies.mjs` 仅两项既有过期阈值仍红。详见 [mountain-fun-plan.md](mountain-fun-plan.md) §12.8。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。

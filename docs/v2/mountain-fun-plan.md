@@ -444,3 +444,20 @@
 
 **风险与回滚**：v2 难度上调后若出现「玩家被连续断招锁死」，先关 `full` 回 `?classic=1` 或开轻松模式（`damageTaken < 1` 保留旧霸体）；不回头改冻结武器表数值。后续视觉切片（草浪/水岸/山雾/建筑/命中反馈）仍须在 gzip 余量内逐项验收。
 
+### 12.8 视觉切片：引导风草浪、山岚云海、岸线泡沫（2026-12-28）
+
+**对标与取舍**：参照《对马岛之魂》的「引导风」与限制植被种类、《黑神话：悟空》的远山分层/借景，但只做**不改高度场、不改人物模型、不新增外部资产**的程序化切片，控制 gzip 余量。
+
+| 对象 | 改动 | 实现要点 |
+|---|---|---|
+| 草/花 | 统一风向的草浪 | 静态注入 `@babylonjs/core/Shaders/default.vertex.js` 的 `CUSTOM_VERTEX_UPDATE_WORLDPOS`，加 `uWindTime`/`uWindStrength`；仅草/花材质在 `onBindObservable` 设风强（其余材质恒 0，零外观影响）；风向西南→东北 `(0.86, 0.51)`，相位 `x*0.07+z*0.05-t*1.7`，摆幅按卡高平方衰减；草卡 0.72×0.52→0.92×0.72，取样 4.0 m/0.30→3.4 m/0.42（高/中档约 2× 密度，低档保留稀疏保帧率） |
+| 山 | 四频脊线 + 山岚/云海 | 远山环 168→320 段（最高频 23a 每周期 ≥14 采样，避免相邻环点高差过大拉出竖直薄崖）；四频脊线噪声 + 宽缓积雪过渡（削掉单峰顶点拉出的竖直雪白条）；新增 `mist-0/1` 两层半透明雾带（三行顶点，上下边缘 alpha=0、中带随波峰起伏显影，夹在三层远山之间拉纵深） |
+| 水 | 岸线泡沫与波光 | 湖面/泡沫网格步长 1.6→1.2 m；泡沫顶点 alpha 改为岸线内外双侧淡出（`d≈0.12` 为 0，浅水带中段最亮），消掉锯齿状硬边泡沫三角；浅/深水色略提亮 `[0.28,0.48,0.49]`/`[0.06,0.2,0.27]`，水法线强度 2.0→2.4，泡沫纹理双轴反向流动 |
+| 建筑/动作 | 保持既有 | 山顶寨屋檐/瓦当/灯火/旗帜与 v2 命中反馈（反击/打断/缴械飘字、顿帧、名牌状态字）已够用，本轮未动 |
+
+**验收读数**
+- 视觉探针 `MOUNTAIN_HEADED=1 node scripts/mountain-visual.mjs http://127.0.0.1:5392`（报告 `D:/opencode_temp/shots/mountain-visual-report.json`，截图 `visual-foothill-a/b.png` 双时刻、`visual-lake.png`、`visual-summit.png`）：**4/4 图、零 console/pageerror、ok=true**；双时刻草尖相位变化可见，湖岸泡沫由锯齿硬边变为柔和浅水带，远山竖直雪白条消除。`VISUAL_DIAG=1` 可逐组关远景做隔离诊断。
+- 功能回归：`mountain-full.mjs` **4/4 act 全过**（负载 56%）、`mountain-check` 通过、`logic.mjs` **99/99**、`mountain-baseline-guard` 5/5、`mountain-build-guard` HTTP==磁盘；`mountain-enemies.mjs` 功能项全过，仅 `baselineMeshes`（259）与 `buildWithinWp6Budget`（15,360 B）两项**此前已过期的阈值**仍红，未借本轮改门。
+- 构建：`dist/mountain.html` raw **3,794,532 B** / gzip-6 **968,744 B**（较基线 959,037 +9,707 B，距 1,048,576 封顶余 **79,832 B**），SHA-256 `6b5858c34f62213d0cb92e4724abd1e15e7ce4905380148febcababad1418d00`。
+- 性能：`mountain-perf.mjs` 在宿主 100% 负载污染轮记录 `foothill-start 53.9 fps / camp-melee 37.7 fps / summit-boss 37.8 fps / cold 4716 ms / glError=0 / pageErrors=0`，判据标记 `contention:true, validCleanBaseline:false`——**不作性能通过结论**，待低负载窗口复测。
+

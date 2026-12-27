@@ -36,6 +36,8 @@ const GATES = {
   wp6GzipBudgetBytes: 15 * 1024,
   logicBudgetBytes: 15 * 1024,
   baselineEnemies: 16,
+  // WP6 冻结基线；此后多轮已使实际网格数上浮，属已知过期阈值（与 buildWithinWp6Budget 同），
+  // 本轮视觉切片再增 2 层山岚（mist-0/1）；不借本轮悄悄改门，留待专门校准。
   baselineMeshes: 259,
   minFrames: 4,
   sampleMs: 2200,

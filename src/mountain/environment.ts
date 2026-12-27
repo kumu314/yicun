@@ -5,6 +5,9 @@
 // 只负责「看起来怎样」；高度、碰撞、水域规则仍以 terrain.ts 为准。
 
 import { Engine } from "@babylonjs/core/Engines/engine";
+import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
+// 静态引入默认顶点着色器，保证在下面注入风动代码前 ShadersStore 已填充。
+import "@babylonjs/core/Shaders/default.vertex.js";
 import { Scene } from "@babylonjs/core/scene";
 import type { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -61,6 +64,44 @@ export type Environment = Readonly<{
 
 const CHUNK = 128;
 const chunkCount = Math.ceil((WORLD_HALF * 2) / CHUNK);
+
+// —— 引导风：谷风自西南掠向东北，草/花与粒子共用同一风向与相位（对标点：对马岛之魂的草浪）——
+// 只给草/花材质开 uWindStrength，其余标准材质保持 0（分支即跳过，零外观影响）。
+let windClock = 0;
+{
+  const store = ShaderStore.GetShadersStore();
+  const src = store["defaultVertexShader"];
+  if (src && !src.includes("uWindStrength")) {
+    store["defaultVertexShader"] = src
+      .replace(
+        "#define CUSTOM_VERTEX_DEFINITIONS",
+        `#define CUSTOM_VERTEX_DEFINITIONS
+uniform float uWindTime;
+uniform float uWindStrength;`,
+      )
+      .replace(
+        "#define CUSTOM_VERTEX_UPDATE_WORLDPOS",
+        `#define CUSTOM_VERTEX_UPDATE_WORLDPOS
+if (uWindStrength > 0.0) {
+  float windH = clamp(positionUpdated.y / 0.6, 0.0, 1.0);
+  float windPhase = worldPos.x * 0.07 + worldPos.z * 0.05 - uWindTime * 1.7;
+  float windGust = sin(windPhase) * 0.62 + sin(windPhase * 2.17 + 1.4) * 0.38;
+  float windSway = (0.07 + 0.25 * windGust) * uWindStrength * windH * windH;
+  worldPos.x += windSway * 0.86;
+  worldPos.z += windSway * 0.51;
+}`,
+      );
+  }
+}
+function bindWind(mat: StandardMaterial, strength: number) {
+  mat.onBindObservable.add(() => {
+    const effect = mat.getEffect();
+    if (effect) {
+      effect.setFloat("uWindTime", windClock);
+      effect.setFloat("uWindStrength", strength);
+    }
+  });
+}
 
 function clamp(v: number, lo: number, hi: number) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -741,28 +782,34 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   // —— 三层远山剪影（每层一圈，山顶接近天空时带雪色，底部融入雾霭） ——
   const RIDGES = [
     { radius: 520, minH: 62, maxH: 148, top: [0.18, 0.28, 0.29], bottom: [0.46, 0.55, 0.54], snow: 0, seed: 0.7 },
-    { radius: 660, minH: 118, maxH: 232, top: [0.28, 0.38, 0.44], bottom: [0.52, 0.6, 0.6], snow: 0.15, seed: 2.3 },
-    { radius: 800, minH: 180, maxH: 330, top: [0.42, 0.52, 0.6], bottom: [0.58, 0.65, 0.66], snow: 0.55, seed: 4.1 },
+    { radius: 660, minH: 118, maxH: 232, top: [0.28, 0.38, 0.44], bottom: [0.52, 0.6, 0.6], snow: 0.12, seed: 2.3 },
+    { radius: 800, minH: 180, maxH: 330, top: [0.42, 0.52, 0.6], bottom: [0.58, 0.65, 0.66], snow: 0.34, seed: 4.1 },
   ];
   RIDGES.forEach((ridge, li) => {
-    const seg = 168;
+    // 320 段：最高频 23a 每周期仍有 ≥14 个采样点，避免相邻环点高差过大拉出竖直薄崖。
+    const seg = 320;
     const positions: number[] = [];
     const colors: number[] = [];
     const indices: number[] = [];
     const snowCol = [0.9, 0.94, 0.97];
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
+      // 四频脊线噪声：主峰 + 侧脊 + 岩棱 + 碎峰，峰顶带明暗与积雪过渡；
+      // 幂次不宜过低，否则 1-|sin| 的尖点会在屏幕上拉出竖直薄崖。
       const n =
         0.46 * Math.pow(1 - Math.abs(Math.sin(a * 2 + ridge.seed)), 1.5) +
-        0.32 * Math.pow(1 - Math.abs(Math.sin(a * 5 + ridge.seed * 1.9)), 1.7) +
-        0.22 * Math.pow(1 - Math.abs(Math.sin(a * 11 + ridge.seed * 2.7)), 2.0);
+        0.28 * Math.pow(1 - Math.abs(Math.sin(a * 5 + ridge.seed * 1.9)), 1.7) +
+        0.16 * Math.pow(1 - Math.abs(Math.sin(a * 11 + ridge.seed * 2.7)), 1.9) +
+        0.10 * Math.pow(1 - Math.abs(Math.sin(a * 23 + ridge.seed * 3.3)), 2.0);
       const h = ridge.minH + (ridge.maxH - ridge.minH) * n;
       const x = Math.cos(a) * ridge.radius;
       const z = Math.sin(a) * ridge.radius;
       positions.push(x, -70, z);
       colors.push(ridge.bottom[0], ridge.bottom[1], ridge.bottom[2], 1);
-      const snowT = ridge.snow * clamp((n - 0.62) / 0.38, 0, 1);
-      const top = mix(ridge.top, snowCol, snowT);
+      // 宽缓的积雪过渡：避免单个尖峰顶点拉出一条竖直雪白条。
+      const snowT = ridge.snow * 0.72 * clamp((n - 0.32) / 0.68, 0, 1);
+      const shade = 0.92 + 0.16 * n;
+      const top = mix(ridge.top, snowCol, snowT).map((v) => v * shade);
       positions.push(x, h, z);
       colors.push(top[0], top[1], top[2], 1);
     }
@@ -794,6 +841,66 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     mesh.freezeWorldMatrix();
   });
 
+  // —— 山岚 / 云海：夹在远山层之间的半透明雾带，给峰峦拉开纵深 ——
+  const MIST = [
+    { radius: 590, bottom: 8, top: 112, alpha: 0.36, seed: 1.3, color: [0.72, 0.78, 0.79] },
+    { radius: 725, bottom: 26, top: 165, alpha: 0.26, seed: 3.7, color: [0.81, 0.85, 0.86] },
+  ];
+  MIST.forEach((band, li) => {
+    const seg = 128;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    // 三行顶点：上下边缘 alpha=0，仅中带随波峰起伏显影，避免硬边多边形。
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const wave = 0.5 + 0.5 * Math.sin(a * 3 + band.seed) * Math.cos(a * 7 - band.seed);
+      const drift = (wave - 0.5) * 28;
+      const bot = band.bottom + drift * 0.3;
+      const top = band.top + drift;
+      const mid = (bot + top) * 0.5;
+      const x = Math.cos(a) * band.radius;
+      const z = Math.sin(a) * band.radius;
+      const alpha = band.alpha * (0.45 + 0.55 * wave);
+      for (const [y, aRow] of [[bot, 0], [mid, alpha], [top, 0]] as const) {
+        positions.push(x, y, z);
+        colors.push(band.color[0], band.color[1], band.color[2], aRow);
+      }
+    }
+    for (let i = 0; i < seg; i++) {
+      const a = i * 3;
+      const c = a + 3;
+      for (let r = 0; r < 2; r++) {
+        const p = a + r;
+        const q = p + 1;
+        const s = c + r;
+        const t = s + 1;
+        indices.push(p, s, q, q, s, t);
+      }
+    }
+    const mesh = new Mesh(`mist-${li}`, scene);
+    const data = new VertexData();
+    data.positions = positions;
+    data.indices = indices;
+    data.colors = colors;
+    data.normals = positions.map((_, i) => (i % 3 === 1 ? 1 : 0));
+    data.applyToMesh(mesh);
+    mesh.hasVertexAlpha = true;
+    const mat = new StandardMaterial(`mist-mat-${li}`, scene);
+    mat.disableLighting = true;
+    mat.emissiveColor = Color3.White();
+    mat.diffuseColor = Color3.Black();
+    mat.specularColor = Color3.Black();
+    mat.fogEnabled = false;
+    mat.backFaceCulling = false;
+    mat.disableDepthWrite = true;
+    mesh.material = mat;
+    mesh.isPickable = false;
+    mesh.alphaIndex = 10 + li;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.freezeWorldMatrix();
+  });
+
   // —— 地形分块 ——
   const terrainMat = new StandardMaterial("terrain", scene);
   terrainMat.diffuseColor = Color3.White();
@@ -815,7 +922,7 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   let foam: Mesh | null = null;
   {
     const pad = 14;
-    const step = 1.6;
+    const step = 1.2;
     const x0 = LAKE.x - LAKE.radius - pad;
     const z0 = LAKE.z - LAKE.radius - pad;
     const n = Math.ceil(((LAKE.radius + pad) * 2) / step);
@@ -824,8 +931,8 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     const uvs: number[] = [];
     const indices: number[] = [];
     const cache = new Map<string, number>();
-    const shallow = [0.24, 0.42, 0.42];
-    const deep = [0.04, 0.15, 0.21];
+    const shallow = [0.28, 0.48, 0.49];
+    const deep = [0.06, 0.2, 0.27];
     const vertex = (x: number, z: number) => {
       const key = `${Math.round((x - x0) / step)}:${Math.round((z - z0) / step)}`;
       const hit = cache.get(key);
@@ -846,7 +953,8 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     const fIdx: number[] = [];
     const foamVertex = (x: number, z: number, d: number) => {
       fPos.push(x, LAKE.level + 0.035, z);
-      const a = clamp(1 - (d - 0.1) / 0.55, 0.05, 0.68);
+      // 岸线内外双侧淡出：d≈0.12 为 0，浅水带中段最亮，避免锯齿状硬边。
+      const a = clamp((d - 0.12) / 0.26, 0, 1) * clamp((0.95 - d) / 0.55, 0, 1) * 0.68;
       fCol.push(0.95, 0.99, 0.97, a);
       fUv.push(x / 5.5, z / 5.5);
       return fPos.length / 3 - 1;
@@ -909,7 +1017,7 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
       foamMat.useAlphaFromDiffuseTexture = true;
       foamMat.backFaceCulling = false;
       foamMat.disableDepthWrite = true;
-      foamMat.alpha = 0.62;
+      foamMat.alpha = 0.72;
       foam.hasVertexAlpha = true;
       foam.material = foamMat;
       foam.isPickable = false;
@@ -955,9 +1063,13 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   flowerMat.specularColor = Color3.Black();
   flowerMat.ambientColor = new Color3(0.45, 0.45, 0.4);
 
-  const grassGreenTpl = cardTemplate(scene, "grass-green-tpl", grassAMat, 0.72, 0.52, 3);
-  const grassDryTpl = cardTemplate(scene, "grass-dry-tpl", grassBMat, 0.66, 0.48, 3);
-  const flowerTpl = cardTemplate(scene, "flower-tpl", flowerMat, 0.62, 0.5, 3);
+  // 引导风只作用于草/花材质；草卡加高加宽，让坡面连成片而不是零星几簇。
+  bindWind(grassAMat, 1);
+  bindWind(grassBMat, 0.85);
+  bindWind(flowerMat, 0.7);
+  const grassGreenTpl = cardTemplate(scene, "grass-green-tpl", grassAMat, 0.92, 0.72, 3);
+  const grassDryTpl = cardTemplate(scene, "grass-dry-tpl", grassBMat, 0.84, 0.66, 3);
+  const flowerTpl = cardTemplate(scene, "flower-tpl", flowerMat, 0.72, 0.6, 3);
 
   // —— 草丛/野花按 128 m 分块收集：一次遍历按档位密度取样并分桶 ——
   const chunkCells = chunkCount * chunkCount;
@@ -974,13 +1086,13 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   const flowerChunks: Spot[][] = Array.from({ length: chunkCells }, () => []);
   const grassRnd = rng(9091);
   {
-    // 草丛：4 m 网格抖动取样，避开雪线以上、水面、陡坡、路心与寨子；密度随档位缩放。
-    const GSTEP = 4.0;
+    // 草丛：3.4 m 网格抖动取样，避开雪线以上、水面、陡坡、路心与寨子；密度随档位缩放。
+    const GSTEP = 3.4;
     const GR = Math.floor((WORLD_HALF * 2) / GSTEP);
     for (let iz = 0; iz < GR; iz++) {
       for (let ix = 0; ix < GR; ix++) {
         const roll = hash2(ix, iz, 601);
-        if (roll > 0.3 * grassFrac) continue;
+        if (roll > 0.42 * grassFrac) continue;
         const x = -WORLD_HALF + (ix + 0.5 + (hash2(ix, iz, 603) - 0.5) * 0.8) * GSTEP;
         const z = -WORLD_HALF + (iz + 0.5 + (hash2(ix, iz, 605) - 0.5) * 0.8) * GSTEP;
         if (Math.abs(x) > WORLD_HALF - 4 || Math.abs(z) > WORLD_HALF - 4) continue;
@@ -1161,6 +1273,7 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     skyDome.position.copyFrom(camera.position);
     sunGlow.position.copyFrom(camera.position).addInPlace(sunToDir.scale(1000));
     if (dt > 0) {
+      windClock += dt;
       // 云层缓慢漂移。
       cloudRoot.rotation.y += dt * 0.0022;
       // 水面：漫反射与法线朝相反方向缓慢流动，形成细碎波光。
@@ -1178,7 +1291,10 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
       }
       if (foam && foam.material) {
         const ft = (foam.material as StandardMaterial).diffuseTexture as Texture | null;
-        if (ft) ft.uOffset = waterMapOffsetBase.u * 0.6;
+        if (ft) {
+          ft.uOffset = waterMapOffsetBase.u * 0.6;
+          ft.vOffset = -waterMapOffsetBase.v * 0.45 + Math.sin(windClock * 0.9) * 0.02;
+        }
       }
     }
     void tmp;

@@ -1335,7 +1335,7 @@ export function createMaterials(scene: Scene) {
         const mat = std("water-cg", {
           map: c.map,
           normal: c.normal,
-          normalStrength: 2.0,
+          normalStrength: 2.4,
           color: "#ffffff",
           specular: [0.85, 0.92, 0.9],
           power: 220,
