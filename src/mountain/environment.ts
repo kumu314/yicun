@@ -407,16 +407,17 @@ function pineCanopyTemplate(scene: Scene, mat: StandardMaterial) {
   const uvs: number[] = [];
   const indices: number[] = [];
   const r = rng(4242);
-  const base = [0.21, 0.34, 0.24];
+  // 降低饱和度、拉大层间半径/偏移/扭转抖动：轮廓不再像同一棵圆锥复制粘贴。
+  const base = [0.19, 0.31, 0.23];
   const tiers = 7;
   for (let t = 0; t < tiers; t++) {
     const f = t / (tiers - 1);
-    const cy = 1.08 + t * 0.7 + (r() - 0.5) * 0.12;
-    const radius = (1.8 - f * 1.42) * (0.9 + r() * 0.2);
+    const cy = 1.08 + t * 0.7 + (r() - 0.5) * 0.18;
+    const radius = (1.8 - f * 1.42) * (0.8 + r() * 0.4);
     const height = 1.5 - f * 0.4;
     const sides = 10;
-    const ox = (r() - 0.5) * 0.22;
-    const oz = (r() - 0.5) * 0.22;
+    const ox = (r() - 0.5) * 0.36;
+    const oz = (r() - 0.5) * 0.36;
     const apex = positions.length / 3;
     positions.push(ox, cy + height, oz);
     uvs.push(0.5, 0.95);
@@ -424,7 +425,7 @@ function pineCanopyTemplate(scene: Scene, mat: StandardMaterial) {
     const ring = positions.length / 3;
     const twist = r() * Math.PI * 2;
     for (let i = 0; i < sides; i++) {
-      const a = twist + (i / sides) * Math.PI * 2 + (r() - 0.5) * 0.2;
+      const a = twist + (i / sides) * Math.PI * 2 + (r() - 0.5) * 0.42;
       const rr = radius * (0.68 + 0.44 * r());
       const droop = (i % 2 === 0 ? -0.03 : -0.3) + (r() - 0.5) * 0.1;
       positions.push(ox + Math.cos(a) * rr, cy + droop, oz + Math.sin(a) * rr);

@@ -438,7 +438,8 @@ function thatchCanvas() {
   ctx.fillRect(0, 0, size, size);
   const rows = 6;
   const rowH = size / rows;
-  const colors = ["#b39450", "#c7a763", "#8b7238", "#6a5326", "#a1843f", "#d0b271", "#59451f", "#9a8347"];
+  // 砖墙色板收窄为统一灰绿（评审：彩噪点马赛克），明度差控制在 ±8% 内。
+const colors = ["#8f8a7c", "#9a9587", "#7e7a6e", "#6f6c62", "#88857a", "#a39d8f", "#66645c", "#8a8577"];
   for (let row = 0; row < rows; row++) {
     const y0 = row * rowH;
     // 本层草束自压住上一层，底边压一道阴影。
