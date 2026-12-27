@@ -7,6 +7,7 @@
 import { Scene } from "@babylonjs/core/scene";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { FresnelParameters } from "@babylonjs/core/Materials/fresnelParameters";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 
@@ -1344,6 +1345,14 @@ export function createMaterials(scene: Scene) {
           emissive: "#123c46",
           emissiveScale: 1,
         });
+        // 菲涅尔天光：掠射角泛灰青天光、正对处回到深水色（评审：湖面像黑圆盘、缺倒影感）。
+        const fres = new FresnelParameters();
+        fres.isEnabled = true;
+        fres.bias = 0.06;
+        fres.power = 2.6;
+        fres.leftColor = new Color3(0.6, 0.7, 0.72);
+        fres.rightColor = new Color3(0.07, 0.13, 0.16);
+        mat.emissiveFresnelParameters = fres;
         mat.alpha = 0.9;
         mat.needDepthPrePass = false;
         return mat;

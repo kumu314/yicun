@@ -1043,14 +1043,15 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
       fdata.applyToMesh(foam);
       const foamTex = makeTex(scene, "foam", foamCanvas());
       const foamMat = new StandardMaterial("foam-mat", scene);
-      foamMat.diffuseColor = new Color3(0.96, 0.99, 0.97);
-      foamMat.emissiveColor = new Color3(0.28, 0.33, 0.33);
+      // 压低泡沫亮度与存在感：岸线是柔和浅水带，不是一圈白牙。
+      foamMat.diffuseColor = new Color3(0.8, 0.9, 0.88);
+      foamMat.emissiveColor = new Color3(0.15, 0.21, 0.21);
       foamMat.specularColor = Color3.Black();
       foamMat.diffuseTexture = foamTex;
       foamMat.useAlphaFromDiffuseTexture = true;
       foamMat.backFaceCulling = false;
       foamMat.disableDepthWrite = true;
-      foamMat.alpha = 0.72;
+      foamMat.alpha = 0.5;
       foam.hasVertexAlpha = true;
       foam.material = foamMat;
       foam.isPickable = false;
