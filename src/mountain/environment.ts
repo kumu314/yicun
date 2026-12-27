@@ -948,7 +948,8 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   let foam: Mesh | null = null;
   {
     const pad = 14;
-    const step = 1.2;
+    // 0.75 m 细网格：岸线水/泡沫的多边形锯齿不再明显。
+    const step = 0.75;
     const x0 = LAKE.x - LAKE.radius - pad;
     const z0 = LAKE.z - LAKE.radius - pad;
     const n = Math.ceil(((LAKE.radius + pad) * 2) / step);
@@ -1006,7 +1007,7 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
         const d = vertex(bx, bz);
         indices.push(a, c, b, b, c, d);
         const minD = Math.min(dA, dB, dC, dD);
-        if (minD < 1.05) {
+        if (minD < 1.45) {
           const fa = foamVertex(ax, az, dA);
           const fb = foamVertex(bx, az, dB);
           const fc = foamVertex(ax, bz, dC);

@@ -832,6 +832,26 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   transform-origin: 0 0;
 }
 
+/* 命中闪光/火花：屏幕空间加性径向光斑，220ms 放大淡出。 */
+.hit-spark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  border-radius: 50%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  background: radial-gradient(circle, rgba(255, 246, 220, 0.95) 0%, rgba(255, 198, 124, 0.55) 28%, rgba(255, 160, 80, 0) 64%);
+  animation: hit-spark 220ms ease-out forwards;
+}
+.hit-spark.big { width: 96px; height: 96px; margin: -48px 0 0 -48px; animation-duration: 280ms; }
+@keyframes hit-spark {
+  from { transform: translate(var(--x), var(--y)) scale(0.35); opacity: 1; }
+  to { transform: translate(var(--x), var(--y)) scale(1.55); opacity: 0; }
+}
+
 /* 鼠标未锁定（Esc 释放 / 刚切回页面）时的轻提示：提示可点击画面重新锁定，不拦截操作。 */
 #lock-hint {
   position: fixed;

@@ -741,6 +741,18 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
 
   // —— 飘字 ——
   const floaters: { el: HTMLDivElement; x: number; y: number; z: number; life: number; vy: number }[] = [];
+  // 命中火花/闪光（DOM 叠加，屏幕空间）：不需要 3D 粒子系统也有清晰的一帧打击反馈。
+  function hitSpark(x: number, y: number, z: number, big = false) {
+    const p = project(x, y, z);
+    if (!p.visible) return;
+    const s = document.createElement("div");
+    s.className = "hit-spark" + (big ? " big" : "");
+    s.style.setProperty("--x", `${p.x}px`);
+    s.style.setProperty("--y", `${p.y}px`);
+    s.addEventListener("animationend", () => s.remove());
+    tagLayer.appendChild(s);
+  }
+
   function floatText(x: number, y: number, z: number, text: string, kind: string) {
     const el = document.createElement("div");
     el.className = "float-number " + kind;
@@ -1167,6 +1179,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
         fx.trail = Math.max(fx.trail, 0.12);
         break;
       case "hit":
+        if (event.x !== undefined && event.y !== undefined && event.z !== undefined) hitSpark(event.x, event.y, event.z, !!event.riposte || !!event.interrupt);
         if (event.riposte) {
           // v2 剑反击：更重的顿帧 + 飘字「反击」，让弹反后的那一刀有回报感。
           fx.hitstop = Math.max(fx.hitstop, 0.08);
@@ -1222,6 +1235,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
         fx.hitstop = Math.max(fx.hitstop, 0.09);
         shake(0.28);
         fx.trail = 0.2;
+        if (event.x !== undefined && event.y !== undefined && event.z !== undefined) hitSpark(event.x, event.y, event.z, true);
         break;
       case "guardBreak":
         fx.hitstop = Math.max(fx.hitstop, 0.12);
