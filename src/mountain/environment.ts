@@ -242,20 +242,39 @@ function cloudCanvas(seed: number) {
   const c = makeCanvas(w, h);
   const ctx = c.getContext("2d")!;
   const r = rng(seed);
-  for (let i = 0; i < 58; i++) {
-    const t = r();
-    const arc = Math.sin(t * Math.PI);
-    const x = w * (0.1 + 0.8 * t) + (r() - 0.5) * 30;
-    const y = h * (0.66 - arc * 0.34 + (r() - 0.5) * 0.2);
-    const rad = h * (0.08 + 0.13 * r());
-    const g = ctx.createRadialGradient(x, y - rad * 0.25, 0, x, y, rad);
-    const a = 0.09 + r() * 0.14;
-    g.addColorStop(0, `rgba(255,251,244,${a})`);
-    g.addColorStop(0.5, `rgba(250,240,226,${a * 0.55})`);
-    g.addColorStop(1, "rgba(245,232,216,0)");
+  // 水墨云带：细长横向扫笔（两端渐隐）+ 少量顶部云头，取代「橡皮擦椭圆团」。
+  for (let i = 0; i < 30; i++) {
+    const t = i / 29;
+    const cx = w * (0.14 + 0.72 * r());
+    const cy = h * (0.3 + t * 0.42 + (r() - 0.5) * 0.1);
+    const rx = w * (0.1 + 0.24 * r());
+    const ry = h * (0.016 + 0.034 * r() * (1 - t * 0.4));
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(rx, ry);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    const a = 0.07 + r() * 0.11;
+    g.addColorStop(0, `rgba(252,246,236,${a})`);
+    g.addColorStop(0.55, `rgba(246,238,226,${a * 0.5})`);
+    g.addColorStop(1, "rgba(240,230,216,0)");
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.ellipse(x, y, rad * 1.5, rad * 0.72, 0, 0, Math.PI * 2);
+    ctx.arc(0, 0, 1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  // 顶部几团云头，给云带一点起伏。
+  for (let i = 0; i < 10; i++) {
+    const x = w * (0.2 + 0.6 * r());
+    const y = h * (0.28 + 0.16 * r());
+    const rad = h * (0.06 + 0.07 * r());
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    const a = 0.06 + r() * 0.08;
+    g.addColorStop(0, `rgba(253,248,240,${a})`);
+    g.addColorStop(1, "rgba(245,236,222,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rad * 1.8, rad * 0.7, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   return c;
