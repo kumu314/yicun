@@ -462,3 +462,16 @@
 - 构建：`dist/mountain.html` raw **3,794,642 B** / gzip-6 **968,761 B**（较基线 959,037 +9,724 B，距 1,048,576 封顶余 **79,815 B**），SHA-256 `74230f1849856493c07cebe527a578639ff1b68a70f817534575b474b7aa3448`。
 - 性能：`mountain-perf.mjs` 在宿主 100% 负载污染轮记录 `foothill-start 53.9 fps / camp-melee 37.7 fps / summit-boss 37.8 fps / cold 4716 ms / glError=0 / pageErrors=0`，判据标记 `contention:true, validCleanBaseline:false`——**不作性能通过结论**，待低负载窗口复测。
 
+### 12.9 真人输入修复 + 首轮专家视觉评审（2026-12-28）
+
+**输入 bug（真人验收：鼠标键像丢在游戏里、移鼠标却拖视野）**
+- 结论：**不是正常现象，是 bug**。根因：`pointerup` 落在窗口外、右键菜单吞事件、指针锁被 Esc 释放或切窗时不补 `pointerup`，导致 `attackHeld/guardHeld/dragging/keys` 卡住。
+- 修复：`clearHeldInputs()` 统一复位，挂到 `blur`/`visibilitychange`/`pointerlockchange`（失锁时）/`pointercancel`；`pointerdown` 时 `setPointerCapture`；游戏运行中全局 `contextmenu` 阻止；新增未锁定时的轻提示 `#lock-hint`（「点击画面锁定鼠标转视角 · Esc 释放」，新容器新 id）；`__mountain.input.state` 只读快照供验收。
+- 验收：`scripts/mountain-input.mjs` **8/8 检查通过**（失焦清攻击/按键、真实 `exitPointerLock` 清格挡与拖动、`pointercancel` 复位、未锁定右键拖动转视角可用且松手后自由移动不改视角、提示可见）。
+
+**全新子代理专家评审（对高画质 4 张实机截图的独立点评）**
+- 总评：像「完成度不错的个人作品 / 靠前的 Game Jam」，离工作室级有距离；最加分是山顶寨旗与木栅剪影，最减分是湖面（黑圆盘+白碎边）、近景地面糊、荧光草。
+- 本轮采纳并落地：① 草色降饱和/降明度（色板 + 材质 diffuse 压暗，草不再是画面最亮物）；② 湖面浅/深水色再提亮一档；③ 飘字上移避开名牌并加描边阴影；④ 松冠/灌木接入同风场（5–8 cm 轻摆）。
+- 评审明确指出**仍未解决**的弱项（下一轮优先）：湖面仍缺倒影/菲涅尔与噪声岸线；近景地面纹理糊、缺细节叠加与土路；树仍同型重复（缺多轮廓与明度抖动）；云是软椭圆贴片；远山缺皴擦/阴面阳面；寨墙砖木材质噪点/条纹；雪坡低模阶梯面；夜间无实际灯火照明；命中帧缺刀光/火花/受击闪白；角色与场景画风割裂；鸟偏大像蝙蝠；远处名牌重叠。
+- 构建：gzip-6 **969,147 B**（余 79,429 B），SHA `a0edff1ed14090f512d329eb5758d6ea9b6e7ad410cfd46663ca38c32f60335c`；`tsc --noEmit` 0 错、logic 99/99、`mountain-full` 4/4（负载 91%）、`mountain-input` 8/8、build-guard HTTP==磁盘。
+

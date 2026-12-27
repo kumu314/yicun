@@ -285,9 +285,10 @@ function grassCanvas(seed: number, dry: boolean) {
   const c = makeCanvas(w, h);
   const ctx = c.getContext("2d")!;
   const r = rng(seed);
+  // 降饱和、降明度：草不该是画面最亮最荧光的东西（评审意见：荧光贴片感）。
   const palette = dry
-    ? ["#7c7a3c", "#9a9146", "#b5a558", "#6c6a34", "#c2b167"]
-    : ["#3f5f2a", "#4f7431", "#69883a", "#82a047", "#a4b65a", "#5a7c33"];
+    ? ["#6e6a38", "#857d42", "#9a8f50", "#5f5d31", "#a5995c"]
+    : ["#2f4a22", "#3c5c2a", "#4f6d31", "#5e7d3a", "#7a9447", "#466428"];
   for (let i = 0; i < 26; i++) {
     const baseX = w * (0.12 + r() * 0.76);
     const lean = (r() - 0.5) * 46;
@@ -937,8 +938,8 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     const uvs: number[] = [];
     const indices: number[] = [];
     const cache = new Map<string, number>();
-    const shallow = [0.28, 0.48, 0.49];
-    const deep = [0.06, 0.2, 0.27];
+    const shallow = [0.32, 0.53, 0.55];
+    const deep = [0.08, 0.23, 0.31];
     const vertex = (x: number, z: number) => {
       const key = `${Math.round((x - x0) / step)}:${Math.round((z - z0) / step)}`;
       const hit = cache.get(key);
@@ -1038,7 +1039,7 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
 
   const grassATex = makeTex(scene, "grass-a", grassCanvas(5101, false), { alpha: true, clamp: true });
   const grassAMat = new StandardMaterial("grass-a-mat", scene);
-  grassAMat.diffuseColor = Color3.White();
+  grassAMat.diffuseColor = new Color3(0.86, 0.9, 0.82);
   grassAMat.diffuseTexture = grassATex;
   grassAMat.useAlphaFromDiffuseTexture = true;
   grassAMat.transparencyMode = Material.MATERIAL_ALPHATEST;
@@ -1049,7 +1050,7 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
 
   const grassBTex = makeTex(scene, "grass-b", grassCanvas(5207, true), { alpha: true, clamp: true });
   const grassBMat = new StandardMaterial("grass-b-mat", scene);
-  grassBMat.diffuseColor = Color3.White();
+  grassBMat.diffuseColor = new Color3(0.9, 0.9, 0.84);
   grassBMat.diffuseTexture = grassBTex;
   grassBMat.useAlphaFromDiffuseTexture = true;
   grassBMat.transparencyMode = Material.MATERIAL_ALPHATEST;
@@ -1073,6 +1074,8 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   bindWind(grassAMat, 1);
   bindWind(grassBMat, 0.85);
   bindWind(flowerMat, 0.7);
+  // 松冠/灌木与草同风但幅小：背景树不再像静态贴片，摆动幅度约 5–8 cm。
+  bindWind(M.needles, 0.3);
   const grassGreenTpl = cardTemplate(scene, "grass-green-tpl", grassAMat, 0.92, 0.72, 3);
   const grassDryTpl = cardTemplate(scene, "grass-dry-tpl", grassBMat, 0.84, 0.66, 3);
   const flowerTpl = cardTemplate(scene, "flower-tpl", flowerMat, 0.72, 0.6, 3);

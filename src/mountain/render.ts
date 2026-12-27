@@ -1172,14 +1172,14 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
           shake(0.3);
           fx.trail = 0.22;
           if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
-            floatText(event.x, event.y + 0.55, event.z, `反击 -${Math.round(event.damage ?? 0)}`, "riposte");
+            floatText(event.x, event.y + 0.98, event.z, `反击 -${Math.round(event.damage ?? 0)}`, "riposte");
           }
         } else {
           fx.hitstop = Math.max(fx.hitstop, event.interrupt ? 0.055 : 0.035);
           shake(event.interrupt ? 0.2 : 0.12);
           fx.trail = 0.14;
           if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
-            floatText(event.x, event.y + 0.35, event.z, event.interrupt ? `打断 -${Math.round(event.damage ?? 0)}` : `-${Math.round(event.damage ?? 0)}`, event.interrupt ? "interrupt" : "hit");
+            floatText(event.x, event.y + 0.72, event.z, event.interrupt ? `打断 -${Math.round(event.damage ?? 0)}` : `-${Math.round(event.damage ?? 0)}`, event.interrupt ? "interrupt" : "hit");
           }
         }
         break;
@@ -1214,7 +1214,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
         fx.hitstop = Math.max(fx.hitstop, 0.07);
         shake(0.24);
         if (event.x !== undefined && event.y !== undefined && event.z !== undefined) {
-          floatText(event.x, event.y + 0.6, event.z, "缴械", "disarm");
+          floatText(event.x, event.y + 0.98, event.z, "缴械", "disarm");
         }
         break;
       case "parry":
