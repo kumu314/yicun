@@ -831,6 +831,25 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   transform-origin: 0 0;
 }
 
+/* 鼠标未锁定（Esc 释放 / 刚切回页面）时的轻提示：提示可点击画面重新锁定，不拦截操作。 */
+#lock-hint {
+  position: fixed;
+  left: 50%;
+  top: 84px;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: #dfe7e2;
+  background: rgba(18, 24, 22, 0.55);
+  border: 1px solid rgba(220, 230, 225, 0.18);
+  pointer-events: none;
+  z-index: 18;
+  white-space: nowrap;
+}
+#lock-hint[hidden] { display: none; }
+
 .float-number.block { color: #b9c8d6; }
 .float-number.heal { color: #a9cf9f; }
 .float-number.shield { color: #ffd764; font-weight: 700; }

@@ -67,6 +67,14 @@ const afterthoughtEl = el("afterthought");
 const quiverRow = el("quiver-row");
 const quiverBar = el<HTMLMeterElement>("quiver-bar");
 const quiverText = el("quiver-text");
+const lockHint = el("lock-hint");
+function syncLockHint() {
+  if (!lockHint) return;
+  const locked = document.pointerLockElement === canvas;
+  const show = !!world && running && !isTouch && !mapOpen && !endingOpen && !locked;
+  if (show === !lockHint.hidden) return;
+  lockHint.hidden = !show;
+}
 const relicCard = el("relic-card");
 const relicOverline = el("relic-overline");
 const relicTitle = el("relic-title");
@@ -494,21 +502,38 @@ addEventListener("keyup", (event) => {
   if (key === "c") climbHeld = false;
 });
 
-addEventListener("blur", () => {
+// —— 鼠标：指针锁定后转镜头，左键攻击、右键格挡 ——
+let dragging = false;
+let dragX = 0;
+let dragY = 0;
+
+// 统一清空「按住类」输入：失焦、切页、指针锁丢失、指针取消都走这里。
+// 真人验收反馈：鼠标键像「丢在游戏里」、移动鼠标还拖视野——根因就是 pointerup 落在窗口外
+// 或指针锁被 Esc 释放后，attackHeld/guardHeld/dragging 没有被复位。
+function clearHeldInputs() {
   keys.clear();
   attackHeld = false;
   heavyHeld = false;
   guardHeld = false;
   guardPressedAt = -1;
   rollQueued = false;
+  jumpQueued = false;
   climbHeld = false;
   sprintHeld = false;
+  dragging = false;
+}
+addEventListener("blur", clearHeldInputs);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    clearHeldInputs();
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+  }
 });
-
-// —— 鼠标：指针锁定后转镜头，左键攻击、右键格挡 ——
-let dragging = false;
-let dragX = 0;
-let dragY = 0;
+document.addEventListener("pointerlockchange", () => {
+  // 指针锁失去（Esc / 切窗）时浏览器不会再补 pointerup，必须主动复位。
+  if (document.pointerLockElement !== canvas) clearHeldInputs();
+  syncLockHint();
+});
 
 // 指针锁可能被浏览器拒绝（无手势、文档未激活、刚按过 Esc），拒了也不要冒成页面报错。
 function lockPointer() {
@@ -524,9 +549,19 @@ function lockPointer() {
 canvas.addEventListener("click", lockPointer);
 
 canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+// 游戏中在任意位置右键都不弹系统菜单（菜单会吞掉 pointerup，导致按键卡住）。
+addEventListener("contextmenu", (event) => {
+  if (running) event.preventDefault();
+});
 
 canvas.addEventListener("pointerdown", (event) => {
   if (event.pointerType === "touch") return;
+  // 指针捕获：把鼠标移到窗口外再松手也能收到 pointerup，不再把按键状态丢在游戏里。
+  try {
+    if (event.pointerId !== undefined && canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
+  } catch {
+    /* 合成事件没有活动指针，忽略 */
+  }
   if (event.button === 0) {
     if (!attackHeld) attackHeldSince = performance.now() / 1000;
     attackHeld = true;
@@ -553,6 +588,8 @@ addEventListener("pointerup", (event) => {
     dragging = false;
   }
 });
+canvas.addEventListener("pointercancel", clearHeldInputs);
+window.addEventListener("pointercancel", clearHeldInputs);
 
 addEventListener("pointermove", (event) => {
   if (event.pointerType === "touch") return;
@@ -963,6 +1000,7 @@ function syncMusic() {
 
 function updateHud(dt: number) {
   syncMusic();
+  syncLockHint();
   hudClock += dt;
   const player = world.player;
   if (!trainingHintShown && world.training) {
@@ -1209,6 +1247,21 @@ Object.assign(window, {
     /** 验收脚本用：全图开关与当前是否打开。 */
     get mapOpen() { return mapOpen; },
     toggleMap(open?: boolean) { toggleMap(open); },
+    /** 输入验收用：按住类输入、指针锁与拖动状态（只读快照）；clear 等价于失焦复位。 */
+    input: {
+      get state() {
+        return {
+          attackHeld,
+          heavyHeld,
+          guardHeld,
+          dragging,
+          pointerLocked: document.pointerLockElement === canvas,
+          keys: [...keys],
+          lockHintVisible: !!lockHint && !lockHint.hidden,
+        };
+      },
+      clear: clearHeldInputs,
+    },
     /** 画质档位：只读当前状态；手册换档走开始页按钮或 quality.set（未开局时）。 */
     quality: {
       get choice() { return choice; },
