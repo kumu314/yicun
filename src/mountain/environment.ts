@@ -189,7 +189,8 @@ function chunkMesh(scene: Scene, cx: number, cz: number, material: StandardMater
       const z = -WORLD_HALF + gz * GRID_STEP;
       const y = heights[gz * VERTS + gx];
       positions.push(x, y, z);
-      uvs.push(x / 12, z / 12);
+      // 8.5 m 一铺：近景地面纹理更细，减少「糊成一片」（评审意见）。
+      uvs.push(x / 8.5, z / 8.5);
       const n = normalAt(x, z);
       normals.push(n.x, n.y, n.z);
       const c = terrainColor(x, z);
@@ -835,7 +836,9 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
       positions.push(x, -70, z);
       colors.push(ridge.bottom[0], ridge.bottom[1], ridge.bottom[2], 1);
       const snowT = ridge.snow * 0.62 * clamp((nSmooth - 0.3) / 0.7, 0, 1);
-      const shade = 0.92 + 0.16 * nSmooth;
+      // 朝阳面偏暖亮、背阳面偏冷暗：远山有了阴面阳面（评审：光滑无皴）。
+      const lit = 0.5 + 0.5 * (0.6 * Math.cos(a) + 0.8 * Math.sin(a));
+      const shade = (0.78 + 0.2 * nSmooth) + 0.3 * lit;
       const top = mix(ridge.top, snowCol, snowT).map((v) => v * shade);
       positions.push(x, h, z);
       colors.push(top[0], top[1], top[2], 1);

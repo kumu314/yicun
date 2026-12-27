@@ -650,8 +650,8 @@ export function createArchitecture(
     const gateLight = new PointLight("gate-light", new Vector3(lx, ly - 0.7, o.gateZ + 0.7), scene);
     gateLight.diffuse = Color3.FromHexString("#ffb25c");
     gateLight.specular = Color3.FromHexString("#ffcf8a");
-    gateLight.range = 11;
-    lights.push({ light: gateLight, base: 0.85, phase: 1.3, speed: 5.3 });
+    gateLight.range = 14;
+    lights.push({ light: gateLight, base: 1.35, phase: 1.3, speed: 5.3 });
   }
 
   // 2b) 内门：较矮的木门楼，把外院与内寨分开。
@@ -1283,8 +1283,8 @@ export function createArchitecture(
     const towerLight = new PointLight("tower-light", new Vector3(tw.x, tw.deck + 1.55, tw.z + 0.4), scene);
     towerLight.diffuse = Color3.FromHexString("#ffb25c");
     towerLight.specular = Color3.FromHexString("#ffcf8a");
-    towerLight.range = 12;
-    lights.push({ light: towerLight, base: 0.8, phase: 2.1, speed: 6.1, lamp: true });
+    towerLight.range = 15;
+    lights.push({ light: towerLight, base: 1.25, phase: 2.1, speed: 6.1, lamp: true });
   }
 
   // 5) 院心火堆（含三脚架与吊锅）+ 柴堆。
@@ -1319,8 +1319,8 @@ export function createArchitecture(
       const fireLight = new PointLight("outpost-firelight", new Vector3(fire.x, fire.y + 1.15, fire.z), scene);
       fireLight.diffuse = Color3.FromHexString("#ff9545");
       fireLight.specular = Color3.FromHexString("#ffbe7a");
-      fireLight.range = 17;
-      lights.push({ light: fireLight, base: 1.35, phase: 0.4, speed: 7.3 });
+      fireLight.range = 20;
+      lights.push({ light: fireLight, base: 2.0, phase: 0.4, speed: 7.3 });
     }
   }
 
