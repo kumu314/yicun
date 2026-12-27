@@ -7,10 +7,10 @@ import type { WeaponId } from "../../contracts/v2/realtime.ts";
 import { createMapAtlas, drawFullMap, drawMinimap } from "./map.ts";
 import { createAudio } from "./audio.ts";
 import { createRenderer } from "./render.ts";
-import { LAKE, START, heightAt, pathSamples } from "./terrain.ts";
+import { LAKE, START, heightAt, pathSamples, slopeAt } from "./terrain.ts";
 import { createWorld, loadSave, type Camp, type World, type WorldEvent } from "./world.ts";
 import { ENDINGS, OPENING } from "./story.ts";
-import { HEAVY_HOLD, PARRY_WINDOW_DESKTOP, PARRY_WINDOW_TOUCH } from "./combat.ts";
+import { HEAVY_HOLD, PARRY_WINDOW_DESKTOP, PARRY_WINDOW_TOUCH, SLOPE_START } from "./combat.ts";
 import { mark } from "./perf.ts";
 import { CHOICE_LABEL, TIER_LABEL, readQualityChoice, writeQualityChoice, type QualityChoice } from "./quality.ts";
 import { flags, setFlag, type FeatureName } from "./features.ts";
@@ -701,7 +701,9 @@ if (navigator.getGamepads) {
 function weaponSlots() {
   weaponRow.innerHTML = WEAPONS.map((weapon, index) => {
     const names = { sword: "剑", spear: "枪", whip: "鞭", bow: "弓" };
-    return `<button class="slot" data-weapon="${weapon}" aria-pressed="false"><kbd>${index + 1}</kbd>${names[weapon]}</button>`;
+    // T2：枪槽独立「坡」小标（只在持枪且脚底坡度生效时显示；不与旧 kbd/名称文本混在一起）。
+    const slopeMark = weapon === "spear" ? `<s class="slope-mark" hidden>坡</s>` : "";
+    return `<button class="slot" data-weapon="${weapon}" aria-pressed="false"><kbd>${index + 1}</kbd>${names[weapon]}${slopeMark}</button>`;
   }).join("");
   for (const button of Array.from(weaponRow.querySelectorAll<HTMLButtonElement>(".slot"))) {
     button.addEventListener("click", () => {
@@ -714,6 +716,15 @@ function syncWeaponSlots() {
   for (const button of Array.from(weaponRow.querySelectorAll<HTMLButtonElement>(".slot"))) {
     button.setAttribute("aria-pressed", String(button.dataset.weapon === world.weapon));
   }
+  syncSlopeMark();
+}
+
+/** T2：只有 slope 开、当前持枪、脚底坡度大于阈值时才点亮枪槽「坡」小标。 */
+function syncSlopeMark() {
+  const mark = weaponRow.querySelector<HTMLElement>(".slope-mark");
+  if (!mark || !world) return;
+  const on = world.slopeEnabled && world.weapon === "spear" && slopeAt(world.player.body.x, world.player.body.z) > SLOPE_START;
+  if (mark.hidden !== !on) mark.hidden = !on;
 }
 
 function showToast(text: string, seconds = 3) {
@@ -975,6 +986,7 @@ function updateHud(dt: number) {
   }
   altitudeEl.textContent = `${Math.round(player.body.y)} m`;
   regionEl.textContent = regionName(player.body.x, player.body.z);
+  syncSlopeMark();
   clearedEl.textContent = `${world.camps.filter((c) => c.cleared).length} / ${world.camps.length}`;
   if (toastTimer > 0) {
     toastTimer -= dt;
@@ -1080,6 +1092,7 @@ async function boot() {
   world.setSiegeEnabled(flags.siege);
   world.setTempoEnabled(flags.tempo);
   world.setLearningEnabled(flags.learning);
+  world.setSlopeEnabled(flags.slope);
   syncSecretsUi();
   syncLessonsUi();
   applyEasy();
@@ -1206,6 +1219,8 @@ Object.assign(window, {
           world.setSiegeEnabled(flags.siege);
           world.setTempoEnabled(flags.tempo);
           world.setLearningEnabled(flags.learning);
+          world.setSlopeEnabled(flags.slope);
+          syncWeaponSlots();
         }
         renderer?.setWeatherEnabled(flags.weather);
         syncSecretsUi();

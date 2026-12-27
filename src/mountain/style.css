@@ -367,6 +367,23 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   color: #f3e6c4;
 }
 
+/* —— T2 坡地失衡：枪槽「坡」小标（独立节点，只在 slope 开 + 持枪 + 陡坡时显示） —— */
+#weapons .slot s.slope-mark {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 190, 110, 0.8);
+  border-radius: 99px;
+  background: rgba(48, 28, 12, 0.88);
+  color: #ffd9a8;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+#weapons .slot s.slope-mark[hidden] { display: none; }
+
 /* —— 据点横幅 —— */
 #banner {
   position: fixed;

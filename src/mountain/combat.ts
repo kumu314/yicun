@@ -138,6 +138,8 @@ export type CombatWorld = TerrainWorld &
     gongs?: readonly Readonly<{ campId: string; x: number; y: number; z: number; r: number }>[];
     /** 读枪·滑步开关（tempo）：缺省/undefined 等价于关，不能靠「有 slopeAt」推断开启。 */
     tempo?: boolean;
+    /** 坡地失衡开关（slope）：缺省/undefined 等价于关。 */
+    slope?: boolean;
   }>;
 
 export type CombatEvent =
@@ -188,6 +190,22 @@ export const SLIP_EXPOSED_SEC = 0.30;
 export const SLIP_MOVE_MIN = 1.2;
 export const SLIP_MAX_SLOPE = 0.35;
 export const SLIP_SPEED = 6.8;
+
+// —— T2 坡地失衡（默认关不进入任何分支） ——
+// 持枪（kind === "thrust"）站在陡坡上时扇面半角收窄：攻击者脚底坡度 ≤ 0.42 rad 不收窄，
+// 0.42→0.68 线性收窄到 ×0.62，≥ 0.68 封顶。只缩放兵器表里的 spec.halfAngle，
+// 既有 +0.1 容差保留；处决 tryExecute 不吃这项衰减。
+export const SLOPE_START = 0.42;
+export const SLOPE_FULL = 0.68;
+export const SLOPE_CONE_MIN = 0.62;
+
+/** 坡度对刺击半角的缩放系数：1（平地/缓坡）→ 0.62（陡坡封顶）。 */
+export function spearSlopeScale(slopeRad: number): number {
+  if (!(slopeRad > SLOPE_START)) return 1;
+  if (slopeRad >= SLOPE_FULL) return SLOPE_CONE_MIN;
+  const t = (slopeRad - SLOPE_START) / (SLOPE_FULL - SLOPE_START);
+  return 1 - (1 - SLOPE_CONE_MIN) * t;
+}
 
 export type ReservedSpot = Readonly<{ x: number; z: number }>;
 
@@ -428,6 +446,10 @@ export function resolveMelee(
   const spec = weapons[attacker.weapon];
   const ax = attacker.body.x;
   const az = attacker.body.z;
+  // T2 坡地失衡：只收窄刺击类（枪）的扇面半角，按攻击者脚底坡度连续衰减；
+  // 敌我枪手同一规则（startAttack 已把 yaw 对准目标，这里统一按结算瞬间的扇面判）。
+  const slopeScale = world.slope && spec.kind === "thrust" ? spearSlopeScale(world.slopeAt(ax, az)) : 1;
+  const halfAngle = spec.halfAngle * slopeScale;
   let hits = 0;
   for (const target of fighters) {
     if (target === attacker || target.dead || target.team === attacker.team) continue;
@@ -441,7 +463,7 @@ export function resolveMelee(
     const reach = meleeReach(attacker.weapon, dy);
     if (horizontal > reach || horizontal < spec.min * 0.6) continue;
     const yawTo = Math.atan2(dx, dz);
-    if (angleGap(yawTo, attacker.yaw) > spec.halfAngle + 0.1) continue;
+    if (angleGap(yawTo, attacker.yaw) > halfAngle + 0.1) continue;
     // 山脊/树干挡刀：从胸口到胸口连线被地形切断就够不着。
     if (world.blocksSight(ax, attacker.body.y + CHEST, az, target.body.x, target.body.y + CHEST, target.body.z)) {
       continue;

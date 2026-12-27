@@ -342,6 +342,8 @@ export type World = Readonly<{
   tempoEnabled: boolean;
   /** learning：死亡余韵复盘（Wave 1）；关时不发 deathLesson、不显示复盘。 */
   learningEnabled: boolean;
+  /** slope：T2 坡地失衡；关时枪的扇面半角不按坡度收窄、HUD 不显示「坡」小标。 */
+  slopeEnabled: boolean;
   /** 已展示/学过的 id（取档恢复；Wave 1 恒为空）。 */
   learned: readonly string[];
   /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
@@ -352,6 +354,7 @@ export type World = Readonly<{
   setSiegeEnabled(on: boolean): void;
   setTempoEnabled(on: boolean): void;
   setLearningEnabled(on: boolean): void;
+  setSlopeEnabled(on: boolean): void;
   /** 玩家箭袋：当前可发箭数与上限（神龛「箭袋」升级抬高上限）。 */
   quiver: Readonly<{ count: number; cap: number }>;
   update(dt: number, control: Control): WorldEvent[];
@@ -571,6 +574,7 @@ export function createWorld(
   siegeEnabled: boolean = flags.siege,
   tempoEnabled: boolean = flags.tempo,
   learningEnabled: boolean = flags.learning,
+  slopeEnabled: boolean = flags.slope,
 ): World {
   const camps: Camp[] = CAMPS.map((camp) => ({
     ...camp,
@@ -744,6 +748,7 @@ export function createWorld(
     siegeEnabled,
     tempoEnabled,
     learningEnabled,
+    slopeEnabled,
     learned: uniqueStrings(save?.learned ?? []),
     quiver: quiverCap,
     shrineInside: new Set<string>(),
@@ -757,6 +762,7 @@ export function createWorld(
   };
   (terrain as CombatWorld & { gongs?: readonly Gong[] }).gongs = gongs;
   (terrain as { tempo?: boolean }).tempo = tempoEnabled;
+  (terrain as { slope?: boolean }).slope = slopeEnabled;
 
   // 体力耗尽/撞墙/上岸的提示做节流，避免贴着墙走时每帧弹一条。
   let lastFeedbackAt = -99;
@@ -946,6 +952,9 @@ export function createWorld(
     },
     get learningEnabled() {
       return state.learningEnabled;
+    },
+    get slopeEnabled() {
+      return state.slopeEnabled;
     },
     get learned() {
       return state.learned;
@@ -1599,6 +1608,12 @@ export function createWorld(
     },
     setLearningEnabled(on) {
       state.learningEnabled = on;
+    },
+    setSlopeEnabled(on) {
+      if (state.slopeEnabled === on) return;
+      state.slopeEnabled = on;
+      // 运行时切换只改判定开关；不重填敌人、不消费随机。
+      (terrain as { slope?: boolean }).slope = on;
     },
     upgradeShrine(id, stat) {
       const secret = secretById(id);

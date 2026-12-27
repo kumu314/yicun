@@ -21,7 +21,8 @@
 | 行者建模 | 收窄肩袖/下颌、鞋头鞋跟、裙摆褶皱、硬边法线；GLB 779 kB | `mountain-character` 6 机位、`moves/cg/check/campaign`、§5.12 |
 | 二轮打磨 | 青瓦屋面+瓦当檐口、冷峻调色/7 层松/组合岩、四兵器离线重建、人物手部+后发；GLB 802 kB、arms 88 kB、gzip 953,618 B | `mountain-cg` 9 机位、`mountain-character` 6+4 机位、`logic` 65/65、§5.13 |
 | 玩法 Wave 1 | T1 读枪·滑步（`tempo`）+ L2 死亡余韵复盘（`learning`），默认关；方案经 3 一轮 + 2 二轮 + 1 终审 GO | `mountain-fun-plan.md` §12/§10.2、`logic` 88/88、`mountain-flow` 5/5、§5.15 |
-| 未完成 | 0.3 iOS Safari 真机阻塞；0.2 桌面性能仍缺低负载整轮干净读数；WP6–WP8、siege、Wave 1 试玩/10 分钟首局/冷启动门待补 | 文档已如实标注 |
+| 玩法 T2 | 坡地失衡（`slope` 默认关；用户决定跳过 Wave 2/试玩门先落地）：0.42–0.68 连续收窄枪半角 ×0.62、保留 +0.1 容差、对称/不碰处决、枪槽「坡」小标；先出坡度实测报告 | `mountain-fun-plan.md` §12.6、`docs/v2/mountain-t2-slope-survey.json`、`logic` 91/91、`mountain-slope` 4/4、§5.16 |
+| 未完成 | 0.3 iOS Safari 真机阻塞；0.2 桌面性能仍缺低负载整轮干净读数；WP6–WP8、siege、Wave 1/T2 试玩/10 分钟首局/冷启动门待补；Wave 2 巡山网未开工 | 文档已如实标注 |
 
 **结论一句话**：质量门能挡住“看起来在跑”的假完成，但性能读数必须和机器负载、页面可见性、探针仪器一起解释，否则会被 1 Hz 假帧和共享机噪声带偏。
 
@@ -320,6 +321,17 @@ adb shell am start -a android.intent.action.VIEW `
 - **旧探针的时间竞态要修仪器、不降阈值**：`mountain-enemies` 的快刀手 trace 在放置敌人后 220 ms 才装，贴近剑 windup 0.233 s；采样从中途开始后固定等 2.2 s 看不到下一套完整 2→1→0 连招。改为 `waitForFunction` 等到完整连招出现再停表，阈值不变、`swiftCombo` 通过。该探针另有 2 项 WP6 时代过期阈值（默认 259 网格、gzip 预算 15 KB），已在 41f2973 旧构建复现为同一失败，属历史项，不混入 Wave 1 回归结论。
 - **默认关护栏的顺序**：先 `mountain-baseline-guard.mjs`（`--update-schema` 只允许 `savedKeys/savedHash/migratedHash` 变，trajectory/roster 逐位不变），再 `npm run build`，再 `mountain-build-guard.mjs` 对账 HTTP/磁盘 sha；本次 1a 后 5 项全 true，1b/1c/1d 的跑动轨迹/编组/存档/迁移哈希未再变。`buildDrift` 只是构建读数变化报告，不是失败。
 
+### 5.16 T2 坡地失衡（`slope`）类
+
+- **先量地形再定阈值，不要按据点「应该有效果」拍数值**：`scripts/mountain-slope-survey.mjs` 只读采样 `slopeAt` 落盘 `docs/v2/mountain-t2-slope-survey.json`，得到各据点 >0.42/>0.68 占比（foothill 0/0 → cliff-pass 0.895/0.731）、主路仅 0.3% >0.42（max 0.424）、敌出生点坡度（陡坡枪手 0.48–0.797）。结论是 0.42 起/0.68 封顶保留：山脚与主路几乎不受影响，断崖/寨门是强效果区；原 v1 的 0.30 rad 会把 68–96% 地面都算进衰减，确实是全域削枪。
+- **只缩兵器表的 `spec.halfAngle`，容差 `+0.1` 保留**：平地有效半角 0.45 rad 与旧行为逐位一致；陡坡封顶有效 0.317 rad，衰减只作用在偏角 0.317–0.45 rad（18.2°–25.8°）这条带——正面 ≤0.317 仍命中、>0.45 平陡都空，不是「陡坡上枪全面失能」。`tryExecute` 仍用 `spec.halfAngle + 0.25`，不受影响。判定要在 `resolveMelee` 循环外按攻击者脚底采样一次，只认 `spec.kind === "thrust"`（剑/鞭 sweep、弓 shot 免罚）。
+- **开关用显式字段，不靠「有 `slopeAt`」推断**：`terrain.ts` 本身带 `slopeAt` 地形 API，所以 `CombatWorld` 必须另加可选 `slope?: boolean`（缺省/undefined 为关）；`setSlopeEnabled` 只改同一 world 的 `state.slopeEnabled` 与 `terrain.slope`，不重填敌人、不消费 rng，逻辑测试专门断言反复切换后敌人 id/位置/`rngState`/`strafe` 逐位不变。
+- **HUD 小标独立节点 + 严格大于阈值**：枪槽追加 `<s class="slope-mark" hidden>坡</s>`，不混进 `kbd`/名称/`<u>` 状态字；`syncSlopeMark()` 条件 `slopeEnabled && weapon === "spear" && slopeAt(player) > SLOPE_START`（0.42 处缩放=1 不显示）；每帧 `updateHud` 与 `syncWeaponSlots` 都调用，探针用真实按 `2` 切枪 + 固定地形夹具（陡坡 -38,-42 / 中坡 -1,-120 / 平地 0,196）验可见/隐藏/切剑隐藏/切回恢复。
+- **真实挥击探针靠固定偏角夹具，不靠复杂走位**：`stageAt` 把玩家与单个目标摆到已核对 `blocksSight=false` 的坐标（陡坡朝坡下 2.4 m），用真实鼠标左键挥击对比：陡坡偏 0.44 空挥、偏 0.30 命中、运行时关 flag 同一刀命中、再开又空挥、平地偏 0.44 命中；剑/鞭用 0.88/1.45 偏角仍命中。全部合取、无「或」。
+- **共享机高负载下的探针纪律**：本轮宿主负载在 20–100% 间跳变；`mountain-moves` 的剑连招在 100% 负载下出现 `0>3>0>1` 输入时序抖动（`mousedown` 后到 `mouseup` 的 CDP 往返被拖长，攻击键保持过久自动接招），`mountain-siege` 在 99% 负载下等 `flee.despawned===4` 超时——负载回落后原脚本原阈值复跑均通过，判为受污染读数，不降阈值、不改断言。T2 探针启动 34% 结束 100%，功能全过但只记功能证据，不冒充低负载性能轮。
+- **提前落地要显式记偏离**：T2 原在 Wave 3 且须等 Wave 2/试玩门；用户选择先做 T2，因此在方案头部、T2 行、§10.2 施工记录里都写明「跳过 Wave 2/试玩门」的偏离，Wave 2 试玩门要求保持不变。
+- **默认关全山的 campaign 也先判污染再做结论**：T2 默认关首轮 `campaign 4 600`（`t2-reg-campaign.log`）在宿主 100% 负载（`msmpeng` 占 30–40% 单核）下卡在 creek-ford 4 死、共 6 死、终点 `24,84`、`errors []`；原脚本原参数复跑有效轮（`t2-reg-campaign-2.log`）exit 0，六据点全清、仅 stockade 1 死、终点 `(-3.2,-157.7,137.1)`、`errors []`。默认关已由 `world.slope` 恒 false、`slopeScale=1` 与基线 guard 5 项 true 证明零行为，campaign 首轮失败只记受污染读数，不降脚本阈值。
+
 ## 六、可复用命令
 
 ### 桌面 G0
@@ -420,6 +432,18 @@ node scripts/mountain-flow.mjs http://127.0.0.1:5392
 # 对账：node scripts/mountain-build-guard.mjs http://127.0.0.1:5392
 ```
 
+### 玩法 T2 坡地失衡（`slope` 默认关）
+
+```powershell
+node scripts/mountain-slope-survey.mjs docs/v2/mountain-t2-slope-survey.json
+# 报告：docs/v2/mountain-t2-slope-survey.json（各据点 >0.42/>0.68 占比、全图、主路、敌出生点坡度）
+$env:MOUNTAIN_HEADED="1"
+node scripts/mountain-slope.mjs http://127.0.0.1:5392
+# 报告：D:/opencode_temp/shots/mountain-slope-report.json；截图 slope-hud-steep.png / slope-hud-flat.png / slope-steep-miss.png
+# 开关：?slope=1 / ?flags=all|slope，或运行时 window.__mountain.flags.set("slope", on)
+# 逻辑：node test/mountain/logic.mjs（91/91）
+```
+
 ### Android 真机
 
 ```powershell
@@ -448,8 +472,8 @@ node scripts/mountain-summit-check.mjs 3 240 http://127.0.0.1:5392
 
 1. **0.3 iOS Safari 真机**：需要 iPhone/iPad，按 Android 同一清单补安全区/横竖屏/后台恢复/性能。
 2. **0.2 低负载整轮性能复测**：四场景 + 冷启动同时满足判据的干净读数（WP3/WP4 的 `siege` 开关性能轮同样待低负载）。
-3. **真人试玩门**：WP3/WP4 的「3 名新玩家 ≥2 人能说出清寨后多了什么」、强攻/偷锣两条路线的真人手感与难度、WP6 盾匪/快刀手复述、**Wave 1 的「3 名新玩家 ≥2 人能说出这次为什么不一样/下次改什么、能说出逼到侧后无路再递枪或换短兵」**、10 分钟首局与冷启动 ≤2 s 仍未做；Wave 2（巡山网 P1）按方案要等 Wave 1 验收 + 3 人试玩门之后才开工。
-4. 首个可发布切点仍是第 2 层完成；第 3–4 层作为后续独立版本。代码项 WP1–WP8 + 两轮打磨 + `siege` + 玩法 Wave 1（T1+L2，默认关）已落地，未做的门集中在真人/真机/低负载性能。
+3. **真人试玩门**：WP3/WP4 的「3 名新玩家 ≥2 人能说出清寨后多了什么」、强攻/偷锣两条路线的真人手感与难度、WP6 盾匪/快刀手复述、**Wave 1 的「3 名新玩家 ≥2 人能说出这次为什么不一样/下次改什么、能说出逼到侧后无路再递枪或换短兵」**、**T2 的「陡坡空挥后能说出坡上枪偏了、要正对或换兵器」**、10 分钟首局与冷启动 ≤2 s 仍未做；Wave 2（巡山网 P1）按方案要等 Wave 1 验收 + 3 人试玩门之后才开工。
+4. 首个可发布切点仍是第 2 层完成；第 3–4 层作为后续独立版本。代码项 WP1–WP8 + 两轮打磨 + `siege` + 玩法 Wave 1（T1+L2，默认关）+ T2 坡地（`slope`，默认关，提前落地）已落地，未做的门集中在真人/真机/低负载性能。
 
 ---
 

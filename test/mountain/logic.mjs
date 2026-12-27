@@ -41,6 +41,10 @@ import {
   ROLL_STAMINA,
   SHIELD_ARC,
   SHIELD_BREAK_TIME,
+  SLOPE_CONE_MIN,
+  SLOPE_FULL,
+  SLOPE_START,
+  spearSlopeScale,
   SLIP_EXPOSED_SEC,
   SLIP_LEN,
   SLIP_MOVE_MIN,
@@ -3091,6 +3095,185 @@ test("读枪滑步：真实地形边界（侧后落点出界）dirs 为空 → �
   assert.ok(hit, "同一位置枪刺必中");
   assert.equal(hit.damage, 52);
   assert.equal(foe.hp, 48);
+});
+
+console.log("坡地失衡（slope）");
+
+test("坡地失衡：spearSlopeScale 阈值/线性/封顶/非法值", () => {
+  assert.equal(SLOPE_START, 0.42);
+  assert.equal(SLOPE_FULL, 0.68);
+  assert.equal(SLOPE_CONE_MIN, 0.62);
+  assert.equal(spearSlopeScale(0), 1);
+  assert.equal(spearSlopeScale(SLOPE_START), 1, "0.42 起不收窄");
+  assert.ok(Math.abs(spearSlopeScale(0.55) - 0.81) < 1e-12, "0.55 中点线性 0.81");
+  assert.equal(spearSlopeScale(SLOPE_FULL), 0.62, "0.68 封顶");
+  assert.equal(spearSlopeScale(0.8), 0.62, "超过封顶仍 0.62");
+  assert.equal(spearSlopeScale(Number.NaN), 1, "NaN 不衰减");
+  let prev = 1;
+  for (let i = 0; i <= 100; i++) {
+    const s = spearSlopeScale(0.3 + (i / 100) * 0.5);
+    assert.ok(s <= prev + 1e-12, "单调不增");
+    assert.ok(s >= 0.62 - 1e-12 && s <= 1 + 1e-12);
+    prev = s;
+  }
+});
+
+function slopeMeleeWorld(slope, enabled = true) {
+  return { ...flatDuelWorld(), slopeAt: () => slope, slope: enabled };
+}
+
+function slopeMelee(world, off, { attackerWeapon = "spear", team = "player", dist = 2.4 } = {}) {
+  const a = makeFighter({ id: "s-a", team, x: 0, z: 0, y: 0, weapon: attackerWeapon });
+  a.yaw = 0;
+  const t = makeFighter({
+    id: "s-t", team: team === "player" ? "bandit" : "player",
+    x: Math.sin(off) * dist, z: Math.cos(off) * dist, y: 0, weapon: "sword", hp: 100,
+  });
+  t.yaw = Math.PI;
+  const events = [];
+  resolveMelee(a, [a, t], world, events);
+  return { hit: events.some((e) => e.kind === "hit" && e.target === t.id), hp: t.hp, events, attacker: a, target: t };
+}
+
+test("坡地失衡：只收窄刺击（枪）扇面半角，保留 +0.1 容差，敌我对称，tryExecute 不吃衰减", () => {
+  // 平地：半角 0.35 + 0.1 容差 = 0.45 rad。0.449 命中，0.451 落空。
+  assert.equal(slopeMelee(slopeMeleeWorld(0), 0.44).hit, true, "平地 0.44 命中");
+  assert.equal(slopeMelee(slopeMeleeWorld(0), 0.451).hit, false, "平地 0.451 落空");
+
+  // 陡坡封顶：0.35 × 0.62 + 0.1 = 0.317 rad。0.30 命中，0.33 落空。
+  assert.equal(slopeMelee(slopeMeleeWorld(0.68), 0.30).hit, true, "陡坡 0.30 命中");
+  assert.equal(slopeMelee(slopeMeleeWorld(0.68), 0.33).hit, false, "陡坡 0.33 落空");
+  assert.equal(slopeMelee(slopeMeleeWorld(0.8), 0.44).hit, false, "陡坡 0.44 落空");
+  assert.equal(slopeMelee(slopeMeleeWorld(0.8), 0.30).hit, true, "超过封顶按 0.68 同值");
+  // 阈值边界：0.42 不衰减；0.5 线性缩放（0.8831 → 有效半角 0.4091）；0.55 → 0.3835。
+  assert.equal(slopeMelee(slopeMeleeWorld(0.42), 0.44).hit, true, "0.42 阈值不衰减");
+  assert.equal(slopeMelee(slopeMeleeWorld(0.5), 0.40).hit, true);
+  assert.equal(slopeMelee(slopeMeleeWorld(0.5), 0.42).hit, false);
+  assert.equal(slopeMelee(slopeMeleeWorld(0.55), 0.38).hit, true);
+  assert.equal(slopeMelee(slopeMeleeWorld(0.55), 0.39).hit, false);
+
+  // 只作用刺击类：剑/鞭/弓在陡坡照常命中（偏移落在各自收窄后会失手的区间）。
+  for (const [wpn, off, dist] of [["sword", 0.88, 1.2], ["whip", 1.45, 2.2], ["bow", 0.15, 4.0]]) {
+    const steep = slopeMelee(slopeMeleeWorld(0.8), off, { attackerWeapon: wpn, dist });
+    const flat = slopeMelee(slopeMeleeWorld(0), off, { attackerWeapon: wpn, dist });
+    assert.equal(steep.hit, true, `${wpn} 不受坡地衰减`);
+    assert.equal(flat.hit, true, `${wpn} 平地照常命中`);
+  }
+
+  // 开关缺省/关：陡坡也不收窄。
+  const noFlag = { ...flatDuelWorld(), slopeAt: () => 0.8 };
+  assert.equal(slopeMelee(noFlag, 0.44).hit, true, "缺 slope 字段等价于关");
+  assert.equal(slopeMelee(slopeMeleeWorld(0.8, false), 0.44).hit, true, "slope=false 不收窄");
+
+  // 敌我对称：同坡度下敌枪对我、我枪对敌，斜 0.44 都落空，正 0.2 都命中且同伤害。
+  assert.equal(slopeMelee(slopeMeleeWorld(0.8), 0.44, { team: "bandit" }).hit, false, "敌枪陡坡 0.44 落空");
+  assert.equal(slopeMelee(slopeMeleeWorld(0), 0.44, { team: "bandit" }).hit, true, "敌枪平地 0.44 命中");
+  const p2e = slopeMelee(slopeMeleeWorld(0.8), 0.2, { team: "player" });
+  const e2p = slopeMelee(slopeMeleeWorld(0.8), 0.2, { team: "bandit" });
+  assert.equal(p2e.hit, true);
+  assert.equal(e2p.hit, true);
+  assert.equal(p2e.hp, 48);
+  assert.equal(e2p.hp, 48, "敌我枪手同伤害");
+
+  // 走真实 stepFighter 起手→生效路径：同一刀陡坡落空、平地命中。
+  const stepAt = (world) => {
+    const a = makeFighter({ id: "st-a", team: "player", x: 0, z: 0, y: 0, weapon: "spear" });
+    a.yaw = 0;
+    a.phase = "windup";
+    a.timer = 0.001;
+    const t = makeFighter({ id: "st-t", team: "bandit", x: Math.sin(0.44) * 2.4, z: Math.cos(0.44) * 2.4, y: 0, weapon: "sword", hp: 100 });
+    t.yaw = Math.PI;
+    const events = [];
+    stepFighter(a, [a, t], world, 1 / 60, events);
+    return events.some((e) => e.kind === "hit" && e.target === t.id);
+  };
+  assert.equal(stepAt(slopeMeleeWorld(0.8)), false, "stepFighter 陡坡同一刀落空");
+  assert.equal(stepAt(slopeMeleeWorld(0)), true, "stepFighter 平地同一刀命中");
+
+  // tryExecute 不缩放：半角仍是 0.35 + 0.25 = 0.60 rad（与平地一致）。
+  const tryAt = (off, enabled = true) => {
+    const a = makeFighter({ id: "ex-a", team: "player", x: 0, z: 0, y: 0, weapon: "spear" });
+    a.yaw = 0;
+    const t = makeFighter({ id: "ex-t", team: "bandit", x: Math.sin(off) * 2.4, z: Math.cos(off) * 2.4, y: 0, weapon: "sword", hp: 100 });
+    t.yaw = Math.PI;
+    t.executable = 2.2;
+    t.stagger = 1;
+    const events = [];
+    const ok = tryExecute(a, [a, t], slopeMeleeWorld(0.8, enabled), events);
+    return { ok, dead: t.dead, hp: t.hp, events };
+  };
+  const ex = tryAt(0.42);
+  assert.equal(ex.ok, true, "处决不受陡坡半角收窄影响");
+  assert.equal(ex.dead, true);
+  assert.equal(ex.hp, 0);
+  assert.ok(ex.events.some((e) => e.kind === "execute"));
+  assert.equal(tryAt(0.59).ok, true, "0.59 < 0.60 成功");
+  assert.equal(tryAt(0.61).ok, false, "0.61 > 0.60 失败（与平地一致）");
+  assert.equal(tryAt(0.42, false).ok, true, "关 flag 同样成功");
+});
+
+test("坡地失衡：flag 接线、默认关零变化、真实陡坡/平地对比、运行时切换不消费 rng", () => {
+  // 默认关（不传第 7 参）：slopeEnabled=false，world.slope 不为 true。
+  const off = createWorld(null, false, false, false, false, false);
+  assert.equal(off.slopeEnabled, false);
+  assert.notEqual(off.world.slope, true);
+  // 显式开第 7 参：判定对象同步到 world.slope。
+  const on = createWorld(null, false, false, false, false, false, true);
+  assert.equal(on.slopeEnabled, true);
+  assert.equal(on.world.slope, true);
+
+  // 真实地形坐标（坡度实测）：陡坡 (-38,-42) ≈0.7527 封顶；平地 (0,196) ≈0.0146 不衰减。
+  assert.ok(slopeAt(-38, -42) > SLOPE_FULL, `陡坡点坡度 ${slopeAt(-38, -42)}`);
+  assert.ok(slopeAt(0, 196) < SLOPE_START, `平地点坡度 ${slopeAt(0, 196)}`);
+  const realHit = (w, px, pz, yaw, off, weapon = "spear") => {
+    const a = makeFighter({ id: "real-a", team: "player", x: px, z: pz, y: heightAt(px, pz), weapon });
+    a.yaw = yaw;
+    const yaw2 = yaw + off;
+    const tx = px + Math.sin(yaw2) * 2.4;
+    const tz = pz + Math.cos(yaw2) * 2.4;
+    const t = makeFighter({ id: "real-t", team: "bandit", x: tx, z: tz, y: heightAt(tx, tz), weapon: "sword", hp: 100 });
+    t.yaw = yaw + Math.PI;
+    const events = [];
+    resolveMelee(a, [a, t], w.world, events);
+    return { hit: events.some((e) => e.kind === "hit" && e.target === t.id), hp: t.hp, target: t };
+  };
+  const steepYaw = Math.atan2(-36.268 - -38, -42.999 - -42); // 指向坡下 2 m 处的基准朝向
+  assert.ok(realHit(on, 0, 196, 0, 0.44).hit, "平地 0.44 命中");
+  assert.equal(realHit(on, 0, 196, 0, 0.451).hit, false, "平地 0.451 落空");
+  assert.equal(realHit(on, -38, -42, steepYaw, 0.44).hit, false, "真实陡坡 0.44 落空");
+  assert.ok(realHit(on, -38, -42, steepYaw, 0.30).hit, "真实陡坡 0.30 命中");
+
+  // 运行时切换：同一 world 对象、同一批敌人（id/位置/rngState/strafe 不变），只改判定开关。
+  const rt = createWorld(null, false, false, false, false, false, true);
+  const sameWorld = rt.world;
+  const ids = rt.enemies.map((e) => `${e.id}:${e.kind}`).join(",");
+  const before = rt.enemies.map((e) => [e.body.x, e.body.z, e.rngState, e.strafe]);
+  const realHitOn = (w) => {
+    const a = makeFighter({ id: "rt-a", team: "player", x: -38, z: -42, y: heightAt(-38, -42), weapon: "spear" });
+    a.yaw = steepYaw;
+    const yaw2 = steepYaw + 0.44;
+    const tx = -38 + Math.sin(yaw2) * 2.4;
+    const tz = -42 + Math.cos(yaw2) * 2.4;
+    const t = makeFighter({ id: "rt-t", team: "bandit", x: tx, z: tz, y: heightAt(tx, tz), weapon: "sword", hp: 100 });
+    t.yaw = steepYaw + Math.PI;
+    const events = [];
+    resolveMelee(a, [a, t], w.world, events);
+    return { hit: events.some((e) => e.kind === "hit" && e.target === t.id), rngAfter: t.rngState, rngExpected: hashSeed("rt-t", "ai") };
+  };
+  assert.equal(realHitOn(rt).hit, false, "开 slope：陡坡 0.44 落空");
+  rt.setSlopeEnabled(false);
+  assert.equal(rt.slopeEnabled, false);
+  assert.equal(rt.world.slope, false);
+  assert.equal(rt.world, sameWorld, "切换只改同一 world 对象的开关");
+  assert.equal(realHitOn(rt).hit, true, "运行时关 slope：同一刀恢复命中");
+  assert.equal(realHitOn(rt).rngAfter, hashSeed("rt-t", "ai"), "resolveMelee 不消费 rng");
+  assert.equal(rt.enemies.map((e) => `${e.id}:${e.kind}`).join(","), ids, "不重填敌人");
+  assert.deepEqual(rt.enemies.map((e) => [e.body.x, e.body.z, e.rngState, e.strafe]), before, "不改敌人位置/随机状态");
+  rt.setSlopeEnabled(true);
+  assert.equal(rt.slopeEnabled, true);
+  assert.equal(rt.world.slope, true);
+  assert.equal(realHitOn(rt).hit, false, "再开 slope：恢复收窄");
+  assert.deepEqual(rt.enemies.map((e) => [e.body.x, e.body.z, e.rngState, e.strafe]), before, "反复切换仍不动敌人/rng");
 });
 
 console.log("");

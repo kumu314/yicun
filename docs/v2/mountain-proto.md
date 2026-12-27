@@ -588,6 +588,36 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - `mountain-enemies` 的两项过期阈值（默认网格数、WP6 gzip 预算）未在本轮改阈值；预算门仍以封顶 1,048,576 B 与 Wave 1 gzip 增量 ≤8 kB 为准。
 - Wave 2「巡山网 P1 + 寨志 L1」未开工：按方案须等 Wave 1 验收 + 3 人试玩门后决定；`learned` 字段仍为空（Wave 1 不写入任何 id）。
 
+### 2.12 玩法 T2 坡地失衡（`slope`，默认关，2026-12-22；Wave 3 项提前落地）
+
+方案与精确规格：`docs/v2/mountain-fun-plan.md` §3.3 T2 行、§12.6、§10.2 施工记录；实测报告 `docs/v2/mountain-t2-slope-survey.json`（脚本 `scripts/mountain-slope-survey.mjs`）。用户决定跳过 Wave 2/3 人试玩门先做武器线 T2；Wave 2 仍待试玩门，T2 只加 `slope` flag，默认关零行为（`?slope=1`、`?flags=all|slope` 或 `flags.set("slope", on)`）。
+
+**阈值定稿（先量后定）**：0.42 rad 起、0.68 rad 封顶、线性收窄到 ×0.62；采样攻击者脚底 `slopeAt`。实测可走非水点 `>0.42 / >0.68`：foothill 0/0、pine-ambush 0.390/0.013、creek-ford 0.652/0.265、cliff-pass 0.895/0.731、stockade 0.847/0.616、summit 0.374/0.106；全图 22.3%/7.2%（max 0.803）；主路 `pathSamples` 仅 0.3% >0.42（max 0.424）。结论：山脚与主路基本不进入衰减，断崖隘口/寨门是强效果区；阈值保留。
+
+**实现**：
+- `combat.ts`：`SLOPE_START=0.42`、`SLOPE_FULL=0.68`、`SLOPE_CONE_MIN=0.62`、纯函数 `spearSlopeScale(slopeRad)`（≤0.42→1，0.42–0.68 线性，≥0.68→0.62，NaN→1）；`CombatWorld.slope?: boolean`；`resolveMelee` 只在 `world.slope && spec.kind === "thrust"` 时把 `spec.halfAngle` 乘 `spearSlopeScale(slopeAt(ax,az))`，**保留 `+0.1` 容差**（平地有效 0.45 rad 不变；封顶有效 0.35×0.62+0.1 = 0.317 rad；收窄生效区间为偏角 0.317–0.45 rad ≈ 18.2°–25.8°）。只缩半角，不改射程/伤害/冷却/多目标衰减；剑/鞭（sweep）/弓（shot）不受影响；敌我枪手同一 `resolveMelee` → 对称；`tryExecute` 仍为 `spec.halfAngle + 0.25` = 0.60 rad，不缩放；默认关不调 `slopeAt`。
+- `features.ts`：`FeatureName` 加 `"slope"`，URL/`flags=all` 解析与 `setFlag` 同步；`world.ts`：`createWorld` 第 7 参 `slopeEnabled = flags.slope`、`World.slopeEnabled`、`setSlopeEnabled(on)` 只改同一 world 的 `state.slopeEnabled` 与 `terrain.slope`，不重填敌人、不消费 rng；`main.ts` boot 与 `flags.set` 同步。
+- HUD：`weaponSlots()` 只在枪槽加独立 `<s class="slope-mark" hidden>坡</s>`（不占 `kbd`/名称/`<u>`）；`syncSlopeMark()` 仅在 `world.slopeEnabled && weapon === "spear" && slopeAt(player) > 0.42` 时去掉 `hidden`，在 `syncWeaponSlots()` 与每帧 `updateHud()` 调用；`style.css` 琥珀色 10.5 px 药丸 + `[hidden]{display:none}`。不给敌人挂「坡」、不写「站低处」/战场指令。AI 枪手起手逻辑未改：陡坡上仍会起手，结算时扇面收窄 → 「坡上空挥」是敌人枪手在陡坡的弱点，不是无预告落空（玩家侧有枪槽「坡」预告）。
+
+**验证**：
+- 逻辑 `node test/mountain/logic.mjs` **91/91**（原 88 + 新增 3：`spearSlopeScale` 边界/线性/封顶/NaN/单调；`resolveMelee` 阈值/区间/线性点/非 thrust 不受影响/缺省与 false 零变化/敌我对称/`stepFighter` 真实路径/`tryExecute` 不吃衰减；`createWorld` 默认关与开/真实地形 flat `(0,196)` vs steep `(-38,-42)`/运行时切换不动敌人与 rng）；`tsc --noEmit` 0 错。
+- 构建：`dist/mountain.html` raw **3,785,790 B**、gzip-6 **963,128 B**（比基线 959,037 增 **+4,091 B**，余 **85,448 B**），SHA-256 `dc475f9b4af09dbbe088f8165e8a4b359f8b6cfd1e4917ea64e8f4dcd44f4ebc`（`dc475f9b4af0`）；`mountain-build-guard.mjs` `ok:true`、HTTP == 磁盘；`mountain-baseline-guard.mjs` 5 项全 true（默认关哈希未动）。
+- 新探针 `MOUNTAIN_HEADED=1 node scripts/mountain-slope.mjs http://127.0.0.1:5392`（2026-12-22T03:58:20Z–04:02:44Z；headed Chrome、1280×720、DPR 1；负载启动 34% → 结束 100%；报告 `D:/opencode_temp/shots/mountain-slope-report.json`；截图 `slope-hud-steep.png` / `slope-hud-flat.png` / `slope-steep-miss.png`）：**4/4 act 全过、零 pageerror/console error**：
+  - A 默认关：`flags.slope=false`、`world.slopeEnabled=false`、`world.slope=false`；枪槽「坡」节点存在但 `hidden` 且 `display:none`；真实陡坡 `(-38,-42)`（slope 0.7527）偏角 0.44 刺击命中（foe hp 100→33），HUD 仍隐藏。
+  - B `?slope=1` HUD（真实键鼠 `2` 切枪）：陡坡 `(-38,-42)` 0.7527 显示「坡」；中坡 `(-1,-120)` 0.5404 仍显示；平地 `(0,196)` 0.0146 隐藏；回陡坡切剑隐藏、切回枪恢复；仅枪槽 1 个独立节点（`kbd=2`、文本「枪坡」）、10.5 px、可见；敌名牌无「坡」、页面无「站低处」。
+  - C `?slope=1` 真实挥击：陡坡偏角 0.44（2.4 m）空挥（swing=true、无 hit、foe hp 100、HUD「坡」可见）→ `flags.set("slope", false)` 同一刀命中（100→51，HUD 隐藏，敌人数组引用/顺序/数量不变）→ `flags.set("slope", true)` 再空挥（100）→ 陡坡偏角 0.30 命中（100→50）→ 平地偏角 0.44 命中（100→48、HUD 隐藏）。
+  - D `?slope=1` 非刺击：陡坡剑偏 0.88（1.2 m）命中（100→75）、鞭偏 1.45（2.2 m）命中（100→76），两者 HUD「坡」均隐藏（不持枪）。
+  - 截图 sha256 前 12：`slope-hud-steep.png` `c4037f1ccd04`（740,650 B）、`slope-hud-flat.png` `d55c61b0b717`（481,142 B）、`slope-steep-miss.png` `cdef85f82bbe`（802,598 B）。
+- 默认关回归（headed，构建 `dc475f9b4af0`，日志 `D:/opencode_temp/shots/t2-reg-*.log`）：`mountain-flow` **5/5**（结束时负载 88%）；`mountain-siege` **9/9**（负载 45%；曾于 99% 负载下在 `flee.despawned===4` 等待处超时，负载回落后通过）；`mountain-check`、`mountain-gong`、`mountain-clear`、`mountain-outpost`、`mountain-cg`、`mountain-character`（glb 801,912 B / buildGzip 963,128）、`mountain-training`、`mountain-save`、`mountain-feedback` 通过；`mountain-moves` 四兵器 16 招 + 行走（9.571 m）通过（100% 负载下剑连招出现过 `0>3>0>1` 输入时序抖动，负载回落后复跑 `0>1>2>3` 全过，脚本/阈值未改）。
+- 默认关全山 `MOUNTAIN_HEADED=1 node scripts/mountain-campaign.mjs 4 600 http://127.0.0.1:5392`（2026-12-27 晚，构建 `dc475f9b4af0`）：
+  - 受污染轮（`D:/opencode_temp/shots/t2-reg-campaign.log`，宿主采样 100% 负载、`msmpeng` 占 30–40% 单核）：foothill 0 死清、pine-ambush 2 死清、creek-ford 4 死 `FAILED`（`died#1..#4`），共 6 死，终点 `24,84`，`errors []`。与历史 100% 负载下卡断崖各 4 死、零报错同型，只记受污染读数。
+  - 有效轮（`D:/opencode_temp/shots/t2-reg-campaign-2.log`）：**exit 0、六据点全清、共 1 死**——foothill 0 死清（hp 90）、pine-ambush 0 死清（hp 67）、creek-ford 0 死清（hp 89）、cliff-pass 0 死清（hp 40）、stockade 1 死清（`died#1 at 26.9,-82.2`）、summit 0 死清（hp 72）；终点 `-3.2,-157.7,137.1`，`missing=-`，`errors []`。说明：脚本无内建负载/时间戳采样，该轮未附起止负载读数；首轮（100% 负载）失败后原脚本原参数直接复跑通过，判为负载污染而非 T2 回归（默认关下 `world.slope` 恒 false、`slopeScale=1`）。
+
+**边界/未做**：
+- T2 的真人可读性（3 名玩家能否在陡坡空挥后说出「坡上枪偏了」）未做；本轮只给逻辑/探针/构建证据。
+- 坡地只改枪的扇面半角，没有给枪加射程/伤害/冷却补偿；是否足够「一器一动词」的武器差异化仍要等试玩判断。
+- 探针为确定性功能证据：`stageAt` 用固定地形夹具摆位（不改数值/规则），不能用于声称难度或手感。
+
 ## 已知限制
 
 - 敌人只有局部绕行、没有全局寻路；绕不过去的长断崖还是会放弃追击（追出据点就回头）。
@@ -605,7 +635,7 @@ end: cleared=foothill,pine-ambush,creek-ford,cliff-pass,stockade,summit missing=
 - 寨墙/木栅现在挡移动、近战与箭矢（门洞、内门与聚义厅北口放行）；局部绕行仍有上限，长崖绕不过去时敌人会放弃追击。
 - 派生招式只装在山地渲染器里；驿站模式仍用原素材的 8 段动画，四兵器多招不跨模式共享。弓在战斗层没有 `active` 帧（`windup` 结束直接进入 `recover` 并放箭），验收截图取的是放箭瞬间。
 - 山海图是 2D 静态底图（启动时生成一次），不显示敌人朝向，也不随清剿改底图；标记每帧重绘。
-- 玩法 Wave 1（`tempo` 读枪·滑步 / `learning` 死亡余韵复盘）默认关，需 `?tempo=1` / `?lessons=1` 或 `flags.set("tempo"|"learning", true)` 打开；只做了 T1/L2 两项，Wave 2 巡山网与寨志未开工；`learned` 字段预留但未写入；3 名新玩家试玩门、低负载性能整轮、iOS 真机待补。`mountain-enemies.mjs` 仍有 2 项 WP6 时代过期阈值（默认 259 网格 / gzip 预算 15 KB），已验证为 `41f2973` 即存在的历史项。
+- 玩法 Wave 1（`tempo` 读枪·滑步 / `learning` 死亡余韵复盘）默认关，需 `?tempo=1` / `?lessons=1` 或 `flags.set("tempo"|"learning", true)` 打开；T2 坡地失衡（`slope`）同样默认关，需 `?slope=1` / `?flags=all|slope` 或 `flags.set("slope", true)`，只缩枪在陡坡（>0.42 rad）的扇面半角（封顶 ×0.62、保留 +0.1 容差）、给枪槽挂「坡」小标，不改射程/伤害/冷却，也不改敌人枪手起手逻辑。只做了 T1/L2/T2 三项；Wave 2 巡山网与寨志未开工，`learned` 字段预留但未写入；3 名新玩家试玩门（含 T2 陡坡空挥可读性）、低负载性能整轮、iOS 真机待补。`mountain-enemies.mjs` 仍有 2 项 WP6 时代过期阈值（默认 259 网格 / gzip 预算 15 KB），已验证为 `41f2973` 即存在的历史项。
 
 ## 下一步（若继续）
 
