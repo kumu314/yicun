@@ -38,9 +38,9 @@ const GATES = {
   wp6GzipBudgetBytes: 128 * 1024,
   logicBudgetBytes: 15 * 1024,
   baselineEnemies: 16,
-  // 2026-12-28 专门校准：WP6 冻结基线 259 已过期；实测 ?classic=1 全关基线为 358
-  // （含此后各轮敌人模型/树林/天气/2 层山岚等网格）。
-  baselineMeshes: 358,
+  // 2026-12-28 专门校准：WP6 冻结基线 259 已过期；实测 ?classic=1 全关基线为 442
+  // （含各轮敌人模型/树林/天气/山岚等网格，阶段 E 山道工事与寨外郭再 +84）。
+  baselineMeshes: 442,
   minFrames: 4,
   sampleMs: 2200,
   maxAttackers: 2,

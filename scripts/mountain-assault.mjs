@@ -136,6 +136,36 @@ try {
     const alive = w.enemies.filter((e) => !e.dead && e.id.startsWith("foothill-")).length;
     return { rec, alive, events: window.__mountain.events.all.filter((e) => e.kind === "assaultGeneralDown").length };
   });
+  // 阶段 E：Boss 三阶段（66% 唤弓，33% 死战）+ 山道工事/寨外郭网格存在。
+  const e1 = await page.evaluate(() => {
+    const w = window.__mountain.world;
+    const boss = w.enemies.find((e) => e.boss);
+    if (!boss) return { boss: null };
+    const b = w.player.body;
+    b.x = boss.body.x + 2.2; b.z = boss.body.z; b.y = w.world.heightAt(b.x, b.z);
+    boss.hp = Math.round(boss.maxHp * 0.6);
+    return { boss: { id: boss.id, hp: boss.hp, maxHp: boss.maxHp }, phase0: w.bossPhase };
+  });
+  await page.waitForFunction(() => window.__mountain.world.bossPhase >= 2, undefined, { timeout: 8000, polling: 40 });
+  const e2 = await page.evaluate(() => {
+    const w = window.__mountain.world;
+    return { phase: w.bossPhase, archers: w.enemies.filter((e) => /^summit-b[01]$/.test(e.id)).map((e) => ({ id: e.id, hp: e.hp })), events: window.__mountain.events.all.filter((e) => e.kind === "bossPhase").map((e) => e.phase) };
+  });
+  await page.evaluate(() => {
+    const w = window.__mountain.world;
+    const boss = w.enemies.find((e) => e.boss);
+    if (boss) boss.hp = Math.round(boss.maxHp * 0.2);
+  });
+  await page.waitForFunction(() => window.__mountain.world.bossPhase >= 3, undefined, { timeout: 8000, polling: 40 });
+  const e3 = await page.evaluate(() => {
+    const m = window.__mountain;
+    const w = m.world;
+    return {
+      phase: w.bossPhase,
+      phases: m.events.all.filter((e) => e.kind === "bossPhase").map((e) => e.phase),
+      forts: m.renderer.scene.meshes.filter((x) => x.name.startsWith("fort-")).length,
+    };
+  });
   // 阶段 C 前把义军拉回玩家身边并给幸存敌兵贴脸，让 charge 能命中。
   await page.evaluate(() => {
     const w = window.__mountain.world;
@@ -149,6 +179,8 @@ try {
     }
     const foe = w.enemies.find((e) => e.team === "bandit" && !e.dead && e.id.startsWith("foothill-"));
     if (foe) { foe.body.x = p.x + 0.6; foe.body.z = p.z - 1.6; foe.body.y = w.world.heightAt(foe.body.x, foe.body.z); foe.aggro = 0.01; foe.leash = 0.01; }
+    // 阶段 E 夹具已验完：其余敌兵（山顶 Boss/弓手等）移走，避免拉起义军时玩家被围攻。
+    for (const e of w.enemies) if (e.team === "bandit" && !e.id.startsWith("foothill-")) { e.dead = true; e.hp = 0; e.body.x = 900; e.body.z = 900; }
   });
   // 阶段 C：义军三兵种 + Q 指令 + 接敌 + 倒地/拉起 + 集火。
   const allies0 = await page.evaluate(() => window.__mountain.world.assaultState.allies.map((a) => ({ id: a.id, name: a.name, hp: a.hp })));
@@ -216,9 +248,12 @@ try {
     generalDown: !!generalDown.rec && generalDown.rec.generalDead === true && generalDown.events === 1
       && generalDown.rec.morale === Math.max(0, Math.round((generalDown.alive / generalDown.rec.initial) * 100) - 45)
       && generalDown.rec.morale <= (moralesBefore.morale ?? 100) - 45,
+    bossPhase: !!e1.boss && e1.phase0 === 1 && e2.phase === 2 && e2.archers.length === 2 && e2.archers.every((a) => a.hp > 0)
+      && e3.phase === 3 && e3.phases.join(",") === "2,3",
+    forts: e3.forts >= 20,
   };
   report.checks = checks;
-  report.data = { pre, ambush, init, rally, rout, general0, guards, moralesBefore, generalDown, allies0, c1, c2, c3, off, on };
+  report.data = { pre, ambush, init, rally, rout, general0, guards, moralesBefore, generalDown, e1, e2, e3, allies0, c1, c2, c3, off, on };
   report.ok = report.errors.length === 0 && Object.values(checks).every(Boolean);
 } catch (e) {
   report.error = String(e?.stack ?? e);

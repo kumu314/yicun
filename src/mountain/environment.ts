@@ -661,6 +661,63 @@ function instances(scene: Scene, name: string, props: readonly Prop[], template:
 // 环境创建
 // ——————————————————————————————————————————————————————————————
 
+// —— 山道防御工事 + 山顶寨外郭（阶段 E，纯视觉程序化网格；不改高度场/碰撞） ——
+function buildFortifications(scene: Scene) {
+  const wood = new StandardMaterial("fort-wood", scene);
+  wood.diffuseColor = Color3.FromHexString("#4b3a28");
+  wood.specularColor = Color3.FromHexString("#1a1612");
+  const roof = new StandardMaterial("fort-roof", scene);
+  roof.diffuseColor = Color3.FromHexString("#2c2721");
+  roof.specularColor = Color3.Black();
+  const root = new TransformNode("fort-root", scene);
+  const post = (x: number, z: number, h: number, d: number, tx = 0, tz = 0, mat: StandardMaterial = wood) => {
+    const m = CreateCylinder("fort-part", { height: h, diameterTop: d * 0.85, diameterBottom: d, tessellation: 6 }, scene);
+    m.position.set(x, heightAt(x, z) + h / 2, z);
+    m.rotation.x = tx;
+    m.rotation.z = tz;
+    m.material = mat;
+    m.parent = root;
+    m.isPickable = false;
+    m.freezeWorldMatrix();
+    return m;
+  };
+  // 山道两处隘口：鹿砦 + 瞭望木台 + 滚木架
+  const road: readonly [number, number][] = [[0, 150], [4, 62]];
+  for (const [x, z] of road) {
+    for (let k = 0; k < 5; k++) post(x - 2.8 + k * 1.3, z, 1.5, 0.28, 0.62, 0);
+    for (const [dx, dz] of [[-2, 4], [2, 4], [-2, 7], [2, 7]]) post(x + dx, z + dz, 3.6, 0.26);
+    const plat = CreateCylinder("fort-platform", { height: 0.22, diameter: 5.0, tessellation: 8 }, scene);
+    plat.position.set(x, heightAt(x, z + 6) + 3.7, z + 6); plat.material = wood; plat.parent = root; plat.isPickable = false;
+    const proof = CreateCylinder("fort-roof", { height: 1.4, diameterTop: 0.2, diameterBottom: 5.8, tessellation: 8 }, scene);
+    proof.position.set(x, heightAt(x, z + 6) + 4.9, z + 6); proof.material = roof; proof.parent = root; proof.isPickable = false;
+    post(x - 3.2, z - 3, 3.2, 0.32, 0, 0.35);
+    post(x + 3.2, z - 3, 3.2, 0.32, 0, -0.35);
+    const log = CreateCylinder("fort-log", { height: 7.4, diameter: 0.52, tessellation: 8 }, scene);
+    log.rotation.z = Math.PI / 2;
+    log.position.set(x, heightAt(x, z - 3) + 3.1, z - 3); log.material = wood; log.parent = root; log.isPickable = false;
+  }
+  // 山顶寨外郭：环形木栅（留寨门缺口）+ 两座角楼 + 四间营房
+  const sx = 0, sz = -148, R = 25;
+  for (let i = 0; i < 30; i++) {
+    if (i >= 13 && i <= 16) continue;
+    const a = (i / 30) * Math.PI * 2;
+    post(sx + Math.cos(a) * R, sz + Math.sin(a) * R, 3.4, 0.32);
+  }
+  for (const a of [Math.PI * 0.25, Math.PI * 0.75]) {
+    const cx = sx + Math.cos(a) * R, cz = sz + Math.sin(a) * R;
+    for (const [dx, dz] of [[-1.4, -1.4], [1.4, -1.4], [-1.4, 1.4], [1.4, 1.4]]) post(cx + dx, cz + dz, 5, 0.3);
+    const tr = CreateCylinder("fort-tower-roof", { height: 1.8, diameterTop: 0.3, diameterBottom: 6, tessellation: 8 }, scene);
+    tr.position.set(cx, heightAt(cx, cz) + 5.9, cz); tr.material = roof; tr.parent = root; tr.isPickable = false;
+  }
+  for (let b = 0; b < 4; b++) {
+    const a = Math.PI * 0.1 + b * 0.62;
+    const bx = sx + Math.cos(a) * 15, bz = sz + Math.sin(a) * 15;
+    for (const [dx, dz] of [[-2.2, -1.5], [2.2, -1.5], [-2.2, 1.5], [2.2, 1.5]]) post(bx + dx, bz + dz, 2.4, 0.22);
+    const br = CreateCylinder("fort-barrack-roof", { height: 1.0, diameterTop: 0.6, diameterBottom: 7.4, tessellation: 4 }, scene);
+    br.rotation.y = Math.PI / 4; br.position.set(bx, heightAt(bx, bz) + 3.1, bz); br.material = roof; br.parent = root; br.isPickable = false;
+  }
+}
+
 export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCamera, M: Materials, initial: QualityConfig): Environment {
   // —— 大气与雾 ——
   scene.clearColor = new Color4(0.12, 0.16, 0.18, 1);
@@ -944,6 +1001,8 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
   for (let cz = 0; cz < chunkCount; cz++) {
     for (let cx = 0; cx < chunkCount; cx++) chunks.push(chunkMesh(scene, cx, cz, terrainMat));
   }
+
+  buildFortifications(scene);
 
   // —— 湖面与岸线泡沫 ——
   const waterMat = M.water;

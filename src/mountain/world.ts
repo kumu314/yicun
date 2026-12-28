@@ -288,6 +288,7 @@ export type WorldEvent =
   | Readonly<{ kind: "assaultRout"; campId: string }>
   | Readonly<{ kind: "assaultAmbush"; campId: string; variant: string; count: number }>
   | Readonly<{ kind: "assaultGeneralDown"; campId: string }>
+  | Readonly<{ kind: "bossPhase"; phase: number }>
   | Readonly<{ kind: "sidepath" }>
   | Readonly<{ kind: "deathLesson"; lessonId: DeathLessonId }>
   | Readonly<{ kind: "weapon"; weapon: WeaponId }>
@@ -364,6 +365,7 @@ export type World = Readonly<{
   }>;
   setAssaultOrder(order: string): void;
   focusAssault(id: string | null): void;
+  bossPhase: number;
   /** 已展示/学过的 id（取档恢复；Wave 1 恒为空）。 */
   learned: readonly string[];
   /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
@@ -795,6 +797,8 @@ export function createWorld(
     assaultEnabled,
     assault: {} as Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean; generalDead: boolean }>,
     generalGuard: {} as Record<string, boolean>,
+    bossPhase: 1,
+    bossArchers: false,
     assaultOrder: "follow" as string,
     assaultFocus: null as string | null,
     alliesSpawned: false,
@@ -1012,6 +1016,9 @@ export function createWorld(
     },
     get assaultEnabled() {
       return state.assaultEnabled;
+    },
+    get bossPhase() {
+      return state.bossPhase;
     },
     get assaultState() {
       return {
@@ -1405,6 +1412,36 @@ export function createWorld(
             const dxp = player.body.x - enemy.body.x;
             const dzp = player.body.z - enemy.body.z;
             if (Math.hypot(dxp, dzp) < 4.2 && enemy.attackSeq % 2 === 0) startAttack(enemy, Math.atan2(dxp, dzp), "red");
+          }
+        }
+        // 阶段 E：攻坚模式 Boss 三阶段（66% → 唤弓压阵；33% → 死战提速+更多红光）。
+        if (enemy.boss && state.assaultEnabled) {
+          const frac = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 1;
+          const want = frac > 0.66 ? 1 : frac > 0.33 ? 2 : 3;
+          if (want > state.bossPhase) {
+            state.bossPhase = want;
+            events.push({ kind: "bossPhase", phase: want });
+            if (want >= 2 && !state.bossArchers) {
+              state.bossArchers = true;
+              for (let k = 0; k < 2; k++) {
+                const ax = enemy.body.x + (k === 0 ? 2.2 : -2.2);
+                const az = enemy.body.z + 1.5;
+                const ar = makeFighter({
+                  id: `summit-b${k}`, kind: "archer", name: "弓手", team: "bandit", x: ax, z: az, y: heightAt(ax, az),
+                  weapon: "bow", hp: 60, damageScale: state.fullEnabled ? 0.42 : 0.34, aggro: 34, leash: 24,
+                });
+                ar.home = { x: enemy.body.x, z: enemy.body.z };
+                enemies.push(ar);
+              }
+            }
+          }
+          if (state.bossPhase >= 3 && enemy.phase === "idle" && enemy.cooldown > 0) enemy.cooldown *= 0.55;
+          if (enemy.phase === "idle" && enemy.cooldown <= 0 && enemy.stagger <= 0) {
+            const dxp = player.body.x - enemy.body.x;
+            const dzp = player.body.z - enemy.body.z;
+            const dp = Math.hypot(dxp, dzp);
+            const red = state.bossPhase >= 3 ? enemy.attackSeq % 2 === 0 : enemy.attackSeq % 3 === 0;
+            if (dp < 4.2 && red) startAttack(enemy, Math.atan2(dxp, dzp), "red");
           }
         }
         // 潜行中寨门守军不追不看；被看见/打出声响后 engaged 置位，立刻恢复追击。
@@ -1930,6 +1967,8 @@ export function createWorld(
       state.alliesSpawned = false;
       state.allyDown = {};
       state.generalGuard = {};
+      state.bossPhase = 1;
+      state.bossArchers = false;
       for (let i = enemies.length - 1; i >= 0; i--) {
         if (enemies[i].team === "player" && enemies[i].id.startsWith("ally-")) enemies.splice(i, 1);
       }
