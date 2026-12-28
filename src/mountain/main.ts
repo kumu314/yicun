@@ -501,6 +501,25 @@ addEventListener("keydown", (event) => {
     if (!event.repeat) toggleMap(true);
     return;
   }
+  // 攻坚模式 Q：轮换义军阵令（随行→突击→结阵→集火；集火自动锁最近敌兵）。
+  if (key === "q" && world && world.assaultEnabled) {
+    if (!event.repeat) {
+      const orders = ["follow", "charge", "hold", "focus"];
+      const next = orders[(orders.indexOf(world.assaultState.order) + 1) % orders.length];
+      world.setAssaultOrder(next);
+      if (next === "focus") {
+        const p = world.player.body;
+        let best: { id: string; d: number } | null = null;
+        for (const e of world.enemies) {
+          if (e.team !== "bandit" || e.dead) continue;
+          const d = Math.hypot(e.body.x - p.x, e.body.z - p.z);
+          if (!best || d < best.d) best = { id: e.id, d };
+        }
+        world.focusAssault(best?.id ?? null);
+      }
+    }
+    return;
+  }
   keys.add(key);
   if (["w", "a", "s", "d"].includes(key) && !event.repeat) {
     const t = performance.now() / 1000;
@@ -1080,7 +1099,9 @@ function updateHud(dt: number) {
       if (world.assaultEnabled) {
         const st = world.assaultState;
         const morale = st.engaged ? (st.camps[st.engaged]?.morale ?? 100) : 100;
-        text = `攻坚模式 · 敌军 ${alive} · 士气 ${morale}% · 已破 ${clearedCount}/${world.camps.length}`;
+        const orderName: Record<string, string> = { follow: "随行", charge: "突击", hold: "结阵", focus: "集火" };
+        const allyAlive = st.allies.filter((a) => a.hp > 0 && a.down === 0).length;
+        text = `攻坚模式 · 敌军 ${alive} · 士气 ${morale}% · 义军 ${allyAlive}/${st.allies.length} · 令：${orderName[st.order] ?? st.order} · 已破 ${clearedCount}/${world.camps.length}`;
       }
       if (warHud.textContent !== text) warHud.textContent = text;
     }

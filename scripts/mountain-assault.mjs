@@ -103,6 +103,39 @@ try {
       hud: document.getElementById("war-hud").textContent ?? "",
     };
   }, init.id);
+  // 阶段 C：义军三兵种 + Q 指令 + 接敌 + 倒地/拉起 + 集火。
+  const allies0 = await page.evaluate(() => window.__mountain.world.assaultState.allies.map((a) => ({ id: a.id, name: a.name, hp: a.hp })));
+  const order0 = await page.evaluate(() => window.__mountain.world.assaultState.order);
+  await page.keyboard.press("q");
+  await page.waitForFunction(() => window.__mountain.world.assaultState.order === "charge", undefined, { timeout: 3000, polling: 30 });
+  await page.waitForFunction(() => window.__mountain.events.all.some((e) => e.kind === "hit" && e.fighter && String(e.fighter).startsWith("ally-")), undefined, { timeout: 20000, polling: 40 }).catch(() => {});
+  const c1 = await page.evaluate(() => {
+    const m = window.__mountain;
+    const hits = m.events.all.filter((e) => e.kind === "hit" && e.fighter && String(e.fighter).startsWith("ally-"));
+    const w = m.world;
+    return { order: w.assaultState.order, allyHits: hits.length, by: [...new Set(hits.map((h) => h.fighter))], allies: w.assaultState.allies };
+  });
+  // 倒地 → 玩家靠近拉起。
+  const allyPos = await page.evaluate(() => {
+    const m = window.__mountain;
+    const a = m.world.enemies.find((e) => e.id === "ally-0");
+    a.hp = 0;
+    const b = m.world.player.body;
+    b.x = a.body.x + 0.8; b.z = a.body.z; b.y = m.world.world.heightAt(b.x, b.z);
+    return { x: a.body.x, z: a.body.z };
+  });
+  await page.waitForFunction(() => window.__mountain.world.assaultState.allies.find((a) => a.id === "ally-0")?.hp > 0, undefined, { timeout: 30000, polling: 100 });
+  const c2 = await page.evaluate(() => {
+    const w = window.__mountain.world;
+    const a = w.assaultState.allies.find((x) => x.id === "ally-0");
+    return { hp: a?.hp ?? 0, down: a?.down ?? -1 };
+  });
+  // Q → hold → focus：集火自动锁最近敌兵。
+  await page.keyboard.press("q");
+  await page.waitForFunction(() => window.__mountain.world.assaultState.order === "hold", undefined, { timeout: 3000, polling: 30 });
+  await page.keyboard.press("q");
+  await page.waitForFunction(() => window.__mountain.world.assaultState.order === "focus", undefined, { timeout: 3000, polling: 30 });
+  const c3 = await page.evaluate(() => ({ order: window.__mountain.world.assaultState.order, focus: window.__mountain.world.assaultState.focus }));
   await page.screenshot({ path: `${outDir}/assault-mode.png` });
   // 运行时关→开。
   await page.evaluate(() => window.__mountain.flags.set("assault", false));
@@ -125,9 +158,13 @@ try {
     rout: !!rout.rec && rout.rec.routed === true && rout.routEvents === 1 && rout.rallyCount === 1
       && rout.survivors.length === 1 && rout.survivors[0].aggro <= 0.01,
     runtime: off.enabled === false && off.hudHidden === true && on.enabled === true && on.hudHidden === false,
+    allies: allies0.length === 3 && allies0.map((a) => a.name).join(",") === "刀勇,枪勇,旗手" && order0 === "follow",
+    qOrder: c1.order === "charge" && c1.allyHits >= 1 && c1.by.every((id) => id.startsWith("ally-")),
+    revive: c2.hp > 0 && c2.down === 0,
+    focus: c3.order === "focus" && !!c3.focus,
   };
   report.checks = checks;
-  report.data = { pre, ambush, init, rally, rout, off, on };
+  report.data = { pre, ambush, init, rally, rout, allies0, c1, c2, c3, off, on };
   report.ok = report.errors.length === 0 && Object.values(checks).every(Boolean);
 } catch (e) {
   report.error = String(e?.stack ?? e);

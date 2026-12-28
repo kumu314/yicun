@@ -354,7 +354,15 @@ export type World = Readonly<{
   warEnabled: boolean;
   /** assault：攻坚模式——据点守军士气、一次援兵回扑后回头反打、再次跌破则溃退。 */
   assaultEnabled: boolean;
-  assaultState: Readonly<{ engaged: string | null; camps: Readonly<Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean }>> }>;
+  assaultState: Readonly<{
+    engaged: string | null;
+    camps: Readonly<Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean }>>;
+    order: string;
+    focus: string | null;
+    allies: readonly { id: string; name: string; hp: number; maxHp: number; x: number; z: number; down: number }[];
+  }>;
+  setAssaultOrder(order: string): void;
+  focusAssault(id: string | null): void;
   /** 已展示/学过的 id（取档恢复；Wave 1 恒为空）。 */
   learned: readonly string[];
   /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
@@ -489,7 +497,10 @@ const WAR_SPECS: readonly EnemySpec[] = [
 
 /** 按据点编组（受 WP6 开关影响）填满敌人列表；createWorld / respawn / 运行时开关共用。 */
 function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, enemiesEnabled: boolean, siegeEnabled = false, v2 = false, war = false): void {
+  // 攻坚义军（team=player）不随敌军重填清掉。
+  const allies = out.filter((e) => e.team === "player" && e.id.startsWith("ally-"));
   out.length = 0;
+  for (const a of allies) out.push(a);
   let seq = 0;
   for (const camp of camps) {
     if (camp.cleared) continue;
@@ -782,6 +793,10 @@ export function createWorld(
     warEnabled,
     assaultEnabled,
     assault: {} as Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean }>,
+    assaultOrder: "follow" as string,
+    assaultFocus: null as string | null,
+    alliesSpawned: false,
+    allyDown: {} as Record<string, number>,
     learned: uniqueStrings(save?.learned ?? []),
     quiver: quiverCap,
     shrineInside: new Set<string>(),
@@ -997,7 +1012,21 @@ export function createWorld(
       return state.assaultEnabled;
     },
     get assaultState() {
-      return { engaged: state.engaged?.id ?? null, camps: state.assault };
+      return {
+        engaged: state.engaged?.id ?? null,
+        camps: state.assault,
+        order: state.assaultOrder,
+        focus: state.assaultFocus,
+        allies: enemies.filter((e) => e.team === "player" && e.id.startsWith("ally-")).map((e) => ({
+          id: e.id, name: e.name, hp: Math.round(e.hp), maxHp: e.maxHp, x: e.body.x, z: e.body.z, down: state.allyDown[e.id] ?? 0,
+        })),
+      };
+    },
+    setAssaultOrder(order) {
+      if (["follow", "charge", "hold", "focus"].includes(order)) state.assaultOrder = order;
+    },
+    focusAssault(id) {
+      state.assaultFocus = id;
     },
     get fullEnabled() {
       return state.fullEnabled;
@@ -1072,6 +1101,26 @@ export function createWorld(
         state.training.hp = state.training.maxHp;
         state.training.dead = false;
         state.training.stagger = Math.min(state.training.stagger, 0.6);
+      }
+      // —— 攻坚义军：三兵种（刀勇/枪勇/旗手），只在本模式第一帧生成一次 ——
+      if (state.assaultEnabled && !state.alliesSpawned) {
+        state.alliesSpawned = true;
+        const defs: readonly [string, string, WeaponId, number][] = [
+          ["ally-0", "刀勇", "sword", 90],
+          ["ally-1", "枪勇", "spear", 80],
+          ["ally-2", "旗手", "sword", 70],
+        ];
+        defs.forEach(([id, name, wpn, hp], k) => {
+          if (enemies.some((e) => e.id === id)) return;
+          const ax = player.body.x + (k === 1 ? 1.6 : -1.6);
+          const az = player.body.z - 2 - k * 1.2;
+          const ok = walkableAt(ax, az) && !inWater(ax, az);
+          const x = ok ? ax : player.body.x;
+          const z = ok ? az : player.body.z;
+          const a = makeFighter({ id, kind: k === 1 ? "spear-guard" : "saber-bandit", name, team: "player", x, z, y: heightAt(x, z), weapon: wpn, hp });
+          a.home = { x, z };
+          enemies.push(a);
+        });
       }
       const fighters: Fighter[] = [player, ...enemies, ...(state.training ? [state.training] : [])];
       const feedback = (text: string, gap = 2.4) => {
@@ -1185,6 +1234,74 @@ export function createWorld(
       const slipReserved: ReservedSpot[] = [];
       for (const enemy of enemies) {
         if (enemy.dead) continue;
+        // —— 攻坚义军：跟随/接敌/姿态指令/倒地与拉起（不走敌军 AI） ——
+        if (enemy.team === "player") {
+          stepFighter(enemy, fighters, terrain, dt, combat);
+          const down = state.allyDown[enemy.id];
+          if (enemy.hp <= 0 || down !== undefined) {
+            if (down === undefined) state.allyDown[enemy.id] = 20;
+            const px = player.body.x - enemy.body.x;
+            const pz = player.body.z - enemy.body.z;
+            if (Math.hypot(px, pz) < 1.7) {
+              state.allyDown[enemy.id] = (state.allyDown[enemy.id] ?? 20) - dt;
+              if (state.allyDown[enemy.id] <= 0) {
+                delete state.allyDown[enemy.id];
+                enemy.hp = Math.round(enemy.maxHp * 0.5);
+                enemy.stagger = 0;
+              }
+            }
+            continue;
+          }
+          // 选目标：集火优先 → 最近存活敌兵。
+          let target: Fighter | null = null;
+          if (state.assaultOrder === "focus" && state.assaultFocus) {
+            const f = enemies.find((e) => e.id === state.assaultFocus && e.team === "bandit" && !e.dead);
+            if (f) target = f;
+          }
+          if (!target) {
+            let best = 9999;
+            for (const e of enemies) {
+              if (e.team !== "bandit" || e.dead) continue;
+              const d = Math.hypot(e.body.x - enemy.body.x, e.body.z - enemy.body.z);
+              if (d < best) { best = d; target = e; }
+            }
+            if (best > 42) target = null;
+          }
+          const pd = Math.hypot(player.body.x - enemy.body.x, player.body.z - enemy.body.z);
+          let goX = player.body.x;
+          let goZ = player.body.z;
+          let engage = false;
+          if (state.assaultOrder === "hold") {
+            engage = !!target && Math.hypot(target.body.x - enemy.body.x, target.body.z - enemy.body.z) <= meleeReach(enemy.weapon, target.body.y - enemy.body.y) + 0.2;
+            goX = enemy.body.x; goZ = enemy.body.z;
+          } else if (state.assaultOrder === "follow") {
+            if (target && Math.hypot(target.body.x - enemy.body.x, target.body.z - enemy.body.z) < 7.5) { goX = target.body.x; goZ = target.body.z; engage = true; }
+            else if (pd > 4.2) { goX = player.body.x; goZ = player.body.z; }
+            else { goX = enemy.body.x; goZ = enemy.body.z; }
+          } else if (target) {
+            goX = target.body.x; goZ = target.body.z; engage = true;
+          } else if (pd > 4.2) {
+            goX = player.body.x; goZ = player.body.z;
+          } else { goX = enemy.body.x; goZ = enemy.body.z; }
+          const dx = goX - enemy.body.x;
+          const dz = goZ - enemy.body.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > (target && engage ? meleeReach(enemy.weapon, target.body.y - enemy.body.y) * 0.75 : 0.5)) {
+            const yaw = Math.atan2(dx, dz);
+            enemy.yaw = yaw;
+            stepBody(enemy.body, { forward: 0.62, right: 0, yaw, jump: false, climb: false, sprint: false }, terrain, dt);
+          }
+          if (target && engage) {
+            const tdx = target.body.x - enemy.body.x;
+            const tdz = target.body.z - enemy.body.z;
+            const td = Math.hypot(tdx, tdz);
+            if (td <= meleeReach(enemy.weapon, target.body.y - enemy.body.y) + 0.15) {
+              enemy.yaw = Math.atan2(tdx, tdz);
+              if (enemy.phase === "idle" && enemy.cooldown <= 0 && enemy.stagger <= 0) startAttack(enemy, enemy.yaw);
+            }
+          }
+          continue;
+        }
         if (Math.hypot(enemy.body.x - player.body.x, enemy.body.z - player.body.z) > 70) continue;
         const flee = state.flee.get(enemy.id);
         if (flee) {
@@ -1764,6 +1881,11 @@ export function createWorld(
       if (state.assaultEnabled === on) return;
       state.assaultEnabled = on;
       state.assault = {};
+      state.alliesSpawned = false;
+      state.allyDown = {};
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        if (enemies[i].team === "player" && enemies[i].id.startsWith("ally-")) enemies.splice(i, 1);
+      }
       resetDirector(director);
       fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, state.warEnabled);
       state.arrows.length = 0;
