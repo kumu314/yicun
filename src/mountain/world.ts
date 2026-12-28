@@ -287,6 +287,7 @@ export type WorldEvent =
   | Readonly<{ kind: "assaultRally"; campId: string; count: number }>
   | Readonly<{ kind: "assaultRout"; campId: string }>
   | Readonly<{ kind: "assaultAmbush"; campId: string; variant: string; count: number }>
+  | Readonly<{ kind: "assaultGeneralDown"; campId: string }>
   | Readonly<{ kind: "sidepath" }>
   | Readonly<{ kind: "deathLesson"; lessonId: DeathLessonId }>
   | Readonly<{ kind: "weapon"; weapon: WeaponId }>
@@ -356,7 +357,7 @@ export type World = Readonly<{
   assaultEnabled: boolean;
   assaultState: Readonly<{
     engaged: string | null;
-    camps: Readonly<Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean }>>;
+    camps: Readonly<Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean; generalDead: boolean }>>;
     order: string;
     focus: string | null;
     allies: readonly { id: string; name: string; hp: number; maxHp: number; x: number; z: number; down: number }[];
@@ -792,7 +793,8 @@ export function createWorld(
     fullEnabled,
     warEnabled,
     assaultEnabled,
-    assault: {} as Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean }>,
+    assault: {} as Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean; generalDead: boolean }>,
+    generalGuard: {} as Record<string, boolean>,
     assaultOrder: "follow" as string,
     assaultFocus: null as string | null,
     alliesSpawned: false,
@@ -1121,6 +1123,19 @@ export function createWorld(
           a.home = { x, z };
           enemies.push(a);
         });
+        // 阶段 D：每处未清据点驻一名「将军」（180 血、高伤，红光横斩 + 半血召亲卫）。
+        for (const camp of camps) {
+          if (camp.cleared) continue;
+          const spec: EnemySpec = { kind: "saber-bandit", dx: 0.5, dz: 2.6, hp: 180 };
+          const pt = spawnPoint(camp, spec, outpost);
+          const gen = makeFighter({
+            id: `${camp.id}-g0`, kind: "saber-bandit", name: "将军", team: "bandit",
+            x: pt.x, z: pt.z, y: pt.y, weapon: "sword", hp: 180,
+            damageScale: state.fullEnabled ? 0.5 : 0.4, aggro: camp.radius + 12, leash: camp.radius + 4,
+          });
+          gen.home = { x: camp.x, z: camp.z };
+          enemies.push(gen);
+        }
       }
       const fighters: Fighter[] = [player, ...enemies, ...(state.training ? [state.training] : [])];
       const feedback = (text: string, gap = 2.4) => {
@@ -1369,6 +1384,29 @@ export function createWorld(
           continue;
         }
         stepFighter(enemy, fighters, terrain, dt, combat);
+        // 阶段 D 将军技能：半血召 2 名亲卫；每两刀一次红光横斩（可翻滚不可格挡）。
+        if (enemy.id.endsWith("-g0") && enemy.team === "bandit") {
+          const cid = enemy.id.slice(0, -3);
+          if (enemy.hp <= 90 && !state.generalGuard[cid]) {
+            state.generalGuard[cid] = true;
+            for (let g = 0; g < 2; g++) {
+              const gx = enemy.body.x + (g === 0 ? 1.3 : -1.3);
+              const gz = enemy.body.z + 1.2;
+              const guard = makeFighter({
+                id: `${cid}-g${g + 1}`, kind: g === 0 ? "shield-bandit" : "saber-bandit", name: "亲卫",
+                team: "bandit", x: gx, z: gz, y: heightAt(gx, gz), weapon: "sword", hp: 70,
+                damageScale: state.fullEnabled ? 0.42 : 0.34, aggro: 30, leash: 20,
+              });
+              guard.home = { x: enemy.body.x, z: enemy.body.z };
+              enemies.push(guard);
+            }
+          }
+          if (enemy.phase === "idle" && enemy.cooldown <= 0 && enemy.stagger <= 0) {
+            const dxp = player.body.x - enemy.body.x;
+            const dzp = player.body.z - enemy.body.z;
+            if (Math.hypot(dxp, dzp) < 4.2 && enemy.attackSeq % 2 === 0) startAttack(enemy, Math.atan2(dxp, dzp), "red");
+          }
+        }
         // 潜行中寨门守军不追不看；被看见/打出声响后 engaged 置位，立刻恢复追击。
         const skipAI = state.siegeEnabled && state.stealthHidden && enemy.id.startsWith("stockade-");
         if (!skipAI) {
@@ -1485,8 +1523,16 @@ export function createWorld(
         let alive = 0;
         for (const e of enemies) if (!e.dead && e.id.startsWith(prefix)) alive++;
         let rec = state.assault[camp.id];
-        if (!rec) rec = state.assault[camp.id] = { initial: alive, rallied: false, routed: false, morale: 100, ambush: null, ambushDone: false };
+        if (!rec) rec = state.assault[camp.id] = { initial: alive, rallied: false, routed: false, morale: 100, ambush: null, ambushDone: false, generalDead: false };
         if (rec.initial < 1) rec.initial = alive;
+        // 阶段 D：斩杀将军 → 本段士气 −45，并立即评估是否溃退。
+        if (!rec.generalDead) {
+          const gen = enemies.find((e) => e.id === camp.id + "-g0");
+          if (gen && gen.dead) {
+            rec.generalDead = true;
+            events.push({ kind: "assaultGeneralDown", campId: camp.id });
+          }
+        }
         // —— 阶段 B：首次接敌按寨名确定性抽一类变局（不消费随机数、不靠 Math.random） ——
         if (!rec.ambushDone && alive > 0 && alive === rec.initial) {
           rec.ambushDone = true;
@@ -1515,7 +1561,7 @@ export function createWorld(
           alive += amb.length;
           events.push({ kind: "assaultAmbush", campId: camp.id, variant, count: amb.length });
         }
-        rec.morale = alive <= 0 ? 0 : Math.round((alive / Math.max(1, rec.initial)) * 100);
+        rec.morale = alive <= 0 ? 0 : Math.max(0, Math.round((alive / Math.max(1, rec.initial)) * 100) - (rec.generalDead ? 45 : 0));
         // 向下取整：小据点（3 人）要掉到 1 人才算跌破四成，避免刚接敌就触发回扑。
         const line = Math.max(1, Math.floor(rec.initial * 0.4));
         if (alive > 0 && !rec.rallied && !rec.routed && alive <= line) {
@@ -1537,7 +1583,7 @@ export function createWorld(
           rec.initial = alive + spawns.length;
           rec.morale = 100;
           events.push({ kind: "assaultRally", campId: camp.id, count: spawns.length });
-        } else if (alive > 0 && rec.rallied && !rec.routed && alive <= line) {
+        } else if (alive > 0 && !rec.routed && ((rec.rallied && alive <= line) || (rec.generalDead && rec.morale <= 20))) {
           for (const e of enemies) {
             if (!e.dead && e.id.startsWith(prefix)) { e.aggro = 0.01; e.leash = 0.01; e.giveUp = 0; }
           }
@@ -1883,6 +1929,7 @@ export function createWorld(
       state.assault = {};
       state.alliesSpawned = false;
       state.allyDown = {};
+      state.generalGuard = {};
       for (let i = enemies.length - 1; i >= 0; i--) {
         if (enemies[i].team === "player" && enemies[i].id.startsWith("ally-")) enemies.splice(i, 1);
       }

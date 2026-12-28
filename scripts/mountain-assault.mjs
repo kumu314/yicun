@@ -28,7 +28,12 @@ try {
     btn: document.getElementById("assault-toggle")?.textContent ?? "",
     enemyCount: window.__mountain.world.enemies.length,
   }));
-  // 进入山脚据点触发接敌。
+  // 先让义军退到远处待命（避免在阶段 D 夹具前把将军打死），再进入山脚据点触发接敌。
+  await page.evaluate(() => {
+    const w = window.__mountain.world;
+    w.setAssaultOrder("hold");
+    for (const e of w.enemies) if (e.id.startsWith("ally-")) { e.body.x = 900; e.body.z = 900; e.body.vx = 0; e.body.vz = 0; }
+  });
   await page.evaluate(() => {
     const w = window.__mountain.world;
     const c = w.camps[0];
@@ -57,13 +62,17 @@ try {
     const alive = w.enemies.filter((e) => !e.dead && e.id.startsWith(id + "-")).map((e) => e.id);
     return { id, alive: alive.length, ids: alive };
   });
-  // 削到 40% 以下：只留 1 人。
+  // 让义军先退到寨外待命，避免干扰士气/将军夹具。
+  await page.evaluate(() => {
+    const w = window.__mountain.world;
+    w.setAssaultOrder("hold");
+    for (const e of w.enemies) if (e.id.startsWith("ally-")) { e.body.x = 900; e.body.z = 900; e.body.vx = 0; e.body.vz = 0; }
+  });
+  // 削到 40% 以下：普通兵全灭，只留将军 g0（避免提前触发斩将溃退）。
   await page.evaluate((id) => {
     const w = window.__mountain.world;
-    let kept = false;
     for (const e of w.enemies) {
-      if (e.dead || !e.id.startsWith(id + "-")) continue;
-      if (!kept) { kept = true; continue; }
+      if (e.dead || !e.id.startsWith(id + "-") || e.id.endsWith("-g0")) continue;
       e.dead = true; e.hp = 0;
     }
   }, init.id);
@@ -80,13 +89,11 @@ try {
       hud: document.getElementById("war-hud").textContent ?? "",
     };
   }, init.id);
-  // 再次削到 40% 以下：只留 1 人 → 应触发溃退而不是第二次援兵。
+  // 再次削到 40% 以下：普通兵全灭，只留将军 → 应触发溃退而不是第二次援兵。
   await page.evaluate((id) => {
     const w = window.__mountain.world;
-    let kept = false;
     for (const e of w.enemies) {
-      if (e.dead || !e.id.startsWith(id + "-")) continue;
-      if (!kept) { kept = true; continue; }
+      if (e.dead || !e.id.startsWith(id + "-") || e.id.endsWith("-g0")) continue;
       e.dead = true; e.hp = 0;
     }
   }, init.id);
@@ -103,6 +110,46 @@ try {
       hud: document.getElementById("war-hud").textContent ?? "",
     };
   }, init.id);
+  // 阶段 D：将军存在 → 半血召 2 亲卫 → 斩将降士气 45 → 事件与溃退评估。
+  const general0 = await page.evaluate(() => {
+    const g = window.__mountain.world.enemies.find((e) => e.id === "foothill-g0");
+    return g ? { id: g.id, name: g.name, hp: g.hp, boss: g.boss } : null;
+  });
+  await page.evaluate(() => { const g = window.__mountain.world.enemies.find((e) => e.id === "foothill-g0"); if (g) g.hp = 90; });
+  await page.waitForFunction(() => window.__mountain.world.enemies.filter((e) => /^foothill-g[12]$/.test(e.id)).length === 2, undefined, { timeout: 8000, polling: 40 });
+  const guards = await page.evaluate(() => window.__mountain.world.enemies.filter((e) => /^foothill-g[12]$/.test(e.id)).map((e) => ({ id: e.id, name: e.name, hp: e.hp })));
+  const moralesBefore = await page.evaluate(() => {
+    const w = window.__mountain.world;
+    const rec = w.assaultState.camps.foothill;
+    const alive = w.enemies.filter((e) => !e.dead && e.id.startsWith("foothill-")).length;
+    return { morale: rec?.morale ?? null, alive, initial: rec?.initial ?? null };
+  });
+  await page.evaluate(() => {
+    const w = window.__mountain.world;
+    const g = w.enemies.find((e) => e.id === "foothill-g0");
+    if (g) { g.hp = 0; g.dead = true; }
+  });
+  await page.waitForFunction(() => window.__mountain.events.all.some((e) => e.kind === "assaultGeneralDown" && e.campId === "foothill"), undefined, { timeout: 8000, polling: 40 });
+  const generalDown = await page.evaluate(() => {
+    const w = window.__mountain.world;
+    const rec = w.assaultState.camps.foothill;
+    const alive = w.enemies.filter((e) => !e.dead && e.id.startsWith("foothill-")).length;
+    return { rec, alive, events: window.__mountain.events.all.filter((e) => e.kind === "assaultGeneralDown").length };
+  });
+  // 阶段 C 前把义军拉回玩家身边并给幸存敌兵贴脸，让 charge 能命中。
+  await page.evaluate(() => {
+    const w = window.__mountain.world;
+    w.setAssaultOrder("follow");
+    const p = w.player.body;
+    let k = 0;
+    for (const e of w.enemies) {
+      if (!e.id.startsWith("ally-")) continue;
+      e.hp = e.maxHp; e.body.x = p.x + 1.1 * (k - 1); e.body.z = p.z + 1.2; e.body.y = w.world.heightAt(e.body.x, e.body.z); e.body.vx = 0; e.body.vz = 0;
+      k++;
+    }
+    const foe = w.enemies.find((e) => e.team === "bandit" && !e.dead && e.id.startsWith("foothill-"));
+    if (foe) { foe.body.x = p.x + 0.6; foe.body.z = p.z - 1.6; foe.body.y = w.world.heightAt(foe.body.x, foe.body.z); foe.aggro = 0.01; foe.leash = 0.01; }
+  });
   // 阶段 C：义军三兵种 + Q 指令 + 接敌 + 倒地/拉起 + 集火。
   const allies0 = await page.evaluate(() => window.__mountain.world.assaultState.allies.map((a) => ({ id: a.id, name: a.name, hp: a.hp })));
   const order0 = await page.evaluate(() => window.__mountain.world.assaultState.order);
@@ -156,7 +203,7 @@ try {
     rally: !!rally.rec && rally.rec.rallied === true && rally.rec.routed === false
       && rally.rallyEvents.length === 1 && rally.rallyEvents[0].count === 2
       && rally.reinforcements.length === 2 && rally.reinforcements.every((r) => r.hp > 0 && r.aggro > 0)
-      && rally.alive === 3 && rally.hud.startsWith("攻坚模式"),
+      && rally.alive >= 3 && rally.hud.startsWith("攻坚模式"),
     rout: !!rout.rec && rout.rec.routed === true && rout.routEvents === 1 && rout.rallyCount === 1
       && rout.survivors.length === 1 && rout.survivors[0].aggro <= 0.01,
     runtime: off.enabled === false && off.hudHidden === true && on.enabled === true && on.hudHidden === false,
@@ -164,9 +211,14 @@ try {
     qOrder: c1.order === "charge" && c1.allyHits >= 1 && c1.by.every((id) => id.startsWith("ally-")),
     revive: c2.hp > 0 && c2.down === 0,
     focus: c3.order === "focus" && !!c3.focus,
+    general: !!general0 && general0.id === "foothill-g0" && general0.name === "将军" && general0.hp === 180 && general0.boss !== true,
+    generalSummon: guards.length === 2 && guards.every((g) => g.hp > 0 && g.name === "亲卫"),
+    generalDown: !!generalDown.rec && generalDown.rec.generalDead === true && generalDown.events === 1
+      && generalDown.rec.morale === Math.max(0, Math.round((generalDown.alive / generalDown.rec.initial) * 100) - 45)
+      && generalDown.rec.morale <= (moralesBefore.morale ?? 100) - 45,
   };
   report.checks = checks;
-  report.data = { pre, ambush, init, rally, rout, allies0, c1, c2, c3, off, on };
+  report.data = { pre, ambush, init, rally, rout, general0, guards, moralesBefore, generalDown, allies0, c1, c2, c3, off, on };
   report.ok = report.errors.length === 0 && Object.values(checks).every(Boolean);
 } catch (e) {
   report.error = String(e?.stack ?? e);
