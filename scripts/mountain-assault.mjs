@@ -37,6 +37,20 @@ try {
     window.__mountain.events.clear();
   });
   await page.waitForFunction(() => window.__mountain.world.assaultState.engaged !== null, undefined, { timeout: 8000, polling: 40 });
+  // 阶段 B：首次接敌应抽出一类变局（夹击/林中伏兵/工兵队）并生成对应伏兵。
+  await page.waitForFunction(() => window.__mountain.events.all.some((e) => e.kind === "assaultAmbush"), undefined, { timeout: 8000, polling: 40 });
+  const ambush = await page.evaluate(() => {
+    const w = window.__mountain.world;
+    const m = window.__mountain;
+    const id = w.assaultState.engaged;
+    const ev = m.events.all.find((e) => e.kind === "assaultAmbush");
+    return {
+      ev,
+      events: m.events.all.filter((e) => e.kind === "assaultAmbush").map((e) => ({ campId: e.campId, variant: e.variant, count: e.count })),
+      rec: w.assaultState.camps[id]?.ambush ?? null,
+      spawned: w.enemies.filter((e) => e.id.startsWith(id + "-a")).map((e) => ({ id: e.id, kind: e.kind, hp: e.hp })),
+    };
+  });
   const init = await page.evaluate(() => {
     const w = window.__mountain.world;
     const id = w.assaultState.engaged;
@@ -96,9 +110,14 @@ try {
   await page.evaluate(() => window.__mountain.flags.set("assault", true));
   const on = await page.evaluate(() => ({ enabled: window.__mountain.world.assaultEnabled, hudHidden: document.getElementById("war-hud").hidden }));
   await ctx.close();
+  const wantCount = ambush.ev?.variant === "engineer" ? 1 : 2;
   const checks = {
     boot: pre.flags.assault === true && pre.flags.full === true && pre.assault === true && pre.btn.includes("开"),
     engaged: init.id === "foothill" && init.alive >= 1,
+    ambush: ["pincer", "forest", "engineer"].includes(ambush.ev?.variant)
+      && ambush.ev?.campId === "foothill" && ambush.ev?.count === wantCount
+      && ambush.rec === ambush.ev?.variant && ambush.events.length === 1
+      && ambush.spawned.length === wantCount && ambush.spawned.every((s) => s.hp > 0),
     rally: !!rally.rec && rally.rec.rallied === true && rally.rec.routed === false
       && rally.rallyEvents.length === 1 && rally.rallyEvents[0].count === 2
       && rally.reinforcements.length === 2 && rally.reinforcements.every((r) => r.hp > 0 && r.aggro > 0)
@@ -108,7 +127,7 @@ try {
     runtime: off.enabled === false && off.hudHidden === true && on.enabled === true && on.hudHidden === false,
   };
   report.checks = checks;
-  report.data = { pre, init, rally, rout, off, on };
+  report.data = { pre, ambush, init, rally, rout, off, on };
   report.ok = report.errors.length === 0 && Object.values(checks).every(Boolean);
 } catch (e) {
   report.error = String(e?.stack ?? e);

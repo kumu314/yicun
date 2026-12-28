@@ -286,6 +286,7 @@ export type WorldEvent =
   | Readonly<{ kind: "reinforce"; campId: string; count: number }>
   | Readonly<{ kind: "assaultRally"; campId: string; count: number }>
   | Readonly<{ kind: "assaultRout"; campId: string }>
+  | Readonly<{ kind: "assaultAmbush"; campId: string; variant: string; count: number }>
   | Readonly<{ kind: "sidepath" }>
   | Readonly<{ kind: "deathLesson"; lessonId: DeathLessonId }>
   | Readonly<{ kind: "weapon"; weapon: WeaponId }>
@@ -353,7 +354,7 @@ export type World = Readonly<{
   warEnabled: boolean;
   /** assault：攻坚模式——据点守军士气、一次援兵回扑后回头反打、再次跌破则溃退。 */
   assaultEnabled: boolean;
-  assaultState: Readonly<{ engaged: string | null; camps: Readonly<Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number }>> }>;
+  assaultState: Readonly<{ engaged: string | null; camps: Readonly<Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean }>> }>;
   /** 已展示/学过的 id（取档恢复；Wave 1 恒为空）。 */
   learned: readonly string[];
   /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
@@ -780,7 +781,7 @@ export function createWorld(
     fullEnabled,
     warEnabled,
     assaultEnabled,
-    assault: {} as Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number }>,
+    assault: {} as Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean }>,
     learned: uniqueStrings(save?.learned ?? []),
     quiver: quiverCap,
     shrineInside: new Set<string>(),
@@ -1367,10 +1368,39 @@ export function createWorld(
         let alive = 0;
         for (const e of enemies) if (!e.dead && e.id.startsWith(prefix)) alive++;
         let rec = state.assault[camp.id];
-        if (!rec) rec = state.assault[camp.id] = { initial: alive, rallied: false, routed: false, morale: 100 };
+        if (!rec) rec = state.assault[camp.id] = { initial: alive, rallied: false, routed: false, morale: 100, ambush: null, ambushDone: false };
         if (rec.initial < 1) rec.initial = alive;
+        // —— 阶段 B：首次接敌按寨名确定性抽一类变局（不消费随机数、不靠 Math.random） ——
+        if (!rec.ambushDone && alive > 0 && alive === rec.initial) {
+          rec.ambushDone = true;
+          const variants = ["pincer", "forest", "engineer"] as const;
+          let h = 0;
+          for (let i = 0; i < camp.id.length; i++) h = (h * 31 + camp.id.charCodeAt(i)) >>> 0;
+          const variant = variants[h % 3];
+          rec.ambush = variant;
+          const amb: EnemySpec[] =
+            variant === "pincer"
+              ? [{ kind: "saber-bandit", dx: camp.radius + 1, dz: 1, hp: 100 }, { kind: "saber-bandit", dx: -(camp.radius + 1), dz: 1, hp: 100 }]
+              : variant === "forest"
+                ? [{ kind: "swift-bandit", dx: -2, dz: -(camp.radius + 1), hp: 80 }, { kind: "swift-bandit", dx: 2, dz: -(camp.radius + 1), hp: 80 }]
+                : [{ kind: "archer", dx: 0, dz: -(camp.radius + 8), hp: 70 }];
+          for (let k = 0; k < amb.length; k++) {
+            const pt = spawnPoint(camp, amb[k], outpost);
+            const foe = makeFighter({
+              id: `${camp.id}-a${k}`, kind: amb[k].kind, name: enemyName(amb[k]), team: "bandit",
+              x: pt.x, z: pt.z, y: pt.y, weapon: weaponOf(amb[k].kind), hp: amb[k].hp ?? 100,
+              damageScale: state.fullEnabled ? 0.42 : 0.34, aggro: camp.radius + 16, leash: camp.radius + 6,
+            });
+            foe.home = { x: camp.x, z: camp.z };
+            enemies.push(foe);
+          }
+          rec.initial += amb.length;
+          alive += amb.length;
+          events.push({ kind: "assaultAmbush", campId: camp.id, variant, count: amb.length });
+        }
         rec.morale = alive <= 0 ? 0 : Math.round((alive / Math.max(1, rec.initial)) * 100);
-        const line = Math.max(1, Math.ceil(rec.initial * 0.4));
+        // 向下取整：小据点（3 人）要掉到 1 人才算跌破四成，避免刚接敌就触发回扑。
+        const line = Math.max(1, Math.floor(rec.initial * 0.4));
         if (alive > 0 && !rec.rallied && !rec.routed && alive <= line) {
           const spawns: EnemySpec[] = [
             { kind: "saber-bandit", dx: camp.radius * 0.9, dz: -3, hp: 100 },
