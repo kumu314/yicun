@@ -160,6 +160,19 @@ warToggle.addEventListener("click", () => {
 });
 syncWarUi();
 
+const assaultToggle = el<HTMLButtonElement>("assault-toggle");
+function syncAssaultUi() {
+  assaultToggle.textContent = flags.assault ? "攻坚模式：开" : "攻坚模式：关";
+  assaultToggle.setAttribute("aria-pressed", String(flags.assault));
+}
+assaultToggle.addEventListener("click", () => {
+  const next = !flags.assault;
+  flags.assault = next;
+  if (world) world.setAssaultEnabled(next);
+  syncAssaultUi();
+});
+syncAssaultUi();
+
 function syncLessonsUi() {
   lessonsToggle.hidden = !flags.learning;
   lessonsToggle.textContent = lessonsEnabled ? "复盘提示：开" : "复盘提示：关";
@@ -1054,16 +1067,21 @@ function updateHud(dt: number) {
   syncSlopeMark();
   const clearedCount = world.camps.filter((c) => c.cleared).length;
   clearedEl.textContent = `${clearedCount} / ${world.camps.length}`;
-  // 战争模式战况条：全山守军存活数与已破据点。
+  // 战争 / 攻坚模式战况条：敌军存活、士气、已破据点。
   if (warHud) {
-    const showWar = world.warEnabled;
+    const showWar = world.warEnabled || world.assaultEnabled;
     if (warHud.hidden === showWar) {
       warHud.hidden = !showWar;
       warHud.classList.toggle("show", showWar);
     }
     if (showWar) {
       const alive = world.enemies.filter((e) => !e.dead).length;
-      const text = `战争模式 · 敌军 ${alive} · 已破 ${clearedCount}/${world.camps.length}`;
+      let text = `战争模式 · 敌军 ${alive} · 已破 ${clearedCount}/${world.camps.length}`;
+      if (world.assaultEnabled) {
+        const st = world.assaultState;
+        const morale = st.engaged ? (st.camps[st.engaged]?.morale ?? 100) : 100;
+        text = `攻坚模式 · 敌军 ${alive} · 士气 ${morale}% · 已破 ${clearedCount}/${world.camps.length}`;
+      }
       if (warHud.textContent !== text) warHud.textContent = text;
     }
   }
@@ -1183,6 +1201,7 @@ async function boot() {
   world.setSlopeEnabled(flags.slope);
   world.setFullEnabled(flags.full);
   world.setWarEnabled(flags.war);
+  world.setAssaultEnabled(flags.assault);
   syncSecretsUi();
   syncLessonsUi();
   applyEasy();
@@ -1327,6 +1346,7 @@ Object.assign(window, {
           world.setSlopeEnabled(flags.slope);
           world.setFullEnabled(flags.full);
           world.setWarEnabled(flags.war);
+          world.setAssaultEnabled(flags.assault);
           syncWeaponSlots();
         }
         renderer?.setWeatherEnabled(flags.weather);

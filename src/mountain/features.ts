@@ -19,21 +19,21 @@
 //   tempo：读枪·滑步；learning：死亡余韵复盘；slope：T2 坡地失衡；
 //   full：v2 战斗重制（武器独有动词、敌人压力、玩家受击断招）。
 
-export type FeatureName = "full" | "secrets" | "enemies" | "weather" | "siege" | "tempo" | "learning" | "slope" | "war";
+export type FeatureName = "full" | "secrets" | "enemies" | "weather" | "siege" | "tempo" | "learning" | "slope" | "war" | "assault";
 export type FeatureFlags = Record<FeatureName, boolean>;
 
 const GAMEPLAY: readonly FeatureName[] = ["secrets", "enemies", "weather", "siege", "tempo", "learning", "slope"];
 
 function allOff(): FeatureFlags {
-  return { full: false, secrets: false, enemies: false, weather: false, siege: false, tempo: false, learning: false, slope: false, war: false };
+  return { full: false, secrets: false, enemies: false, weather: false, siege: false, tempo: false, learning: false, slope: false, war: false, assault: false };
 }
 
 function allOn(): FeatureFlags {
   // war 是独立模式（?war=1 或开始页开关），不随 full 自动打开。
-  return { full: true, secrets: true, enemies: true, weather: true, siege: true, tempo: true, learning: true, slope: true, war: false };
+  return { full: true, secrets: true, enemies: true, weather: true, siege: true, tempo: true, learning: true, slope: true, war: false, assault: false };
 }
 
-const EXPLICIT_KEYS = ["classic", "full", "flags", "wp5", "wp6", "wp7", "wp3", "wp4", "tempo", "lessons", "slope", "war"] as const;
+const EXPLICIT_KEYS = ["classic", "full", "flags", "wp5", "wp6", "wp7", "wp3", "wp4", "tempo", "lessons", "slope", "war", "assault"] as const;
 
 function fromUrl(): FeatureFlags {
   // 逻辑测试/Node 无 location：保持全关，既有确定性测试不受影响。
@@ -70,6 +70,12 @@ function fromUrl(): FeatureFlags {
       // 战争模式默认带着完整版一起开（除非显式只选了别的子开关）。
       if (!out.full && !out.secrets && !out.enemies && !out.weather && !out.siege && !out.tempo && !out.learning && !out.slope) {
         out = { ...allOn(), war: true };
+      }
+    }
+    if (q.get("assault") === "1") {
+      out.assault = true;
+      if (!out.full && !out.secrets && !out.enemies && !out.weather && !out.siege && !out.tempo && !out.learning && !out.slope) {
+        out = { ...allOn(), assault: true };
       }
     }
   } catch {

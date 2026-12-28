@@ -284,6 +284,8 @@ export type WorldEvent =
   | Readonly<{ kind: "gate"; campId: "stockade"; reason: GateReason }>
   | Readonly<{ kind: "bar"; campId: "stockade"; hp: number; maxHp: number }>
   | Readonly<{ kind: "reinforce"; campId: string; count: number }>
+  | Readonly<{ kind: "assaultRally"; campId: string; count: number }>
+  | Readonly<{ kind: "assaultRout"; campId: string }>
   | Readonly<{ kind: "sidepath" }>
   | Readonly<{ kind: "deathLesson"; lessonId: DeathLessonId }>
   | Readonly<{ kind: "weapon"; weapon: WeaponId }>
@@ -349,6 +351,9 @@ export type World = Readonly<{
   fullEnabled: boolean;
   /** war：战争模式——六寨按战时编制增派守军（每寨 +4 人混编），全山成为会战战场。 */
   warEnabled: boolean;
+  /** assault：攻坚模式——据点守军士气、一次援兵回扑后回头反打、再次跌破则溃退。 */
+  assaultEnabled: boolean;
+  assaultState: Readonly<{ engaged: string | null; camps: Readonly<Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number }>> }>;
   /** 已展示/学过的 id（取档恢复；Wave 1 恒为空）。 */
   learned: readonly string[];
   /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
@@ -362,6 +367,7 @@ export type World = Readonly<{
   setSlopeEnabled(on: boolean): void;
   setFullEnabled(on: boolean): void;
   setWarEnabled(on: boolean): void;
+  setAssaultEnabled(on: boolean): void;
   /** 玩家箭袋：当前可发箭数与上限（神龛「箭袋」升级抬高上限）。 */
   quiver: Readonly<{ count: number; cap: number }>;
   update(dt: number, control: Control): WorldEvent[];
@@ -595,6 +601,7 @@ export function createWorld(
   slopeEnabled: boolean = flags.slope,
   fullEnabled: boolean = flags.full,
   warEnabled: boolean = flags.war,
+  assaultEnabled: boolean = flags.assault,
 ): World {
   const camps: Camp[] = CAMPS.map((camp) => ({
     ...camp,
@@ -772,6 +779,8 @@ export function createWorld(
     slopeEnabled,
     fullEnabled,
     warEnabled,
+    assaultEnabled,
+    assault: {} as Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number }>,
     learned: uniqueStrings(save?.learned ?? []),
     quiver: quiverCap,
     shrineInside: new Set<string>(),
@@ -982,6 +991,12 @@ export function createWorld(
     },
     get warEnabled() {
       return state.warEnabled;
+    },
+    get assaultEnabled() {
+      return state.assaultEnabled;
+    },
+    get assaultState() {
+      return { engaged: state.engaged?.id ?? null, camps: state.assault };
     },
     get fullEnabled() {
       return state.fullEnabled;
@@ -1345,6 +1360,45 @@ export function createWorld(
       }
       for (const event of combat) events.push(event);
 
+      // —— 攻坚模式：士气 / 一次援兵回扑 / 溃退（每寨只回扑一次，不循环） ——
+      if (state.assaultEnabled && state.engaged) {
+        const camp = state.engaged;
+        const prefix = camp.id + "-";
+        let alive = 0;
+        for (const e of enemies) if (!e.dead && e.id.startsWith(prefix)) alive++;
+        let rec = state.assault[camp.id];
+        if (!rec) rec = state.assault[camp.id] = { initial: alive, rallied: false, routed: false, morale: 100 };
+        if (rec.initial < 1) rec.initial = alive;
+        rec.morale = alive <= 0 ? 0 : Math.round((alive / Math.max(1, rec.initial)) * 100);
+        const line = Math.max(1, Math.ceil(rec.initial * 0.4));
+        if (alive > 0 && !rec.rallied && !rec.routed && alive <= line) {
+          const spawns: EnemySpec[] = [
+            { kind: "saber-bandit", dx: camp.radius * 0.9, dz: -3, hp: 100 },
+            { kind: "archer", dx: -camp.radius * 0.9, dz: -3, hp: 80 },
+          ];
+          for (let k = 0; k < spawns.length; k++) {
+            const pt = spawnPoint(camp, spawns[k], outpost);
+            const foe = makeFighter({
+              id: `${camp.id}-r${k}`, kind: spawns[k].kind, name: enemyName(spawns[k]), team: "bandit",
+              x: pt.x, z: pt.z, y: pt.y, weapon: weaponOf(spawns[k].kind), hp: spawns[k].hp ?? 100,
+              damageScale: state.fullEnabled ? 0.42 : 0.34, aggro: camp.radius + 14, leash: camp.radius + 4,
+            });
+            foe.home = { x: camp.x, z: camp.z };
+            enemies.push(foe);
+          }
+          rec.rallied = true;
+          rec.initial = alive + spawns.length;
+          rec.morale = 100;
+          events.push({ kind: "assaultRally", campId: camp.id, count: spawns.length });
+        } else if (alive > 0 && rec.rallied && !rec.routed && alive <= line) {
+          for (const e of enemies) {
+            if (!e.dead && e.id.startsWith(prefix)) { e.aggro = 0.01; e.leash = 0.01; e.giveUp = 0; }
+          }
+          rec.routed = true;
+          events.push({ kind: "assaultRout", campId: camp.id });
+        }
+      }
+
       // —— WP3 寨门：门闩近战（面朝寨门、兵器够得着才砍得到；轻击 20 / 重击 45） ——
       if (state.siegeEnabled && !gate.open && !gate.barBroken) {
         for (const event of combat) {
@@ -1671,6 +1725,17 @@ export function createWorld(
       state.warEnabled = on;
       resetDirector(director);
       fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, on);
+      state.arrows.length = 0;
+      state.engaged = null;
+      state.flee.clear();
+      state.ringerChannel = 0;
+    },
+    setAssaultEnabled(on) {
+      if (state.assaultEnabled === on) return;
+      state.assaultEnabled = on;
+      state.assault = {};
+      resetDirector(director);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, state.warEnabled);
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
