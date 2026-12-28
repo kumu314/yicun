@@ -68,6 +68,7 @@ const quiverRow = el("quiver-row");
 const quiverBar = el<HTMLMeterElement>("quiver-bar");
 const quiverText = el("quiver-text");
 const lockHint = el("lock-hint");
+const warHud = el<HTMLDivElement>("war-hud");
 function syncLockHint() {
   if (!lockHint) return;
   const locked = document.pointerLockElement === canvas;
@@ -145,6 +146,19 @@ easyToggle.addEventListener("click", () => {
   try { localStorage.setItem(EASY_KEY, easyEnabled ? "1" : "0"); } catch {}
   applyEasy();
 });
+
+const warToggle = el<HTMLButtonElement>("war-toggle");
+function syncWarUi() {
+  warToggle.textContent = flags.war ? "战争模式：开" : "战争模式：关";
+  warToggle.setAttribute("aria-pressed", String(flags.war));
+}
+warToggle.addEventListener("click", () => {
+  const next = !flags.war;
+  flags.war = next;
+  if (world) world.setWarEnabled(next);
+  syncWarUi();
+});
+syncWarUi();
 
 function syncLessonsUi() {
   lessonsToggle.hidden = !flags.learning;
@@ -1038,7 +1052,21 @@ function updateHud(dt: number) {
   altitudeEl.textContent = `${Math.round(player.body.y)} m`;
   regionEl.textContent = regionName(player.body.x, player.body.z);
   syncSlopeMark();
-  clearedEl.textContent = `${world.camps.filter((c) => c.cleared).length} / ${world.camps.length}`;
+  const clearedCount = world.camps.filter((c) => c.cleared).length;
+  clearedEl.textContent = `${clearedCount} / ${world.camps.length}`;
+  // 战争模式战况条：全山守军存活数与已破据点。
+  if (warHud) {
+    const showWar = world.warEnabled;
+    if (warHud.hidden === showWar) {
+      warHud.hidden = !showWar;
+      warHud.classList.toggle("show", showWar);
+    }
+    if (showWar) {
+      const alive = world.enemies.filter((e) => !e.dead).length;
+      const text = `战争模式 · 敌军 ${alive} · 已破 ${clearedCount}/${world.camps.length}`;
+      if (warHud.textContent !== text) warHud.textContent = text;
+    }
+  }
   if (toastTimer > 0) {
     toastTimer -= dt;
     if (toastTimer <= 0) toastEl.classList.remove("show");
@@ -1154,6 +1182,7 @@ async function boot() {
   world.setLearningEnabled(flags.learning);
   world.setSlopeEnabled(flags.slope);
   world.setFullEnabled(flags.full);
+  world.setWarEnabled(flags.war);
   syncSecretsUi();
   syncLessonsUi();
   applyEasy();
@@ -1297,6 +1326,7 @@ Object.assign(window, {
           world.setLearningEnabled(flags.learning);
           world.setSlopeEnabled(flags.slope);
           world.setFullEnabled(flags.full);
+          world.setWarEnabled(flags.war);
           syncWeaponSlots();
         }
         renderer?.setWeatherEnabled(flags.weather);

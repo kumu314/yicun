@@ -19,20 +19,21 @@
 //   tempo：读枪·滑步；learning：死亡余韵复盘；slope：T2 坡地失衡；
 //   full：v2 战斗重制（武器独有动词、敌人压力、玩家受击断招）。
 
-export type FeatureName = "full" | "secrets" | "enemies" | "weather" | "siege" | "tempo" | "learning" | "slope";
+export type FeatureName = "full" | "secrets" | "enemies" | "weather" | "siege" | "tempo" | "learning" | "slope" | "war";
 export type FeatureFlags = Record<FeatureName, boolean>;
 
 const GAMEPLAY: readonly FeatureName[] = ["secrets", "enemies", "weather", "siege", "tempo", "learning", "slope"];
 
 function allOff(): FeatureFlags {
-  return { full: false, secrets: false, enemies: false, weather: false, siege: false, tempo: false, learning: false, slope: false };
+  return { full: false, secrets: false, enemies: false, weather: false, siege: false, tempo: false, learning: false, slope: false, war: false };
 }
 
 function allOn(): FeatureFlags {
-  return { full: true, secrets: true, enemies: true, weather: true, siege: true, tempo: true, learning: true, slope: true };
+  // war 是独立模式（?war=1 或开始页开关），不随 full 自动打开。
+  return { full: true, secrets: true, enemies: true, weather: true, siege: true, tempo: true, learning: true, slope: true, war: false };
 }
 
-const EXPLICIT_KEYS = ["classic", "full", "flags", "wp5", "wp6", "wp7", "wp3", "wp4", "tempo", "lessons", "slope"] as const;
+const EXPLICIT_KEYS = ["classic", "full", "flags", "wp5", "wp6", "wp7", "wp3", "wp4", "tempo", "lessons", "slope", "war"] as const;
 
 function fromUrl(): FeatureFlags {
   // 逻辑测试/Node 无 location：保持全关，既有确定性测试不受影响。
@@ -64,6 +65,13 @@ function fromUrl(): FeatureFlags {
     if (q.get("tempo") === "1") out.tempo = true;
     if (q.get("lessons") === "1") out.learning = true;
     if (q.get("slope") === "1") out.slope = true;
+    if (q.get("war") === "1") {
+      out.war = true;
+      // 战争模式默认带着完整版一起开（除非显式只选了别的子开关）。
+      if (!out.full && !out.secrets && !out.enemies && !out.weather && !out.siege && !out.tempo && !out.learning && !out.slope) {
+        out = { ...allOn(), war: true };
+      }
+    }
   } catch {
     // 非法查询串：保持全关（安全回退到旧基线）。
     return allOff();

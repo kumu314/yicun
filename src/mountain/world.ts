@@ -347,6 +347,8 @@ export type World = Readonly<{
   slopeEnabled: boolean;
   /** full：v2 战斗重制（四兵器独有动词、玩家受击断招、敌人收招更短、导演 3 人 / 0.45 s、伤害系数上调）。 */
   fullEnabled: boolean;
+  /** war：战争模式——六寨按战时编制增派守军（每寨 +4 人混编），全山成为会战战场。 */
+  warEnabled: boolean;
   /** 已展示/学过的 id（取档恢复；Wave 1 恒为空）。 */
   learned: readonly string[];
   /** 群战导演只读快照：当前占名额者、上次起手时刻、环位（探针/测试用）。 */
@@ -359,6 +361,7 @@ export type World = Readonly<{
   setLearningEnabled(on: boolean): void;
   setSlopeEnabled(on: boolean): void;
   setFullEnabled(on: boolean): void;
+  setWarEnabled(on: boolean): void;
   /** 玩家箭袋：当前可发箭数与上限（神龛「箭袋」升级抬高上限）。 */
   quiver: Readonly<{ count: number; cap: number }>;
   update(dt: number, control: Control): WorldEvent[];
@@ -469,8 +472,16 @@ const REINFORCE_SPOTS: Readonly<Record<"stockade" | "summit", readonly { dx: num
   ],
 };
 
+/** 战争模式：每处未清据点额外增派的混编守军（四向散开，避免挤在同一点）。 */
+const WAR_SPECS: readonly EnemySpec[] = [
+  { kind: "saber-bandit", dx: -3.4, dz: 2.6, hp: 100 },
+  { kind: "saber-bandit", dx: 3.4, dz: -2.6, hp: 100 },
+  { kind: "spear-guard", dx: 2.8, dz: 3.4, hp: 100 },
+  { kind: "swift-bandit", dx: -2.8, dz: -3.4, hp: 80 },
+];
+
 /** 按据点编组（受 WP6 开关影响）填满敌人列表；createWorld / respawn / 运行时开关共用。 */
-function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, enemiesEnabled: boolean, siegeEnabled = false, v2 = false): void {
+function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, enemiesEnabled: boolean, siegeEnabled = false, v2 = false, war = false): void {
   out.length = 0;
   let seq = 0;
   for (const camp of camps) {
@@ -478,6 +489,8 @@ function fillEnemies(out: Fighter[], camps: readonly Camp[], outpost: Outpost, e
     const specs: EnemySpec[] = [...campEnemies(camp, enemiesEnabled)];
     // WP3：寨门多一名锣手；默认关时编组保持原样。
     if (siegeEnabled && camp.id === "stockade") specs.push(RINGER_SPEC, POSTED_SPEC);
+    // 战争模式：每寨 +4 名混编守军。
+    if (war && enemiesEnabled) specs.push(...WAR_SPECS);
     for (const spec of specs) {
       const posted = spec.kind === "posted-archer";
       const point = posted ? postedArcherPoint(camp) : spawnPoint(camp, spec, outpost);
@@ -581,6 +594,7 @@ export function createWorld(
   learningEnabled: boolean = flags.learning,
   slopeEnabled: boolean = flags.slope,
   fullEnabled: boolean = flags.full,
+  warEnabled: boolean = flags.war,
 ): World {
   const camps: Camp[] = CAMPS.map((camp) => ({
     ...camp,
@@ -683,7 +697,7 @@ export function createWorld(
   player.body.stamina = bonuses.maxStamina;
 
   const enemies: Fighter[] = [];
-  fillEnemies(enemies, camps, outpost, enemiesEnabled, siegeEnabled, fullEnabled);
+  fillEnemies(enemies, camps, outpost, enemiesEnabled, siegeEnabled, fullEnabled, warEnabled);
   // v2：群战导演放宽到 3 人同时进攻、起手间隔 0.45 s；旧版仍是 2 人 / 0.7 s。
   const director: Director = fullEnabled ? createDirector(3, 0.45) : createDirector();
 
@@ -757,6 +771,7 @@ export function createWorld(
     learningEnabled,
     slopeEnabled,
     fullEnabled,
+    warEnabled,
     learned: uniqueStrings(save?.learned ?? []),
     quiver: quiverCap,
     shrineInside: new Set<string>(),
@@ -964,6 +979,9 @@ export function createWorld(
     },
     get slopeEnabled() {
       return state.slopeEnabled;
+    },
+    get warEnabled() {
+      return state.warEnabled;
     },
     get fullEnabled() {
       return state.fullEnabled;
@@ -1577,7 +1595,7 @@ export function createWorld(
       if (state.enemiesEnabled === on) return;
       state.enemiesEnabled = on;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, on, state.siegeEnabled, state.fullEnabled);
+      fillEnemies(enemies, camps, outpost, on, state.siegeEnabled, state.fullEnabled, state.warEnabled);
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
@@ -1600,7 +1618,7 @@ export function createWorld(
         }
       }
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, on, state.fullEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, on, state.fullEnabled, state.warEnabled);
       state.arrows.length = 0;
       state.engaged = null;
     },
@@ -1638,11 +1656,21 @@ export function createWorld(
       director.maxAttackers = on ? 3 : 2;
       director.gap = on ? 0.45 : 0.7;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, on);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, on, state.warEnabled);
       for (const f of [player, ...enemies, ...(state.training ? [state.training] : [])]) {
         f.riposte = 0;
         f.disarmed = 0;
       }
+      state.arrows.length = 0;
+      state.engaged = null;
+      state.flee.clear();
+      state.ringerChannel = 0;
+    },
+    setWarEnabled(on) {
+      if (state.warEnabled === on) return;
+      state.warEnabled = on;
+      resetDirector(director);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, on);
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
@@ -1765,7 +1793,7 @@ export function createWorld(
       player.body = makeBody(x, heightAt(x, z), z, player.maxHp);
       player.body.radius = 0.3;
       // 未清掉的据点全部复原：死亡要有代价，但不能把已清的战果清零。
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, state.warEnabled);
       resetDirector(director);
       state.arrows.length = 0;
       state.engaged = null;

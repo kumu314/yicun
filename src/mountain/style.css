@@ -852,6 +852,26 @@ meter::-moz-meter-bar { background: #a8bfa4; }
   to { transform: translate(var(--x), var(--y)) scale(1.55); opacity: 0; }
 }
 
+/* 战争模式战况条：顶部居中，显示敌军存活与已破据点。 */
+#war-hud {
+  position: fixed;
+  left: 50%;
+  top: 46px;
+  transform: translateX(-50%);
+  padding: 4px 14px;
+  border-radius: 4px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: #ffe1c2;
+  background: rgba(46, 20, 14, 0.62);
+  border: 1px solid rgba(255, 180, 120, 0.35);
+  text-shadow: 0 1px 4px #000;
+  pointer-events: none;
+  z-index: 18;
+  white-space: nowrap;
+}
+#war-hud[hidden] { display: none; }
+
 /* 鼠标未锁定（Esc 释放 / 刚切回页面）时的轻提示：提示可点击画面重新锁定，不拦截操作。 */
 #lock-hint {
   position: fixed;
