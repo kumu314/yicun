@@ -137,10 +137,12 @@ try {
   await page.waitForFunction(() => window.__mountain.world.assaultState.order === "focus", undefined, { timeout: 3000, polling: 30 });
   const c3 = await page.evaluate(() => ({ order: window.__mountain.world.assaultState.order, focus: window.__mountain.world.assaultState.focus }));
   await page.screenshot({ path: `${outDir}/assault-mode.png` });
-  // 运行时关→开。
+  // 运行时关→开（HUD 在下一渲染帧刷新，等一帧再读）。
   await page.evaluate(() => window.__mountain.flags.set("assault", false));
+  await page.waitForFunction(() => document.getElementById("war-hud").hidden === true, undefined, { timeout: 4000, polling: 30 });
   const off = await page.evaluate(() => ({ enabled: window.__mountain.world.assaultEnabled, hudHidden: document.getElementById("war-hud").hidden }));
   await page.evaluate(() => window.__mountain.flags.set("assault", true));
+  await page.waitForFunction(() => document.getElementById("war-hud").hidden === false, undefined, { timeout: 4000, polling: 30 });
   const on = await page.evaluate(() => ({ enabled: window.__mountain.world.assaultEnabled, hudHidden: document.getElementById("war-hud").hidden }));
   await ctx.close();
   const wantCount = ambush.ev?.variant === "engineer" ? 1 : 2;
