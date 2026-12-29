@@ -115,7 +115,7 @@ try {
     const g = window.__mountain.world.enemies.find((e) => e.id === "foothill-g0");
     return g ? { id: g.id, name: g.name, hp: g.hp, boss: g.boss } : null;
   });
-  await page.evaluate(() => { const g = window.__mountain.world.enemies.find((e) => e.id === "foothill-g0"); if (g) g.hp = 90; });
+  await page.evaluate(() => { const g = window.__mountain.world.enemies.find((e) => e.id === "foothill-g0"); if (g) g.hp = 60; });
   await page.waitForFunction(() => window.__mountain.world.enemies.filter((e) => /^foothill-g[12]$/.test(e.id)).length === 2, undefined, { timeout: 8000, polling: 40 });
   const guards = await page.evaluate(() => window.__mountain.world.enemies.filter((e) => /^foothill-g[12]$/.test(e.id)).map((e) => ({ id: e.id, name: e.name, hp: e.hp })));
   const moralesBefore = await page.evaluate(() => {
@@ -243,7 +243,7 @@ try {
     qOrder: c1.order === "charge" && c1.allyHits >= 1 && c1.by.every((id) => id.startsWith("ally-")),
     revive: c2.hp > 0 && c2.down === 0,
     focus: c3.order === "focus" && !!c3.focus,
-    general: !!general0 && general0.id === "foothill-g0" && general0.name === "将军" && general0.hp === 180 && general0.boss !== true,
+    general: !!general0 && general0.id === "foothill-g0" && general0.name === "将军" && general0.hp === 150 && general0.boss !== true,
     generalSummon: guards.length === 2 && guards.every((g) => g.hp > 0 && g.name === "亲卫"),
     generalDown: !!generalDown.rec && generalDown.rec.generalDead === true && generalDown.events === 1
       && generalDown.rec.morale === Math.max(0, Math.round((generalDown.alive / generalDown.rec.initial) * 100) - 45)

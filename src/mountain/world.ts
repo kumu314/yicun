@@ -1133,11 +1133,11 @@ export function createWorld(
         // 阶段 D：每处未清据点驻一名「将军」（180 血、高伤，红光横斩 + 半血召亲卫）。
         for (const camp of camps) {
           if (camp.cleared) continue;
-          const spec: EnemySpec = { kind: "saber-bandit", dx: 0.5, dz: 2.6, hp: 180 };
+          const spec: EnemySpec = { kind: "saber-bandit", dx: 0.5, dz: 2.6, hp: 150 };
           const pt = spawnPoint(camp, spec, outpost);
           const gen = makeFighter({
             id: `${camp.id}-g0`, kind: "saber-bandit", name: "将军", team: "bandit",
-            x: pt.x, z: pt.z, y: pt.y, weapon: "sword", hp: 180,
+            x: pt.x, z: pt.z, y: pt.y, weapon: "sword", hp: 150,
             damageScale: state.fullEnabled ? 0.5 : 0.4, aggro: camp.radius + 12, leash: camp.radius + 4,
           });
           gen.home = { x: camp.x, z: camp.z };
@@ -1394,7 +1394,7 @@ export function createWorld(
         // 阶段 D 将军技能：半血召 2 名亲卫；每两刀一次红光横斩（可翻滚不可格挡）。
         if (enemy.id.endsWith("-g0") && enemy.team === "bandit") {
           const cid = enemy.id.slice(0, -3);
-          if (enemy.hp <= 90 && !state.generalGuard[cid]) {
+          if (enemy.hp <= 60 && !state.generalGuard[cid]) {
             state.generalGuard[cid] = true;
             for (let g = 0; g < 2; g++) {
               const gx = enemy.body.x + (g === 0 ? 1.3 : -1.3);
@@ -1582,7 +1582,7 @@ export function createWorld(
             variant === "pincer"
               ? [{ kind: "saber-bandit", dx: camp.radius + 1, dz: 1, hp: 100 }, { kind: "saber-bandit", dx: -(camp.radius + 1), dz: 1, hp: 100 }]
               : variant === "forest"
-                ? [{ kind: "swift-bandit", dx: -2, dz: -(camp.radius + 1), hp: 80 }, { kind: "swift-bandit", dx: 2, dz: -(camp.radius + 1), hp: 80 }]
+                ? [{ kind: "swift-bandit", dx: -2, dz: -(camp.radius + 1), hp: 60 }, { kind: "swift-bandit", dx: 2, dz: -(camp.radius + 1), hp: 60 }]
                 : [{ kind: "archer", dx: 0, dz: -(camp.radius + 8), hp: 70 }];
           for (let k = 0; k < amb.length; k++) {
             const pt = spawnPoint(camp, amb[k], outpost);
@@ -2101,6 +2101,29 @@ export function createWorld(
       state.arrows.length = 0;
       state.engaged = null;
       state.fatal = null;
+      // 攻坚模式：死亡后本段攻坚状态归零（将军/亲卫/伏兵/援兵/士气重新开始），义军复活并在检查点旁重整。
+      if (state.assaultEnabled) {
+        state.assault = {};
+        state.generalGuard = {};
+        state.bossPhase = 1;
+        state.bossArchers = false;
+        state.allyDown = {};
+        let ak = 0;
+        for (const e of enemies) {
+          if (e.team !== "player" || !e.id.startsWith("ally-")) continue;
+          e.hp = e.maxHp;
+          e.dead = false;
+          e.stagger = 0;
+          e.phase = "idle";
+          e.timer = 0;
+          const ax = x + (ak === 1 ? 1.5 : -1.5);
+          const az = z - 1.5 - ak * 0.9;
+          e.body.x = ax;
+          e.body.z = az;
+          e.body.y = heightAt(ax, az);
+          ak++;
+        }
+      }
       state.shrineInside.clear();
       state.quiver = quiverCap;
       if (state.siegeEnabled) {
