@@ -224,7 +224,7 @@ try {
   await page.waitForFunction(() => document.getElementById("war-hud").hidden === false, undefined, { timeout: 4000, polling: 30 });
   const on = await page.evaluate(() => ({ enabled: window.__mountain.world.assaultEnabled, hudHidden: document.getElementById("war-hud").hidden }));
   await ctx.close();
-  const wantCount = ambush.ev?.variant === "engineer" ? 1 : 2;
+  const wantCount = 1;
   const checks = {
     boot: pre.flags.assault === true && pre.flags.full === true && pre.assault === true && pre.btn.includes("开"),
     engaged: init.id === "foothill" && init.alive >= 1,

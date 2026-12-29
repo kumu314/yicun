@@ -315,7 +315,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   const actors = new Map<string, Actor>();
 
   function tintOf(f: Fighter) {
-    if (f.team === "player") return undefined;
+    // 攻坚义军：与玩家同阵营但换成橄榄绿衣色，避免混在玩家/敌人里认不出。
+    if (f.team === "player") return f.id.startsWith("ally-") ? Color3.FromHexString("#87955a") : undefined;
     const key = f.kind in nameOf ? f.kind : f.weapon === "spear" ? "spear-guard" : f.weapon === "bow" ? "archer" : "saber-bandit";
     return f.boss ? nameOf[key].boss : nameOf[key].tint;
   }
@@ -449,9 +450,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
       shield,
       sash,
     };
-    if (f.team === "bandit") {
+    if (f.team === "bandit" || f.id.startsWith("ally-")) {
       const tag = document.createElement("div");
-      tag.className = f.boss
+      tag.className = f.team === "player" ? "enemy-tag ally" : f.boss
         ? "enemy-tag boss"
         : f.kind === "shield-bandit"
           ? "enemy-tag shield"
@@ -1013,6 +1014,14 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
         continue;
       }
       let actor = actors.get(f.id);
+      // 重生/重填后敌人是同 id 的新 Fighter 对象：旧 actor 绑着旧对象，必须丢弃重建，
+      // 否则模型停在旧位置而新对象在出生点隐形攻击（玩家看到「没建模的敌人还能打到我」）。
+      if (actor && actor.fighter !== f) {
+        actor.root.dispose();
+        if (actor.tag) actor.tag.remove();
+        actors.delete(f.id);
+        actor = undefined;
+      }
       if (!actor) {
         actor = addActor(f);
         actors.set(f.id, actor);

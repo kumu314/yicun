@@ -917,6 +917,9 @@ meter::-moz-meter-bar { background: #a8bfa4; }
 .enemy-tag.swift u { color: #f0a37c; }
 .enemy-tag.swift.finisher u { color: #ff6a4d; font-weight: 700; animation: stagger-glow 360ms ease-in-out infinite alternate; }
 .enemy-tag.swift span { letter-spacing: 0.14em; }
+/* 攻坚义军名牌：与敌匪区分（青绿字），只显示名字与气血条。 */
+.enemy-tag.ally span { color: #b9d69a; letter-spacing: 0.1em; }
+.enemy-tag.ally em { display: none; }
 /* v2：被鞭缴械的敌人——名牌状态字「缴械」+ 名号压暗。 */
 .enemy-tag.disarmed u { color: #ffb066; font-weight: 700; animation: stagger-glow 520ms ease-in-out infinite alternate; }
 .enemy-tag.disarmed span { color: #c9b79a; }

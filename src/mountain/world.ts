@@ -1578,11 +1578,12 @@ export function createWorld(
           for (let i = 0; i < camp.id.length; i++) h = (h * 31 + camp.id.charCodeAt(i)) >>> 0;
           const variant = variants[h % 3];
           rec.ambush = variant;
+          // 每类变局只加 1 名伏兵：保留「有伏击」的体验，同时不让单寨敌数失控（试玩反馈：pine/creek 难度陡增）。
           const amb: EnemySpec[] =
             variant === "pincer"
-              ? [{ kind: "saber-bandit", dx: camp.radius + 1, dz: 1, hp: 100 }, { kind: "saber-bandit", dx: -(camp.radius + 1), dz: 1, hp: 100 }]
+              ? [{ kind: "saber-bandit", dx: camp.radius + 1, dz: 1, hp: 90 }]
               : variant === "forest"
-                ? [{ kind: "swift-bandit", dx: -2, dz: -(camp.radius + 1), hp: 60 }, { kind: "swift-bandit", dx: 2, dz: -(camp.radius + 1), hp: 60 }]
+                ? [{ kind: "swift-bandit", dx: 2, dz: -(camp.radius + 1), hp: 60 }]
                 : [{ kind: "archer", dx: 0, dz: -(camp.radius + 8), hp: 70 }];
           for (let k = 0; k < amb.length; k++) {
             const pt = spawnPoint(camp, amb[k], outpost);
