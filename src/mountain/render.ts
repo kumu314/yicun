@@ -39,6 +39,8 @@ import { mark } from "./perf.ts";
 import { configFor, pickDeviceTier, renderPixelRatio, resolveTier, shortRendererName, type QualityChoice, type QualityConfig, type Tier } from "./quality.ts";
 import { CLEAR_WEATHER, snowCapacity, stepWeather, weatherTargetAt, type WeatherState } from "./weather.ts";
 import { nextRandom, seed } from "./rng.ts";
+import { createBattlefield, type BattlefieldRender } from "./battlefieldRender.ts";
+import type { BattleState } from "./battlefield.ts";
 
 export type View = Readonly<{
   yaw: number;
@@ -74,6 +76,10 @@ export type Renderer = Readonly<{
   previewProps(world: World): void;
   /** WP7 天气开关（只影响视觉：雾/雪；默认关）。 */
   setWeatherEnabled(enabled: boolean): void;
+  /** 会战沙盘（battle 模式）：每帧由 main 传入数据层状态；null = 关闭并拆掉会战网格（只有 battle 开启才建）。 */
+  syncBattle(state: BattleState | null, dt: number): void;
+  /** 会战渲染只读快照（探针验收用）。 */
+  battle: Readonly<{ enabled: boolean; meshes: number; instances: number; activeInstances: number; squads: number; templates: number; variants: string[]; factions: string[]; matrixUpdates: number; updatedSquads: number; time: number }>;
   /** WP7 天气只读快照（探针验收用）。 */
   weather: Readonly<{ enabled: boolean; zone: string; fogStart: number; fogEnd: number; snow: number; snowActive: number; snowCount: number }>;
   /** WP5 隐藏点线索/物件启用状态（探针验收用，只读）。 */
@@ -166,6 +172,22 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   mark("env-start");
   const env = createEnvironment(scene, engine, camera, M, currentConfig);
   mark("env-done");
+
+  // —— 会战沙盘（battle 模式）：按需创建/销毁；默认关时完全是 no-op ——
+  let battleRender: BattlefieldRender | null = null;
+  const BATTLE_OFF = {
+    enabled: false,
+    meshes: 0,
+    instances: 0,
+    activeInstances: 0,
+    squads: 0,
+    templates: 0,
+    variants: [] as string[],
+    factions: [] as string[],
+    matrixUpdates: 0,
+    updatedSquads: 0,
+    time: 0,
+  };
 
   // —— WP7 天气：线性雾 + 山顶薄实例雪；默认关，只改视觉，不动地形/巡逻/判定 ——
   let weatherEnabled = false;
@@ -1333,6 +1355,21 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
     resize: () => engine.resize(),
     setWeatherEnabled(enabled: boolean) {
       weatherEnabled = enabled;
+    },
+    syncBattle(state: BattleState | null, dt: number) {
+      if (!state) {
+        if (battleRender) {
+          battleRender.dispose();
+          battleRender = null;
+        }
+        return;
+      }
+      if (!battleRender) battleRender = createBattlefield(scene, M);
+      battleRender.setEnabled(true);
+      battleRender.update(dt, state);
+    },
+    get battle() {
+      return battleRender ? battleRender.snapshot : BATTLE_OFF;
     },
     get weather() {
       return {

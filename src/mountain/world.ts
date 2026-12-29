@@ -38,6 +38,32 @@ import {
 import { hashSeed } from "./rng.ts";
 import { weapons } from "../engine/weapons.ts";
 import {
+  ALLY_DEFS,
+  ALLY_ID_PREFIX,
+  ALLY_MOVE_FORWARD,
+  ASSAULT_ORDER_DEFAULT,
+  BOSS_PHASE_INITIAL,
+  ROUT_AGGRO,
+  ROUT_GIVE_UP,
+  ROUT_LEASH,
+  allyDecision,
+  allyDownTick,
+  allyFormationPoint,
+  allyRespawnPoint,
+  assaultTick,
+  bossCooldownScale,
+  bossRedSlashWanted,
+  bossTick,
+  generalGuardSpawnCondition,
+  generalGuardSpawns,
+  generalRedSlashWanted,
+  generalSpawn,
+  isAssaultOrder,
+  warGarrisonActive,
+  type AssaultRecord,
+  type AssaultSpawn,
+} from "./assault.ts";
+import {
   beginAttack,
   canStartAttack,
   createDirector,
@@ -358,7 +384,7 @@ export type World = Readonly<{
   assaultEnabled: boolean;
   assaultState: Readonly<{
     engaged: string | null;
-    camps: Readonly<Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean; generalDead: boolean }>>;
+    camps: Readonly<Record<string, AssaultRecord>>;
     order: string;
     focus: string | null;
     allies: readonly { id: string; name: string; hp: number; maxHp: number; x: number; z: number; down: number }[];
@@ -445,6 +471,33 @@ function spawnPoint(camp: Omit<Camp, "cleared">, spec: EnemySpec, outpost: Outpo
     if (walkableAt(x, z) && !inWater(x, z)) return { x, z, y: heightAt(x, z) };
   }
   return { x: baseX, z: baseZ, y: heightAt(baseX, baseZ) };
+}
+
+/** 把 assault.ts 给的伏兵/援兵编组在据点锚点处落地（走 spawnPoint 可走校验），并入列。 */
+function spawnAssaultFoe(out: Fighter[], camp: Omit<Camp, "cleared">, outpost: Outpost, spawn: AssaultSpawn): Fighter {
+  const pt = spawnPoint(camp, { kind: spawn.kind, dx: spawn.dx, dz: spawn.dz }, outpost);
+  const foe = makeFighter({
+    id: spawn.id, kind: spawn.kind, name: spawn.name, team: "bandit",
+    x: pt.x, z: pt.z, y: pt.y, weapon: spawn.weapon, hp: spawn.hp,
+    damageScale: spawn.damageScale, aggro: spawn.aggro, leash: spawn.leash,
+  });
+  foe.home = { x: camp.x, z: camp.z };
+  out.push(foe);
+  return foe;
+}
+
+/** 把 assault.ts 给的亲卫/压阵弓手编组在将军或 Boss 站位旁落地（y 取地形高度），并入列。 */
+function spawnAssaultFoeNear(out: Fighter[], anchor: Fighter, spawn: AssaultSpawn): Fighter {
+  const x = anchor.body.x + spawn.dx;
+  const z = anchor.body.z + spawn.dz;
+  const foe = makeFighter({
+    id: spawn.id, kind: spawn.kind, name: spawn.name, team: "bandit",
+    x, z, y: heightAt(x, z), weapon: spawn.weapon, hp: spawn.hp,
+    damageScale: spawn.damageScale, aggro: spawn.aggro, leash: spawn.leash,
+  });
+  foe.home = { x: anchor.body.x, z: anchor.body.z };
+  out.push(foe);
+  return foe;
 }
 
 function weaponOf(kind: EnemySpec["kind"]): WeaponId {
@@ -720,7 +773,7 @@ export function createWorld(
   player.body.stamina = bonuses.maxStamina;
 
   const enemies: Fighter[] = [];
-  fillEnemies(enemies, camps, outpost, enemiesEnabled, siegeEnabled, fullEnabled, warEnabled || assaultEnabled);
+  fillEnemies(enemies, camps, outpost, enemiesEnabled, siegeEnabled, fullEnabled, warGarrisonActive(warEnabled, assaultEnabled));
   // v2：群战导演放宽到 3 人同时进攻、起手间隔 0.45 s；旧版仍是 2 人 / 0.7 s。
   const director: Director = fullEnabled ? createDirector(3, 0.45) : createDirector();
 
@@ -796,11 +849,11 @@ export function createWorld(
     fullEnabled,
     warEnabled,
     assaultEnabled,
-    assault: {} as Record<string, { initial: number; rallied: boolean; routed: boolean; morale: number; ambush: string | null; ambushDone: boolean; generalDead: boolean }>,
+    assault: {} as Record<string, AssaultRecord>,
     generalGuard: {} as Record<string, boolean>,
-    bossPhase: 1,
+    bossPhase: BOSS_PHASE_INITIAL,
     bossArchers: false,
-    assaultOrder: "follow" as string,
+    assaultOrder: ASSAULT_ORDER_DEFAULT as string,
     assaultFocus: null as string | null,
     alliesSpawned: false,
     allyDown: {} as Record<string, number>,
@@ -1027,13 +1080,13 @@ export function createWorld(
         camps: state.assault,
         order: state.assaultOrder,
         focus: state.assaultFocus,
-        allies: enemies.filter((e) => e.team === "player" && e.id.startsWith("ally-")).map((e) => ({
+        allies: enemies.filter((e) => e.team === "player" && e.id.startsWith(ALLY_ID_PREFIX)).map((e) => ({
           id: e.id, name: e.name, hp: Math.round(e.hp), maxHp: e.maxHp, x: e.body.x, z: e.body.z, down: state.allyDown[e.id] ?? 0,
         })),
       };
     },
     setAssaultOrder(order) {
-      if (["follow", "charge", "hold", "focus"].includes(order)) state.assaultOrder = order;
+      if (isAssaultOrder(order)) state.assaultOrder = order;
     },
     focusAssault(id) {
       state.assaultFocus = id;
@@ -1116,39 +1169,25 @@ export function createWorld(
       if (state.assaultEnabled && !state.alliesSpawned) {
         state.alliesSpawned = true;
         // 义军小队 8 人：4 刀勇 + 2 枪勇 + 1 弓勇 + 1 旗手（两排散开，不再只是 3 个同款兵）。
-        const defs: readonly [string, string, "sword" | "spear" | "bow", number][] = [
-          ["ally-0", "刀勇", "sword", 90],
-          ["ally-1", "刀勇", "sword", 90],
-          ["ally-2", "刀勇", "sword", 90],
-          ["ally-3", "刀勇", "sword", 90],
-          ["ally-4", "枪勇", "spear", 80],
-          ["ally-5", "枪勇", "spear", 80],
-          ["ally-6", "弓勇", "bow", 65],
-          ["ally-7", "旗手", "sword", 70],
-        ];
-        defs.forEach(([id, name, wpn, hp], k) => {
-          if (enemies.some((e) => e.id === id)) return;
-          const col = (k % 4) - 1.5;
-          const row = Math.floor(k / 4);
-          const ax = player.body.x + col * 1.45 - 0.8;
-          const az = player.body.z - 2.2 - row * 1.5;
-          const ok = walkableAt(ax, az) && !inWater(ax, az);
-          const x = ok ? ax : player.body.x;
-          const z = ok ? az : player.body.z;
-          const kind = wpn === "spear" ? "spear-guard" : wpn === "bow" ? "archer" : "saber-bandit";
-          const a = makeFighter({ id, kind, name, team: "player", x, z, y: heightAt(x, z), weapon: wpn, hp });
+        ALLY_DEFS.forEach((def, k) => {
+          if (enemies.some((e) => e.id === def.id)) return;
+          const pt = allyFormationPoint(k, player.body.x, player.body.z);
+          const ok = walkableAt(pt.x, pt.z) && !inWater(pt.x, pt.z);
+          const x = ok ? pt.x : player.body.x;
+          const z = ok ? pt.z : player.body.z;
+          const a = makeFighter({ id: def.id, kind: def.kind, name: def.name, team: "player", x, z, y: heightAt(x, z), weapon: def.weapon, hp: def.hp });
           a.home = { x, z };
           enemies.push(a);
         });
-        // 阶段 D：每处未清据点驻一名「将军」（180 血、高伤，红光横斩 + 半血召亲卫）。
+        // 阶段 D：每处未清据点驻一名「将军」（150 血、高伤，红光横斩 + 半血召亲卫）。
         for (const camp of camps) {
           if (camp.cleared) continue;
-          const spec: EnemySpec = { kind: "saber-bandit", dx: 0.5, dz: 2.6, hp: 150 };
-          const pt = spawnPoint(camp, spec, outpost);
+          const spawn = generalSpawn(camp.id, camp.radius, state.fullEnabled);
+          const pt = spawnPoint(camp, { kind: spawn.kind, dx: spawn.dx, dz: spawn.dz }, outpost);
           const gen = makeFighter({
-            id: `${camp.id}-g0`, kind: "saber-bandit", name: "将军", team: "bandit",
-            x: pt.x, z: pt.z, y: pt.y, weapon: "sword", hp: 150,
-            damageScale: state.fullEnabled ? 0.5 : 0.4, aggro: camp.radius + 12, leash: camp.radius + 4,
+            id: spawn.id, kind: spawn.kind, name: spawn.name, team: "bandit",
+            x: pt.x, z: pt.z, y: pt.y, weapon: spawn.weapon, hp: spawn.hp,
+            damageScale: spawn.damageScale, aggro: spawn.aggro, leash: spawn.leash,
           });
           gen.home = { x: camp.x, z: camp.z };
           enemies.push(gen);
@@ -1271,66 +1310,40 @@ export function createWorld(
           stepFighter(enemy, fighters, terrain, dt, combat);
           const down = state.allyDown[enemy.id];
           if (enemy.hp <= 0 || down !== undefined) {
-            if (down === undefined) state.allyDown[enemy.id] = 20;
             const px = player.body.x - enemy.body.x;
             const pz = player.body.z - enemy.body.z;
-            if (Math.hypot(px, pz) < 1.7) {
-              state.allyDown[enemy.id] = (state.allyDown[enemy.id] ?? 20) - dt;
-              if (state.allyDown[enemy.id] <= 0) {
-                delete state.allyDown[enemy.id];
-                enemy.hp = Math.round(enemy.maxHp * 0.5);
-                enemy.stagger = 0;
-              }
+            const tick = allyDownTick({
+              hp: enemy.hp,
+              maxHp: enemy.maxHp,
+              down,
+              distanceToPlayer: Math.hypot(px, pz),
+              dt,
+            });
+            if (tick.revived) {
+              delete state.allyDown[enemy.id];
+              enemy.hp = tick.revivedHp;
+              enemy.stagger = 0;
+            } else if (tick.down !== undefined) {
+              state.allyDown[enemy.id] = tick.down;
             }
             continue;
           }
-          // 选目标：集火优先 → 最近存活敌兵。
-          let target: Fighter | null = null;
-          if (state.assaultOrder === "focus" && state.assaultFocus) {
-            const f = enemies.find((e) => e.id === state.assaultFocus && e.team === "bandit" && !e.dead);
-            if (f) target = f;
-          }
-          if (!target) {
-            let best = 9999;
-            for (const e of enemies) {
-              if (e.team !== "bandit" || e.dead) continue;
-              const d = Math.hypot(e.body.x - enemy.body.x, e.body.z - enemy.body.z);
-              if (d < best) { best = d; target = e; }
-            }
-            if (best > 42) target = null;
-          }
-          const pd = Math.hypot(player.body.x - enemy.body.x, player.body.z - enemy.body.z);
-          let goX = player.body.x;
-          let goZ = player.body.z;
-          let engage = false;
-          if (state.assaultOrder === "hold") {
-            engage = !!target && Math.hypot(target.body.x - enemy.body.x, target.body.z - enemy.body.z) <= meleeReach(enemy.weapon, target.body.y - enemy.body.y) + 0.2;
-            goX = enemy.body.x; goZ = enemy.body.z;
-          } else if (state.assaultOrder === "follow") {
-            if (target && Math.hypot(target.body.x - enemy.body.x, target.body.z - enemy.body.z) < 7.5) { goX = target.body.x; goZ = target.body.z; engage = true; }
-            else if (pd > 4.2) { goX = player.body.x; goZ = player.body.z; }
-            else { goX = enemy.body.x; goZ = enemy.body.z; }
-          } else if (target) {
-            goX = target.body.x; goZ = target.body.z; engage = true;
-          } else if (pd > 4.2) {
-            goX = player.body.x; goZ = player.body.z;
-          } else { goX = enemy.body.x; goZ = enemy.body.z; }
-          const dx = goX - enemy.body.x;
-          const dz = goZ - enemy.body.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist > (target && engage ? meleeReach(enemy.weapon, target.body.y - enemy.body.y) * 0.75 : 0.5)) {
-            const yaw = Math.atan2(dx, dz);
+          // 选目标与走/停/出手：纯决策在 assault.ts（follow / charge / hold / focus）。
+          const decision = allyDecision({
+            order: state.assaultOrder,
+            focusId: state.assaultFocus,
+            ally: { x: enemy.body.x, y: enemy.body.y, z: enemy.body.z, weapon: enemy.weapon },
+            player: { x: player.body.x, y: player.body.y, z: player.body.z },
+            enemies: enemies.map((e) => ({ id: e.id, team: e.team, dead: e.dead, x: e.body.x, y: e.body.y, z: e.body.z })),
+          });
+          if (decision.move && decision.yaw !== null) {
+            const yaw = decision.yaw;
             enemy.yaw = yaw;
-            stepBody(enemy.body, { forward: 0.62, right: 0, yaw, jump: false, climb: false, sprint: false }, terrain, dt);
+            stepBody(enemy.body, { forward: ALLY_MOVE_FORWARD, right: 0, yaw, jump: false, climb: false, sprint: false }, terrain, dt);
           }
-          if (target && engage) {
-            const tdx = target.body.x - enemy.body.x;
-            const tdz = target.body.z - enemy.body.z;
-            const td = Math.hypot(tdx, tdz);
-            if (td <= meleeReach(enemy.weapon, target.body.y - enemy.body.y) + 0.15) {
-              enemy.yaw = Math.atan2(tdx, tdz);
-              if (enemy.phase === "idle" && enemy.cooldown <= 0 && enemy.stagger <= 0) startAttack(enemy, enemy.yaw);
-            }
+          if (decision.inStrikeRange && decision.strikeYaw !== null) {
+            enemy.yaw = decision.strikeYaw;
+            if (enemy.phase === "idle" && enemy.cooldown <= 0 && enemy.stagger <= 0) startAttack(enemy, enemy.yaw);
           }
           continue;
         }
@@ -1404,54 +1417,34 @@ export function createWorld(
         // 阶段 D 将军技能：半血召 2 名亲卫；每两刀一次红光横斩（可翻滚不可格挡）。
         if (enemy.id.endsWith("-g0") && enemy.team === "bandit") {
           const cid = enemy.id.slice(0, -3);
-          if (enemy.hp <= 60 && !state.generalGuard[cid]) {
+          if (generalGuardSpawnCondition(enemy.hp, !!state.generalGuard[cid])) {
             state.generalGuard[cid] = true;
-            for (let g = 0; g < 2; g++) {
-              const gx = enemy.body.x + (g === 0 ? 1.3 : -1.3);
-              const gz = enemy.body.z + 1.2;
-              const guard = makeFighter({
-                id: `${cid}-g${g + 1}`, kind: g === 0 ? "shield-bandit" : "saber-bandit", name: "亲卫",
-                team: "bandit", x: gx, z: gz, y: heightAt(gx, gz), weapon: "sword", hp: 70,
-                damageScale: state.fullEnabled ? 0.42 : 0.34, aggro: 30, leash: 20,
-              });
-              guard.home = { x: enemy.body.x, z: enemy.body.z };
-              enemies.push(guard);
-            }
+            for (const spawn of generalGuardSpawns(cid, state.fullEnabled)) spawnAssaultFoeNear(enemies, enemy, spawn);
           }
           if (enemy.phase === "idle" && enemy.cooldown <= 0 && enemy.stagger <= 0) {
             const dxp = player.body.x - enemy.body.x;
             const dzp = player.body.z - enemy.body.z;
-            if (Math.hypot(dxp, dzp) < 4.2 && enemy.attackSeq % 2 === 0) startAttack(enemy, Math.atan2(dxp, dzp), "red");
+            if (generalRedSlashWanted(enemy.attackSeq, Math.hypot(dxp, dzp))) startAttack(enemy, Math.atan2(dxp, dzp), "red");
           }
         }
         // 阶段 E：攻坚模式 Boss 三阶段（66% → 唤弓压阵；33% → 死战提速+更多红光）。
         if (enemy.boss && state.assaultEnabled) {
-          const frac = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 1;
-          const want = frac > 0.66 ? 1 : frac > 0.33 ? 2 : 3;
-          if (want > state.bossPhase) {
-            state.bossPhase = want;
-            events.push({ kind: "bossPhase", phase: want });
-            if (want >= 2 && !state.bossArchers) {
-              state.bossArchers = true;
-              for (let k = 0; k < 2; k++) {
-                const ax = enemy.body.x + (k === 0 ? 2.2 : -2.2);
-                const az = enemy.body.z + 1.5;
-                const ar = makeFighter({
-                  id: `summit-b${k}`, kind: "archer", name: "弓手", team: "bandit", x: ax, z: az, y: heightAt(ax, az),
-                  weapon: "bow", hp: 60, damageScale: state.fullEnabled ? 0.42 : 0.34, aggro: 34, leash: 24,
-                });
-                ar.home = { x: enemy.body.x, z: enemy.body.z };
-                enemies.push(ar);
-              }
-            }
-          }
-          if (state.bossPhase >= 3 && enemy.phase === "idle" && enemy.cooldown > 0) enemy.cooldown *= 0.55;
+          const tick = bossTick({
+            phase: state.bossPhase,
+            hp: enemy.hp,
+            maxHp: enemy.maxHp,
+            archersSpawned: state.bossArchers,
+            full: state.fullEnabled,
+          });
+          state.bossPhase = tick.phase;
+          state.bossArchers = tick.archersSpawned;
+          if (tick.advancedTo !== null) events.push({ kind: "bossPhase", phase: tick.advancedTo });
+          for (const spawn of tick.spawns) spawnAssaultFoeNear(enemies, enemy, spawn);
+          if (state.bossPhase >= 3 && enemy.phase === "idle" && enemy.cooldown > 0) enemy.cooldown *= bossCooldownScale(state.bossPhase);
           if (enemy.phase === "idle" && enemy.cooldown <= 0 && enemy.stagger <= 0) {
             const dxp = player.body.x - enemy.body.x;
             const dzp = player.body.z - enemy.body.z;
-            const dp = Math.hypot(dxp, dzp);
-            const red = state.bossPhase >= 3 ? enemy.attackSeq % 2 === 0 : enemy.attackSeq % 3 === 0;
-            if (dp < 4.2 && red) startAttack(enemy, Math.atan2(dxp, dzp), "red");
+            if (bossRedSlashWanted(state.bossPhase, enemy.attackSeq, Math.hypot(dxp, dzp))) startAttack(enemy, Math.atan2(dxp, dzp), "red");
           }
         }
         // 潜行中寨门守军不追不看；被看见/打出声响后 engaged 置位，立刻恢复追击。
@@ -1567,77 +1560,29 @@ export function createWorld(
       if (state.assaultEnabled && state.engaged) {
         const camp = state.engaged;
         const prefix = camp.id + "-";
-        let alive = 0;
-        for (const e of enemies) if (!e.dead && e.id.startsWith(prefix)) alive++;
-        let rec = state.assault[camp.id];
-        if (!rec) rec = state.assault[camp.id] = { initial: alive, rallied: false, routed: false, morale: 100, ambush: null, ambushDone: false, generalDead: false };
-        if (rec.initial < 1) rec.initial = alive;
-        // 阶段 D：斩杀将军 → 本段士气 −45，并立即评估是否溃退。
-        if (!rec.generalDead) {
-          const gen = enemies.find((e) => e.id === camp.id + "-g0");
-          if (gen && gen.dead) {
-            rec.generalDead = true;
-            events.push({ kind: "assaultGeneralDown", campId: camp.id });
-          }
-        }
-        // —— 阶段 B：首次接敌按寨名确定性抽一类变局（不消费随机数、不靠 Math.random） ——
-        if (!rec.ambushDone && alive > 0 && alive === rec.initial) {
-          rec.ambushDone = true;
-          const variants = ["pincer", "forest", "engineer"] as const;
-          let h = 0;
-          for (let i = 0; i < camp.id.length; i++) h = (h * 31 + camp.id.charCodeAt(i)) >>> 0;
-          const variant = variants[h % 3];
-          rec.ambush = variant;
-          // 每类变局只加 1 名伏兵：保留「有伏击」的体验，同时不让单寨敌数失控（试玩反馈：pine/creek 难度陡增）。
-          const amb: EnemySpec[] =
-            variant === "pincer"
-              ? [{ kind: "saber-bandit", dx: camp.radius + 1, dz: 1, hp: 90 }]
-              : variant === "forest"
-                ? [{ kind: "swift-bandit", dx: 2, dz: -(camp.radius + 1), hp: 60 }]
-                : [{ kind: "archer", dx: 0, dz: -(camp.radius + 8), hp: 70 }];
-          for (let k = 0; k < amb.length; k++) {
-            const pt = spawnPoint(camp, amb[k], outpost);
-            const foe = makeFighter({
-              id: `${camp.id}-a${k}`, kind: amb[k].kind, name: enemyName(amb[k]), team: "bandit",
-              x: pt.x, z: pt.z, y: pt.y, weapon: weaponOf(amb[k].kind), hp: amb[k].hp ?? 100,
-              damageScale: state.fullEnabled ? 0.42 : 0.34, aggro: camp.radius + 16, leash: camp.radius + 6,
-            });
-            foe.home = { x: camp.x, z: camp.z };
-            enemies.push(foe);
-          }
-          rec.initial += amb.length;
-          alive += amb.length;
-          events.push({ kind: "assaultAmbush", campId: camp.id, variant, count: amb.length });
-        }
-        rec.morale = alive <= 0 ? 0 : Math.max(0, Math.round((alive / Math.max(1, rec.initial)) * 100) - (rec.generalDead ? 45 : 0));
-        // 向下取整：小据点（3 人）要掉到 1 人才算跌破四成，避免刚接敌就触发回扑。
-        const line = Math.max(1, Math.floor(rec.initial * 0.4));
-        if (alive > 0 && !rec.rallied && !rec.routed && alive <= line) {
-          const spawns: EnemySpec[] = [
-            { kind: "saber-bandit", dx: camp.radius * 0.9, dz: -3, hp: 100 },
-            { kind: "archer", dx: -camp.radius * 0.9, dz: -3, hp: 80 },
-          ];
-          for (let k = 0; k < spawns.length; k++) {
-            const pt = spawnPoint(camp, spawns[k], outpost);
-            const foe = makeFighter({
-              id: `${camp.id}-r${k}`, kind: spawns[k].kind, name: enemyName(spawns[k]), team: "bandit",
-              x: pt.x, z: pt.z, y: pt.y, weapon: weaponOf(spawns[k].kind), hp: spawns[k].hp ?? 100,
-              damageScale: state.fullEnabled ? 0.42 : 0.34, aggro: camp.radius + 14, leash: camp.radius + 4,
-            });
-            foe.home = { x: camp.x, z: camp.z };
-            enemies.push(foe);
-          }
-          rec.rallied = true;
-          rec.initial = alive + spawns.length;
-          rec.morale = 100;
-          events.push({ kind: "assaultRally", campId: camp.id, count: spawns.length });
-        } else if (alive > 0 && !rec.routed && ((rec.rallied && alive <= line) || (rec.generalDead && rec.morale <= 20))) {
+        const aliveIds: string[] = [];
+        for (const e of enemies) if (!e.dead && e.id.startsWith(prefix)) aliveIds.push(e.id);
+        // 阶段 D：斩杀将军（-g0 阵亡）→ 本段士气 −45，并立即评估是否溃退。
+        let generalDead = false;
+        for (const e of enemies) if (e.id === camp.id + "-g0" && e.dead) { generalDead = true; break; }
+        // 建档 / 抽变局 / 士气 / 回扑 / 溃退的判定全在 assault.ts 的纯状态机里。
+        const tick = assaultTick({
+          campId: camp.id,
+          campRadius: camp.radius,
+          aliveIds,
+          record: state.assault[camp.id] ?? null,
+          generalDead,
+          full: state.fullEnabled,
+        });
+        state.assault[camp.id] = tick.record;
+        // 先落伏兵/回扑援兵，再按溃退名单改 aggro/leash——与旧内联顺序一致。
+        for (const spawn of tick.spawns) spawnAssaultFoe(enemies, camp, outpost, spawn);
+        if (tick.routed) {
           for (const e of enemies) {
-            if (!e.dead && e.id.startsWith(prefix)) { e.aggro = 0.01; e.leash = 0.01; e.giveUp = 0; }
+            if (!e.dead && e.id.startsWith(prefix)) { e.aggro = ROUT_AGGRO; e.leash = ROUT_LEASH; e.giveUp = ROUT_GIVE_UP; }
           }
-          rec.routed = true;
-          events.push({ kind: "assaultRout", campId: camp.id });
         }
+        for (const ev of tick.events) events.push(ev);
       }
 
       // —— WP3 寨门：门闩近战（面朝寨门、兵器够得着才砍得到；轻击 20 / 重击 45） ——
@@ -1890,7 +1835,7 @@ export function createWorld(
       if (state.enemiesEnabled === on) return;
       state.enemiesEnabled = on;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, on, state.siegeEnabled, state.fullEnabled, state.warEnabled || state.assaultEnabled);
+      fillEnemies(enemies, camps, outpost, on, state.siegeEnabled, state.fullEnabled, warGarrisonActive(state.warEnabled, state.assaultEnabled));
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
@@ -1913,7 +1858,7 @@ export function createWorld(
         }
       }
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, on, state.fullEnabled, state.warEnabled || state.assaultEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, on, state.fullEnabled, warGarrisonActive(state.warEnabled, state.assaultEnabled));
       state.arrows.length = 0;
       state.engaged = null;
     },
@@ -1951,7 +1896,7 @@ export function createWorld(
       director.maxAttackers = on ? 3 : 2;
       director.gap = on ? 0.45 : 0.7;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, on, state.warEnabled || state.assaultEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, on, warGarrisonActive(state.warEnabled, state.assaultEnabled));
       for (const f of [player, ...enemies, ...(state.training ? [state.training] : [])]) {
         f.riposte = 0;
         f.disarmed = 0;
@@ -1965,7 +1910,7 @@ export function createWorld(
       if (state.warEnabled === on) return;
       state.warEnabled = on;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, on || state.assaultEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, warGarrisonActive(on, state.assaultEnabled));
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
@@ -1978,13 +1923,13 @@ export function createWorld(
       state.alliesSpawned = false;
       state.allyDown = {};
       state.generalGuard = {};
-      state.bossPhase = 1;
+      state.bossPhase = BOSS_PHASE_INITIAL;
       state.bossArchers = false;
       for (let i = enemies.length - 1; i >= 0; i--) {
-        if (enemies[i].team === "player" && enemies[i].id.startsWith("ally-")) enemies.splice(i, 1);
+        if (enemies[i].team === "player" && enemies[i].id.startsWith(ALLY_ID_PREFIX)) enemies.splice(i, 1);
       }
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, state.warEnabled || state.assaultEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, warGarrisonActive(state.warEnabled, state.assaultEnabled));
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
@@ -2107,7 +2052,7 @@ export function createWorld(
       player.body = makeBody(x, heightAt(x, z), z, player.maxHp);
       player.body.radius = 0.3;
       // 未清掉的据点全部复原：死亡要有代价，但不能把已清的战果清零。
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, state.warEnabled || state.assaultEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, warGarrisonActive(state.warEnabled, state.assaultEnabled));
       resetDirector(director);
       state.arrows.length = 0;
       state.engaged = null;
@@ -2116,22 +2061,21 @@ export function createWorld(
       if (state.assaultEnabled) {
         state.assault = {};
         state.generalGuard = {};
-        state.bossPhase = 1;
+        state.bossPhase = BOSS_PHASE_INITIAL;
         state.bossArchers = false;
         state.allyDown = {};
         let ak = 0;
         for (const e of enemies) {
-          if (e.team !== "player" || !e.id.startsWith("ally-")) continue;
+          if (e.team !== "player" || !e.id.startsWith(ALLY_ID_PREFIX)) continue;
           e.hp = e.maxHp;
           e.dead = false;
           e.stagger = 0;
           e.phase = "idle";
           e.timer = 0;
-          const ax = x + (ak === 1 ? 1.5 : -1.5);
-          const az = z - 1.5 - ak * 0.9;
-          e.body.x = ax;
-          e.body.z = az;
-          e.body.y = heightAt(ax, az);
+          const pt = allyRespawnPoint(ak, x, z);
+          e.body.x = pt.x;
+          e.body.z = pt.z;
+          e.body.y = heightAt(pt.x, pt.z);
           ak++;
         }
       }

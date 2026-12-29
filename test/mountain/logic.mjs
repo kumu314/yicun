@@ -121,6 +121,34 @@ import {
   secretY,
   shrineBonuses,
 } from "../../src/mountain/secrets.ts";
+import {
+  ALLY_DEFS,
+  AMBUSH_VARIANTS,
+  ASSAULT_ORDERS,
+  GENERAL_MORALE_PENALTY,
+  MORALE_MAX,
+  allyDecision,
+  allyDownTick,
+  allyFormationPoint,
+  allyRespawnPoint,
+  allyTarget,
+  ambushSpawns,
+  assaultMorale,
+  assaultTick,
+  bossCooldownScale,
+  bossPhaseFor,
+  bossRedSlashWanted,
+  bossTick,
+  chooseAmbush,
+  generalGuardSpawnCondition,
+  generalGuardSpawns,
+  generalRedSlashWanted,
+  generalSpawn,
+  isAssaultOrder,
+  newAssaultRecord,
+  routLine,
+  warGarrisonActive,
+} from "../../src/mountain/assault.ts";
 
 let passed = 0;
 const failures = [];
@@ -3651,6 +3679,587 @@ test("v2 缴械敌人 AI：不能起手、靠近会后撤，缴械结束恢复",
     updateAI(e, p, [p, e], world, 1 / 60, events);
   }
   assert.ok(events.some((ev) => ev.kind === "swing"), "缴械结束后恢复进攻");
+});
+
+// —— 攻坚模式（assault.ts）：确定性纯状态机与纯决策函数 ——
+
+test("assault：chooseAmbush 按寨名确定性、六寨覆盖三类变局", () => {
+  const byId = Object.fromEntries(CAMPS.map((c) => [c.id, chooseAmbush(c.id)]));
+  // 字面量期望：按 (h * 31 + charCode) >>> 0 手算哈希后取 [h % 3]。
+  assert.deepEqual(byId, {
+    foothill: "engineer",
+    "pine-ambush": "engineer",
+    "creek-ford": "pincer",
+    "cliff-pass": "engineer",
+    stockade: "forest",
+    summit: "engineer",
+  });
+  for (const camp of CAMPS) {
+    assert.equal(chooseAmbush(camp.id), byId[camp.id], `${camp.id} 重复调用结果一致`);
+    assert.ok(AMBUSH_VARIANTS.includes(byId[camp.id]));
+  }
+  assert.deepEqual([...new Set(Object.values(byId))].sort(), [...AMBUSH_VARIANTS].sort(), "六个据点覆盖全部三类");
+});
+
+test("assault：三类变局各只加 1 名伏兵，站位与数值固定", () => {
+  const radius = 8;
+  const pincer = ambushSpawns("creek-ford", radius, "pincer", false);
+  assert.equal(pincer.length, 1);
+  assert.deepEqual(pincer[0], {
+    id: "creek-ford-a0", kind: "saber-bandit", name: "刀匪", weapon: "sword",
+    dx: radius + 1, dz: 1, hp: 90, damageScale: 0.34, aggro: radius + 16, leash: radius + 6,
+  });
+  const forest = ambushSpawns("stockade", radius, "forest", false);
+  assert.equal(forest.length, 1);
+  assert.deepEqual(forest[0], {
+    id: "stockade-a0", kind: "swift-bandit", name: "快刀手", weapon: "sword",
+    dx: 2, dz: -(radius + 1), hp: 60, damageScale: 0.34, aggro: radius + 16, leash: radius + 6,
+  });
+  const engineer = ambushSpawns("foothill", radius, "engineer", true);
+  assert.equal(engineer.length, 1);
+  assert.deepEqual(engineer[0], {
+    id: "foothill-a0", kind: "archer", name: "弓手", weapon: "bow",
+    dx: 0, dz: -(radius + 8), hp: 70, damageScale: 0.42, aggro: radius + 16, leash: radius + 6,
+  });
+});
+
+test("assault：士气公式——存活比四舍五入、斩将 −45、下限 0", () => {
+  assert.equal(MORALE_MAX, 100);
+  assert.equal(GENERAL_MORALE_PENALTY, 45);
+  assert.equal(assaultMorale(10, 10, false), 100);
+  assert.equal(assaultMorale(10, 10, true), 55, "满员斩将 100 − 45");
+  assert.equal(assaultMorale(3, 10, false), 30);
+  assert.equal(assaultMorale(4, 10, true), 0, "40 − 45 下限 0");
+  assert.equal(assaultMorale(0, 10, false), 0, "全灭士气 0");
+  assert.equal(assaultMorale(0, 10, true), 0);
+  assert.equal(assaultMorale(1, 3, false), 33, "33.33 四舍五入 33");
+  assert.equal(assaultMorale(2, 3, false), 67, "66.67 四舍五入 67");
+  assert.equal(assaultMorale(1, 3, true), 0, "33 − 45 下限 0");
+});
+
+test("assault：回扑/溃退线 = max(1, floor(initial × 0.4))", () => {
+  assert.equal(routLine(10), 4);
+  assert.equal(routLine(12), 4, "4.8 向下取整 4");
+  assert.equal(routLine(15), 6);
+  assert.equal(routLine(20), 8);
+  assert.equal(routLine(3), 1, "3 人小据点 floor(1.2)=1");
+  assert.equal(routLine(2), 1, "floor(0.8)=0 → 至少 1");
+  assert.equal(routLine(1), 1);
+  assert.equal(routLine(4), 1);
+});
+
+test("assault：newAssaultRecord 初始字段", () => {
+  assert.deepEqual(newAssaultRecord(7), {
+    initial: 7, rallied: false, routed: false, morale: 100, ambush: null, ambushDone: false, generalDead: false,
+  });
+});
+
+test("assault：assaultTick 首次接敌建档、抽变局加伏兵，之后再不变局", () => {
+  const campId = "creek-ford";
+  const aliveIds = ["creek-ford-0", "creek-ford-1", "creek-ford-2", "creek-ford-3", "creek-ford-4"];
+  const first = assaultTick({ campId, campRadius: 8, aliveIds, record: null, generalDead: false, full: false });
+  assert.equal(first.created, true);
+  assert.equal(first.record.initial, 6, "5 人 + 1 伏兵");
+  assert.equal(first.record.ambush, "pincer");
+  assert.equal(first.record.ambushDone, true);
+  assert.equal(first.record.rallied, false);
+  assert.equal(first.record.routed, false);
+  assert.equal(first.record.generalDead, false);
+  assert.equal(first.record.morale, 100);
+  assert.equal(first.routed, false);
+  assert.deepEqual(first.routIds, []);
+  assert.deepEqual(first.events, [{ kind: "assaultAmbush", campId, variant: "pincer", count: 1 }]);
+  assert.deepEqual(first.spawns, [{
+    id: "creek-ford-a0", kind: "saber-bandit", name: "刀匪", weapon: "sword",
+    dx: 9, dz: 1, hp: 90, damageScale: 0.34, aggro: 24, leash: 14,
+  }]);
+  // 第二帧存活数仍等于 initial（含刚刷的伏兵）也不再抽变局。
+  const second = assaultTick({
+    campId, campRadius: 8, aliveIds: [...aliveIds, "creek-ford-a0"], record: first.record, generalDead: false, full: false,
+  });
+  assert.equal(second.created, false);
+  assert.deepEqual(second.events, []);
+  assert.deepEqual(second.spawns, []);
+  assert.equal(second.record.ambush, "pincer");
+  assert.equal(second.record.initial, 6);
+  assert.equal(second.record.morale, 100);
+});
+
+test("assault：assaultTick 按寨名落对应变局，full 伤害系数 0.42", () => {
+  const forest = assaultTick({
+    campId: "stockade", campRadius: 10, aliveIds: ["stockade-0", "stockade-1", "stockade-2"], record: null, generalDead: false, full: true,
+  });
+  assert.equal(forest.record.ambush, "forest");
+  assert.deepEqual(forest.spawns, [{
+    id: "stockade-a0", kind: "swift-bandit", name: "快刀手", weapon: "sword",
+    dx: 2, dz: -11, hp: 60, damageScale: 0.42, aggro: 26, leash: 16,
+  }]);
+  assert.deepEqual(forest.events, [{ kind: "assaultAmbush", campId: "stockade", variant: "forest", count: 1 }]);
+  const engineer = assaultTick({
+    campId: "foothill", campRadius: 7, aliveIds: ["foothill-0"], record: null, generalDead: false, full: false,
+  });
+  assert.equal(engineer.record.ambush, "engineer");
+  assert.deepEqual(engineer.spawns, [{
+    id: "foothill-a0", kind: "archer", name: "弓手", weapon: "bow",
+    dx: 0, dz: -15, hp: 70, damageScale: 0.34, aggro: 23, leash: 13,
+  }]);
+  assert.deepEqual(engineer.events, [{ kind: "assaultAmbush", campId: "foothill", variant: "engineer", count: 1 }]);
+});
+
+test("assault：assaultTick 斩将事件只发一次，士气 −45 后 ≤20 立即溃退", () => {
+  const campId = "cliff-pass";
+  const rec = { ...newAssaultRecord(10), ambushDone: true, ambush: "engineer" };
+  const aliveIds = ["cliff-pass-0", "cliff-pass-1", "cliff-pass-2", "cliff-pass-3", "cliff-pass-4"];
+  const down = assaultTick({ campId, campRadius: 8, aliveIds, record: rec, generalDead: true, full: false });
+  assert.deepEqual(down.events, [
+    { kind: "assaultGeneralDown", campId },
+    { kind: "assaultRout", campId },
+  ], "先报斩将再报溃退");
+  assert.equal(down.record.generalDead, true);
+  assert.equal(down.record.morale, 5, "5/10=50，斩将 −45 = 5");
+  assert.equal(down.record.routed, true);
+  assert.equal(down.routed, true);
+  assert.deepEqual(down.routIds, aliveIds);
+  assert.deepEqual(down.spawns, [], "5 人 > 回扑线 4，不回扑");
+  // 原记录未被就地改写（纯函数）。
+  assert.equal(rec.generalDead, false);
+  assert.equal(rec.routed, false);
+  // 再跑一帧：generalDead / routed 已置位，不再重复发事件。
+  const again = assaultTick({ campId, campRadius: 8, aliveIds, record: down.record, generalDead: true, full: false });
+  assert.deepEqual(again.events, []);
+  assert.deepEqual(again.routIds, []);
+  assert.equal(again.routed, false);
+  assert.equal(again.record.morale, 5);
+});
+
+test("assault：斩将后士气 20 为溃退阈值（25 不溃退、15 溃退）", () => {
+  const campId = "cliff-pass";
+  const base = { ...newAssaultRecord(10), ambushDone: true, ambush: "engineer" };
+  const seven = ["cliff-pass-0", "cliff-pass-1", "cliff-pass-2", "cliff-pass-3", "cliff-pass-4", "cliff-pass-5", "cliff-pass-6"];
+  const tick = assaultTick({ campId, campRadius: 8, aliveIds: seven, record: base, generalDead: true, full: false });
+  assert.equal(tick.record.morale, 25, "70 − 45");
+  assert.equal(tick.record.routed, false);
+  assert.equal(tick.routed, false);
+  assert.deepEqual(tick.events, [{ kind: "assaultGeneralDown", campId }]);
+  const six = ["cliff-pass-0", "cliff-pass-1", "cliff-pass-2", "cliff-pass-3", "cliff-pass-4", "cliff-pass-5"];
+  const rec2 = { ...newAssaultRecord(10), ambushDone: true, ambush: "engineer", generalDead: true };
+  const tick6 = assaultTick({ campId, campRadius: 8, aliveIds: six, record: rec2, generalDead: true, full: false });
+  assert.equal(tick6.record.morale, 15, "60 − 45");
+  assert.equal(tick6.routed, true);
+  assert.deepEqual(tick6.events, [{ kind: "assaultRout", campId }]);
+  assert.deepEqual(tick6.routIds, six);
+});
+
+test("assault：assaultTick 回扑只触发一次，回扑后再次跌破线则溃退", () => {
+  const campId = "pine-ambush";
+  const radius = 9;
+  const rec = { initial: 4, rallied: false, routed: false, morale: 100, ambush: "engineer", ambushDone: true, generalDead: false };
+  // 3 人 > line(1)：不回扑。
+  const three = assaultTick({
+    campId, campRadius: radius, aliveIds: ["pine-ambush-0", "pine-ambush-1", "pine-ambush-2"], record: rec, generalDead: false, full: true,
+  });
+  assert.equal(three.record.morale, 75);
+  assert.equal(three.record.rallied, false);
+  assert.deepEqual(three.events, []);
+  assert.deepEqual(three.spawns, []);
+  // 掉到 1 人（<= line 1）→ 回扑 +2 人、士气回满、initial=3。
+  const one = assaultTick({
+    campId, campRadius: radius, aliveIds: ["pine-ambush-0"], record: rec, generalDead: false, full: true,
+  });
+  assert.equal(one.record.rallied, true);
+  assert.equal(one.record.routed, false);
+  assert.equal(one.record.initial, 3);
+  assert.equal(one.record.morale, 100);
+  assert.equal(one.routed, false);
+  assert.deepEqual(one.events, [{ kind: "assaultRally", campId, count: 2 }]);
+  assert.deepEqual(one.spawns, [
+    {
+      id: "pine-ambush-r0", kind: "saber-bandit", name: "刀匪", weapon: "sword",
+      dx: radius * 0.9, dz: -3, hp: 100, damageScale: 0.42, aggro: radius + 14, leash: radius + 4,
+    },
+    {
+      id: "pine-ambush-r1", kind: "archer", name: "弓手", weapon: "bow",
+      dx: -radius * 0.9, dz: -3, hp: 80, damageScale: 0.42, aggro: radius + 14, leash: radius + 4,
+    },
+  ]);
+  // 原记录未被就地改写。
+  assert.equal(rec.rallied, false);
+  assert.equal(rec.initial, 4);
+  assert.equal(rec.morale, 100);
+  // 回扑后 initial=3 → 新 line = floor(1.2) = 1；2 人未到线。
+  const two = assaultTick({
+    campId, campRadius: radius, aliveIds: ["pine-ambush-r0", "pine-ambush-r1"], record: one.record, generalDead: false, full: true,
+  });
+  assert.equal(two.record.morale, 67);
+  assert.equal(two.record.routed, false);
+  assert.deepEqual(two.events, []);
+  assert.equal(two.record.ambush, "engineer", "变局记录保留");
+  // 再掉到 1 人（已回扑过且 <= line）→ 溃退，不再回扑。
+  const rout = assaultTick({
+    campId, campRadius: radius, aliveIds: ["pine-ambush-r0"], record: two.record, generalDead: false, full: true,
+  });
+  assert.equal(rout.record.routed, true);
+  assert.equal(rout.routed, true);
+  assert.deepEqual(rout.routIds, ["pine-ambush-r0"]);
+  assert.deepEqual(rout.events, [{ kind: "assaultRout", campId }]);
+  assert.deepEqual(rout.spawns, []);
+  assert.equal(rout.record.morale, 33);
+  assert.equal(rout.record.initial, 3);
+  // 已溃退后不再复发。
+  const after = assaultTick({
+    campId, campRadius: radius, aliveIds: ["pine-ambush-r0"], record: rout.record, generalDead: false, full: true,
+  });
+  assert.deepEqual(after.events, []);
+  assert.equal(after.routed, false);
+});
+
+test("assault：回扑分支优先于斩将溃退（else-if）", () => {
+  const campId = "summit";
+  const rec = { initial: 10, rallied: false, routed: false, morale: 100, ambush: "engineer", ambushDone: true, generalDead: false };
+  const aliveIds = ["summit-0", "summit-1", "summit-2", "summit-3"]; // 4 <= line 4，且 40 − 45 → 0 <= 20
+  const tick = assaultTick({ campId, campRadius: 14, aliveIds, record: rec, generalDead: true, full: false });
+  assert.equal(tick.record.rallied, true);
+  assert.equal(tick.record.routed, false);
+  assert.equal(tick.record.morale, 100);
+  assert.deepEqual(tick.events.map((e) => e.kind), ["assaultGeneralDown", "assaultRally"]);
+  assert.equal(tick.spawns.length, 2);
+});
+
+test("assault：全灭（alive 0）既不回扑也不溃退，士气 0", () => {
+  const rec = { initial: 5, rallied: false, routed: false, morale: 100, ambush: "engineer", ambushDone: true, generalDead: false };
+  const tick = assaultTick({ campId: "summit", campRadius: 14, aliveIds: [], record: rec, generalDead: false, full: false });
+  assert.equal(tick.record.morale, 0);
+  assert.equal(tick.record.rallied, false);
+  assert.equal(tick.record.routed, false);
+  assert.deepEqual(tick.events, []);
+  assert.deepEqual(tick.spawns, []);
+});
+
+test("assault：bossPhaseFor 阈值 66% / 33%（严格大于）", () => {
+  assert.equal(bossPhaseFor(100, 100), 1);
+  assert.equal(bossPhaseFor(67, 100), 1, "0.67 > 0.66");
+  assert.equal(bossPhaseFor(66, 100), 2, "0.66 不大于 0.66 → 二阶段");
+  assert.equal(bossPhaseFor(34, 100), 2, "0.34 > 0.33");
+  assert.equal(bossPhaseFor(33, 100), 3, "0.33 不大于 0.33 → 三阶段");
+  assert.equal(bossPhaseFor(0, 100), 3);
+  assert.equal(bossPhaseFor(50, 0), 1, "maxHp 0 视为满血");
+  assert.equal(bossPhaseFor(132, 200), 2, "132/200=0.66 → 2");
+  assert.equal(bossPhaseFor(66, 200), 3, "66/200=0.33 → 3");
+  assert.equal(bossPhaseFor(133, 200), 1, "133/200=0.665 → 1");
+});
+
+test("assault：bossTick 只升不降，首次进 ≥2 阶段唤 2 弓手（跳级也只唤一次）", () => {
+  const start = bossTick({ phase: 1, hp: 70, maxHp: 100, archersSpawned: false, full: false });
+  assert.deepEqual(start, { phase: 1, advancedTo: null, archersSpawned: false, spawns: [] });
+  const toTwo = bossTick({ phase: 1, hp: 66, maxHp: 100, archersSpawned: false, full: false });
+  assert.equal(toTwo.phase, 2);
+  assert.equal(toTwo.advancedTo, 2);
+  assert.equal(toTwo.archersSpawned, true);
+  assert.deepEqual(toTwo.spawns, [
+    { id: "summit-b0", kind: "archer", name: "弓手", weapon: "bow", dx: 2.2, dz: 1.5, hp: 60, damageScale: 0.34, aggro: 34, leash: 24 },
+    { id: "summit-b1", kind: "archer", name: "弓手", weapon: "bow", dx: -2.2, dz: 1.5, hp: 60, damageScale: 0.34, aggro: 34, leash: 24 },
+  ]);
+  const toThree = bossTick({ phase: 2, hp: 30, maxHp: 100, archersSpawned: true, full: true });
+  assert.equal(toThree.phase, 3);
+  assert.equal(toThree.advancedTo, 3);
+  assert.equal(toThree.archersSpawned, true);
+  assert.deepEqual(toThree.spawns, [], "弓手不重复生成");
+  // 1 → 3 跳级：一次事件到 3，弓手照唤（full 系数 0.42）。
+  const skip = bossTick({ phase: 1, hp: 10, maxHp: 100, archersSpawned: false, full: true });
+  assert.equal(skip.phase, 3);
+  assert.equal(skip.advancedTo, 3);
+  assert.equal(skip.archersSpawned, true);
+  assert.equal(skip.spawns.length, 2);
+  assert.ok(skip.spawns.every((s) => s.damageScale === 0.42));
+  // 只升不降：phase 3 时血回满也不回退。
+  const back = bossTick({ phase: 3, hp: 100, maxHp: 100, archersSpawned: true, full: false });
+  assert.deepEqual(back, { phase: 3, advancedTo: null, archersSpawned: true, spawns: [] });
+  // 三阶段冷却 ×0.55、每 2 刀红光；之前 ×1、每 3 刀红光（距离严格 < 4.2）。
+  assert.equal(bossCooldownScale(3), 0.55);
+  assert.equal(bossCooldownScale(2), 1);
+  assert.equal(bossRedSlashWanted(2, 3, 1), true);
+  assert.equal(bossRedSlashWanted(2, 2, 1), false);
+  assert.equal(bossRedSlashWanted(3, 2, 1), true);
+  assert.equal(bossRedSlashWanted(3, 3, 1), false);
+  assert.equal(bossRedSlashWanted(3, 0, 4.19), true);
+  assert.equal(bossRedSlashWanted(3, 0, 4.2), false, "距离阈值严格小于 4.2");
+});
+
+test("assault：将军与亲卫——半血 ≤60 才召且只召一次，站位与数值固定", () => {
+  assert.equal(generalGuardSpawnCondition(61, false), false);
+  assert.equal(generalGuardSpawnCondition(60, false), true, "hp 恰好 60 触发");
+  assert.equal(generalGuardSpawnCondition(59, false), true);
+  assert.equal(generalGuardSpawnCondition(60, true), false, "已召过不再召");
+  assert.equal(generalGuardSpawnCondition(0, false), true);
+  assert.equal(generalGuardSpawnCondition(0, true), false);
+  assert.deepEqual(generalSpawn("foothill", 8, false), {
+    id: "foothill-g0", kind: "saber-bandit", name: "将军", weapon: "sword",
+    dx: 0.5, dz: 2.6, hp: 150, damageScale: 0.4, aggro: 20, leash: 12,
+  });
+  assert.equal(generalSpawn("foothill", 8, true).damageScale, 0.5, "full 将军 0.5");
+  assert.deepEqual(generalGuardSpawns("stockade", false), [
+    { id: "stockade-g1", kind: "shield-bandit", name: "亲卫", weapon: "sword", dx: 1.3, dz: 1.2, hp: 70, damageScale: 0.34, aggro: 30, leash: 20 },
+    { id: "stockade-g2", kind: "saber-bandit", name: "亲卫", weapon: "sword", dx: -1.3, dz: 1.2, hp: 70, damageScale: 0.34, aggro: 30, leash: 20 },
+  ]);
+  assert.ok(generalGuardSpawns("stockade", true).every((g) => g.damageScale === 0.42));
+  assert.equal(generalRedSlashWanted(0, 4.19), true);
+  assert.equal(generalRedSlashWanted(2, 4.19), true);
+  assert.equal(generalRedSlashWanted(1, 4.19), false, "每隔一刀");
+  assert.equal(generalRedSlashWanted(0, 4.2), false, "距离严格小于 4.2");
+  assert.equal(generalRedSlashWanted(1, 10), false);
+});
+
+test("assault：allyTarget 集火优先（focus）→ 最近敌兵（42m 上限、先到先得）", () => {
+  const ally = { x: 0, z: 0 };
+  const view = (id, x, z, extra = {}) => ({ id, team: "bandit", dead: false, x, y: 0, z, ...extra });
+  const enemies = [
+    view("near", 0, 5),
+    view("far", 0, 20),
+    view("focus", 30, 0),
+    view("dead", 0, 1, { dead: true }),
+    { id: "ally-9", team: "player", dead: false, x: 0, y: 0, z: 2 },
+  ];
+  assert.equal(allyTarget("follow", "focus", ally, enemies).id, "near", "非集火指令忽略集火目标");
+  assert.equal(allyTarget("charge", null, ally, enemies).id, "near");
+  assert.equal(allyTarget("focus", "focus", ally, enemies).id, "focus", "集火目标存活直接锁定（哪怕更远）");
+  assert.equal(allyTarget("focus", "dead", ally, enemies).id, "near", "集火目标已死 → 回落最近");
+  assert.equal(allyTarget("focus", "nope", ally, enemies).id, "near", "集火目标不存在 → 回落最近");
+  assert.equal(allyTarget("focus", "ally-9", ally, enemies).id, "near", "集火目标须是 bandit");
+  // 平距离先到先得（严格小于）。
+  const tie = [view("first", 3, 4), view("second", 4, 3)];
+  assert.equal(allyTarget("follow", null, ally, tie).id, "first");
+  // 42m 上限：恰好 42 仍可选，超过 42 为 null。
+  assert.equal(allyTarget("follow", null, ally, [view("edge", 42, 0)]).id, "edge");
+  assert.equal(allyTarget("follow", null, ally, [view("over", 42.01, 0)]), null);
+  assert.equal(allyTarget("follow", null, ally, []), null, "无敌人为 null");
+  assert.equal(allyTarget("follow", null, ally, [view("dead", 1, 0, { dead: true })]), null);
+  // 集火目标不受 42m 上限限制。
+  assert.equal(allyTarget("focus", "faraway", ally, [view("faraway", 100, 0)]).id, "faraway");
+});
+
+test("assault：allyDecision follow——7.5m 内接敌、否则 4.2m 外跟玩家、以内原地", () => {
+  const sword = meleeReach("sword", 0);
+  const ally = { x: 0, y: 0, z: 0, weapon: "sword" };
+  const player = { x: 0, y: 0, z: 0 };
+  const enemyAt = (z, id = "e0") => [{ id, team: "bandit", dead: false, x: 0, y: 0, z }];
+  // 敌兵 5m（< 7.5）：放弃跟队，上去接敌。
+  const engage = allyDecision({ order: "follow", focusId: null, ally, player, enemies: enemyAt(5) });
+  assert.equal(engage.targetId, "e0");
+  assert.equal(engage.engage, true);
+  assert.equal(engage.move, true);
+  assert.equal(engage.moveX, 0);
+  assert.equal(engage.moveZ, 5);
+  assert.equal(engage.yaw, 0);
+  assert.equal(engage.inStrikeRange, false);
+  // 敌兵 7.5m（不 < 7.5），玩家 5m 外（> 4.2）：不接敌，跑回玩家身边。
+  const back = allyDecision({ order: "follow", focusId: null, ally, player: { x: 0, y: 0, z: 5 }, enemies: enemyAt(7.5) });
+  assert.equal(back.engage, false);
+  assert.equal(back.move, true);
+  assert.equal(back.moveZ, 5);
+  assert.equal(back.inStrikeRange, false);
+  // 敌兵 8m，玩家 1m 内（<= 4.2）：原地待命。
+  const stay = allyDecision({ order: "follow", focusId: null, ally, player: { x: 1, y: 0, z: 0 }, enemies: enemyAt(8) });
+  assert.equal(stay.engage, false);
+  assert.equal(stay.move, false);
+  assert.equal(stay.yaw, null);
+  assert.equal(stay.targetId, "e0", "仍报告最近目标");
+  // 无敌人且玩家 3m（<= 4.2）：原地；10m：跟上去。
+  const idle = allyDecision({ order: "follow", focusId: null, ally, player: { x: 0, y: 0, z: 3 }, enemies: [] });
+  assert.equal(idle.targetId, null);
+  assert.equal(idle.move, false);
+  const trail = allyDecision({ order: "follow", focusId: null, ally, player: { x: 0, y: 0, z: 10 }, enemies: [] });
+  assert.equal(trail.move, true);
+  assert.equal(trail.moveZ, 10);
+  assert.equal(trail.yaw, 0);
+  // 接敌停步阈值 reach × 0.75；进入 reach + 0.15 即出手。
+  const near = allyDecision({ order: "follow", focusId: null, ally, player, enemies: enemyAt(sword * 0.7) });
+  assert.equal(near.engage, true);
+  assert.equal(near.move, false, "reach×0.7 已入停步圈");
+  assert.equal(near.inStrikeRange, true);
+  assert.equal(near.strikeYaw, 0);
+  const edge = allyDecision({ order: "follow", focusId: null, ally, player, enemies: enemyAt(sword * 0.8) });
+  assert.equal(edge.move, true, "reach×0.8 仍在圈外");
+  assert.equal(edge.inStrikeRange, true);
+  assert.equal(edge.strikeYaw, 0);
+});
+
+test("assault：allyDecision charge / focus——有目标就接敌，无目标时 4.2m 外回玩家、以内原地", () => {
+  const ally = { x: 0, y: 0, z: 0, weapon: "sword" };
+  const player = { x: 0, y: 0, z: 0 };
+  const enemies = [
+    { id: "a", team: "bandit", dead: false, x: 20, y: 0, z: 0 },
+    { id: "b", team: "bandit", dead: false, x: 30, y: 0, z: 0 },
+  ];
+  // charge：最近目标 20m 也直接压上去（不受 7.5m 限制）。
+  const charge = allyDecision({ order: "charge", focusId: null, ally, player, enemies });
+  assert.equal(charge.targetId, "a");
+  assert.equal(charge.engage, true);
+  assert.equal(charge.move, true);
+  assert.equal(charge.moveX, 20);
+  assert.equal(charge.yaw, Math.PI / 2);
+  // focus：锁定集火目标 b（即使 a 更近）。
+  const focus = allyDecision({ order: "focus", focusId: "b", ally, player, enemies });
+  assert.equal(focus.targetId, "b");
+  assert.equal(focus.engage, true);
+  assert.equal(focus.move, true);
+  assert.equal(focus.moveX, 30);
+  // focus 目标不存在 → 回落最近 a。
+  const fallback = allyDecision({
+    order: "focus", focusId: "gone", ally, player,
+    enemies: [enemies[0], { id: "dead", team: "bandit", dead: true, x: 1, y: 0, z: 0 }],
+  });
+  assert.equal(fallback.targetId, "a");
+  // charge 无目标：玩家 5m 外回玩家（不接敌、停步 0.5）。
+  const back = allyDecision({ order: "charge", focusId: null, ally, player: { x: 0, y: 0, z: 5 }, enemies: [] });
+  assert.equal(back.targetId, null);
+  assert.equal(back.engage, false);
+  assert.equal(back.move, true);
+  assert.equal(back.moveZ, 5);
+  assert.equal(back.inStrikeRange, false);
+  // charge 无目标：玩家 2m 内原地。
+  const stay = allyDecision({ order: "charge", focusId: null, ally, player: { x: 2, y: 0, z: 0 }, enemies: [] });
+  assert.equal(stay.move, false);
+  assert.equal(stay.engage, false);
+});
+
+test("assault：allyDecision hold——原地不动，只在 reach+0.2 内接敌、reach+0.15 内出手", () => {
+  const sword = meleeReach("sword", 0);
+  const ally = { x: 0, y: 0, z: 0, weapon: "sword" };
+  const player = { x: 50, y: 0, z: 50 }; // 玩家跑远也不动
+  const enemyAt = (z, y = 0) => [{ id: "e0", team: "bandit", dead: false, x: 0, y, z }];
+  // 结阵永远不 move（go 自己），即便玩家在 70m 外。
+  const idle = allyDecision({ order: "hold", focusId: null, ally, player, enemies: enemyAt(30) });
+  assert.equal(idle.move, false);
+  assert.equal(idle.yaw, null);
+  assert.equal(idle.engage, false);
+  assert.equal(idle.inStrikeRange, false);
+  // reach+0.14 内：接敌且出手。
+  const strike = allyDecision({ order: "hold", focusId: null, ally, player, enemies: enemyAt(sword + 0.14) });
+  assert.equal(strike.engage, true);
+  assert.equal(strike.inStrikeRange, true);
+  assert.equal(strike.strikeYaw, 0);
+  assert.equal(strike.move, false);
+  // reach+0.16：仍在 +0.2 的接敌圈内，但够不着出手。
+  const gap = allyDecision({ order: "hold", focusId: null, ally, player, enemies: enemyAt(sword + 0.16) });
+  assert.equal(gap.engage, true);
+  assert.equal(gap.inStrikeRange, false);
+  assert.equal(gap.strikeYaw, null);
+  assert.equal(gap.move, false);
+  // reach+0.19 仍接敌；reach+0.21 超出不接敌，但仍报告目标。
+  const inside = allyDecision({ order: "hold", focusId: null, ally, player, enemies: enemyAt(sword + 0.19) });
+  assert.equal(inside.engage, true);
+  const out = allyDecision({ order: "hold", focusId: null, ally, player, enemies: enemyAt(sword + 0.21) });
+  assert.equal(out.engage, false);
+  assert.equal(out.inStrikeRange, false);
+  assert.equal(out.targetId, "e0");
+  // 高度差计入 meleeReach：同水平距离、目标抬高 2m 后够不着。
+  const high = allyDecision({ order: "hold", focusId: null, ally, player, enemies: enemyAt(sword - 0.5, 2) });
+  assert.equal(high.engage, false, "抬高 2m 后 3D 可达距离变短");
+  // 枪勇 reach 更长：同一距离下能接敌。
+  const spearReach = meleeReach("spear", 0);
+  const spear = allyDecision({
+    order: "hold", focusId: null, ally: { x: 0, y: 0, z: 0, weapon: "spear" }, player, enemies: enemyAt(spearReach + 0.19),
+  });
+  assert.equal(spear.engage, true);
+});
+
+test("assault：allyDownTick——倒地 20s、玩家 1.7m 内才扣、归零以 50% 血起身", () => {
+  // 正常站着的义军：原样返回。
+  assert.deepEqual(allyDownTick({ hp: 40, maxHp: 90, down: undefined, distanceToPlayer: 0, dt: 1 }), { down: undefined, revived: false, revivedHp: 40 });
+  // 刚倒地（hp<=0）且玩家不在 1.7m 内：只挂上 20s 计时。
+  assert.deepEqual(allyDownTick({ hp: 0, maxHp: 90, down: undefined, distanceToPlayer: 1.7, dt: 0.5 }), { down: 20, revived: false, revivedHp: 0 });
+  // 刚倒地且玩家就在旁边：当帧就扣 dt（但不会 0.5s 就起身）。
+  assert.deepEqual(allyDownTick({ hp: 0, maxHp: 90, down: undefined, distanceToPlayer: 1.69, dt: 0.5 }), { down: 19.5, revived: false, revivedHp: 0 });
+  // 倒计时中，玩家走远：不扣计时。
+  assert.deepEqual(allyDownTick({ hp: 0, maxHp: 90, down: 5, distanceToPlayer: 2, dt: 1 }), { down: 5, revived: false, revivedHp: 0 });
+  // 已倒地（down 有值）即使 hp>0 也照常走计时。
+  assert.deepEqual(allyDownTick({ hp: 10, maxHp: 90, down: 5, distanceToPlayer: 2, dt: 1 }), { down: 5, revived: false, revivedHp: 10 });
+  // 倒计时中，玩家贴近：扣到 0 以下 → 起身，气血取 maxHp 的一半四舍五入。
+  assert.deepEqual(allyDownTick({ hp: 0, maxHp: 90, down: 0.4, distanceToPlayer: 1, dt: 0.5 }), { down: undefined, revived: true, revivedHp: 45 });
+  assert.deepEqual(allyDownTick({ hp: 0, maxHp: 65, down: 0.4, distanceToPlayer: 0, dt: 0.4 }), { down: undefined, revived: true, revivedHp: 33 });
+  // 恰好扣到 0（<= 0）也起身。
+  assert.deepEqual(allyDownTick({ hp: 0, maxHp: 80, down: 0.5, distanceToPlayer: 0, dt: 0.5 }), { down: undefined, revived: true, revivedHp: 40 });
+  // 还没扣完：继续倒数。
+  assert.deepEqual(allyDownTick({ hp: 0, maxHp: 90, down: 0.6, distanceToPlayer: 1, dt: 0.5 }), { down: 0.6 - 0.5, revived: false, revivedHp: 0 });
+});
+
+test("assault：义军 8 人编组、出生阵型与重生站位", () => {
+  assert.deepEqual(ALLY_DEFS.map((d) => d.id), ["ally-0", "ally-1", "ally-2", "ally-3", "ally-4", "ally-5", "ally-6", "ally-7"]);
+  assert.deepEqual(ALLY_DEFS.map((d) => [d.name, d.weapon, d.hp, d.kind]), [
+    ["刀勇", "sword", 90, "saber-bandit"],
+    ["刀勇", "sword", 90, "saber-bandit"],
+    ["刀勇", "sword", 90, "saber-bandit"],
+    ["刀勇", "sword", 90, "saber-bandit"],
+    ["枪勇", "spear", 80, "spear-guard"],
+    ["枪勇", "spear", 80, "spear-guard"],
+    ["弓勇", "bow", 65, "archer"],
+    ["旗手", "sword", 70, "saber-bandit"],
+  ]);
+  // 两排四列站在玩家身后：col = (k % 4) − 1.5，row = floor(k / 4)。
+  const p0 = allyFormationPoint(0, 10, 20);
+  assert.ok(Math.abs(p0.x - (10 + (-1.5) * 1.45 - 0.8)) < 1e-12);
+  assert.ok(Math.abs(p0.z - (20 - 2.2)) < 1e-12);
+  const p4 = allyFormationPoint(4, 10, 20);
+  assert.ok(Math.abs(p4.x - (10 - 1.5 * 1.45 - 0.8)) < 1e-12);
+  assert.ok(Math.abs(p4.z - (20 - 2.2 - 1.5)) < 1e-12);
+  const p7 = allyFormationPoint(7, 10, 20);
+  assert.ok(Math.abs(p7.x - (10 + 1.5 * 1.45 - 0.8)) < 1e-12);
+  assert.ok(Math.abs(p7.z - (20 - 2.2 - 1.5)) < 1e-12);
+  // 重生站位：第 2 位（index 1）偏右 +1.5，其余偏左 −1.5；越靠后越往后 0.9。
+  const r0 = allyRespawnPoint(0, 3, 4);
+  assert.ok(Math.abs(r0.x - 1.5) < 1e-12);
+  assert.ok(Math.abs(r0.z - 2.5) < 1e-12);
+  const r1 = allyRespawnPoint(1, 3, 4);
+  assert.ok(Math.abs(r1.x - 4.5) < 1e-12);
+  assert.ok(Math.abs(r1.z - 1.6) < 1e-12);
+  const r2 = allyRespawnPoint(2, 3, 4);
+  assert.ok(Math.abs(r2.x - 1.5) < 1e-12);
+  assert.ok(Math.abs(r2.z - (4 - 1.5 - 1.8)) < 1e-12);
+});
+
+test("assault：warGarrisonActive（war || assault）与 isAssaultOrder 四令白名单", () => {
+  assert.deepEqual(
+    [[false, false], [true, false], [false, true], [true, true]].map(([w, a]) => warGarrisonActive(w, a)),
+    [false, true, true, true],
+  );
+  assert.deepEqual([...ASSAULT_ORDERS], ["follow", "charge", "hold", "focus"]);
+  for (const ok of ["follow", "charge", "hold", "focus"]) assert.equal(isAssaultOrder(ok), true);
+  for (const bad of ["", "FOLLOW", "attack", "focus ", "holdx", "follow,charge"]) assert.equal(isAssaultOrder(bad), false);
+});
+
+test("攻坚模式接入 world：义军 8 人 + 每寨将军 g0 + 指令白名单 + 关闭复原", () => {
+  const idle = {
+    forward: 0, right: 0, sprint: false, jump: false, climb: false,
+    attack: false, guard: false, aimYaw: 0, weapon: null,
+  };
+  const world = createWorld(null, false, false, false, false, false, false, false, false, false);
+  assert.equal(world.assaultEnabled, false);
+  world.setAssaultEnabled(true);
+  world.update(1 / 60, idle);
+  const allies = world.enemies.filter((e) => e.team === "player");
+  assert.deepEqual(allies.map((e) => e.id), ["ally-0", "ally-1", "ally-2", "ally-3", "ally-4", "ally-5", "ally-6", "ally-7"]);
+  assert.deepEqual(allies.map((e) => e.weapon), ["sword", "sword", "sword", "sword", "spear", "spear", "bow", "sword"]);
+  assert.deepEqual(allies.map((e) => e.maxHp), [90, 90, 90, 90, 80, 80, 65, 70]);
+  const generals = world.enemies.filter((e) => e.id.endsWith("-g0"));
+  assert.equal(generals.length, CAMPS.length, "每个未清据点一名将军");
+  assert.ok(generals.every((g) => g.name === "将军" && g.hp === 150 && g.maxHp === 150 && g.weapon === "sword"));
+  assert.equal(world.bossPhase, 1);
+  assert.equal(world.assaultState.allies.length, 8);
+  assert.equal(world.assaultState.order, "follow");
+  world.setAssaultOrder("hold");
+  assert.equal(world.assaultState.order, "hold");
+  world.setAssaultOrder("bogus");
+  assert.equal(world.assaultState.order, "hold", "非法指令被忽略");
+  for (const order of ["follow", "charge", "focus", "hold"]) {
+    world.setAssaultOrder(order);
+    assert.equal(world.assaultState.order, order);
+  }
+  // 关掉攻坚模式：义军与将军被清掉，状态归零。
+  world.setAssaultEnabled(false);
+  assert.equal(world.assaultEnabled, false);
+  assert.equal(world.enemies.filter((e) => e.team === "player").length, 0);
+  assert.equal(world.enemies.filter((e) => e.id.endsWith("-g0")).length, 0);
+  assert.equal(world.bossPhase, 1);
 });
 
 console.log("");

@@ -35,7 +35,7 @@ import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
 import { CreateIcoSphere } from "@babylonjs/core/Meshes/Builders/icoSphereBuilder";
 import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline";
 import type { Prop } from "./scatter.ts";
-import type { Materials } from "./materials.ts";
+import { releaseTextureCanvas, type Materials } from "./materials.ts";
 import type { PostLevel, QualityConfig } from "./quality.ts";
 import {
   GRID_STEP,
@@ -169,18 +169,42 @@ function terrainColor(x: number, z: number) {
   return [c[0] * shade, c[1] * shade, c[2] * shade];
 }
 
+/**
+ * 静态网格上传后丢掉 CPU 侧顶点副本：Babylon 的 VertexBuffer 默认把上传用的数组一直攥在手里，
+ * 而地形这类网格建好后既不更新也不拾取，CPU 副本纯粹白占 JS 堆。
+ * 只对非 updatable 的缓冲生效；调用前包围盒已在 applyToMesh 里算好。
+ */
+function releaseCpuVertexData(mesh: Mesh) {
+  type GpuBuffer = { _data?: unknown; _updatable?: boolean; isUpdatable?: () => boolean };
+  const geometry = mesh.geometry as unknown as { _vertexBuffers?: Record<string, { _buffer?: GpuBuffer | null }> } | null;
+  const buffers = geometry?._vertexBuffers;
+  if (!buffers) return;
+  for (const kind of Object.keys(buffers)) {
+    const buf = buffers[kind]?._buffer;
+    // 只动静态缓冲（updatable=false）：上传完成后 Buffer 里的 CPU 数组副本可以交还 GC。
+    if (buf && buf._updatable === false) buf._data = null;
+  }
+}
+
 function chunkMesh(scene: Scene, cx: number, cz: number, material: StandardMaterial) {
   const cells = CHUNK / GRID_STEP;
+  const row = cells + 1;
+  const vertCount = row * row;
   const x0 = -WORLD_HALF + cx * CHUNK;
   const z0 = -WORLD_HALF + cz * CHUNK;
   const ix0 = Math.round((x0 + WORLD_HALF) / GRID_STEP);
   const iz0 = Math.round((z0 + WORLD_HALF) / GRID_STEP);
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  const normals: number[] = [];
+  // 直接写进定长类型化数组：Babylon 会把上传用的数组原样留在 VertexBuffer/Geometry 上，
+  // 传普通 number[] 等于把整份顶点数据以 8 字节/数的 double 再存一份在 JS 堆里。
+  // 16 m 区块每块 4225 顶点 < 65535，索引用 Uint16Array 即可（GPU 上传同样是 16 位）。
+  const positions = new Float32Array(vertCount * 3);
+  const colors = new Float32Array(vertCount * 4);
+  const uvs = new Float32Array(vertCount * 2);
+  const normals = new Float32Array(vertCount * 3);
+  const indices = new Uint16Array(cells * cells * 6);
 
+  let p = 0;
+  let q = 0;
   for (let iz = 0; iz <= cells; iz++) {
     for (let ix = 0; ix <= cells; ix++) {
       const gx = ix0 + ix;
@@ -188,23 +212,38 @@ function chunkMesh(scene: Scene, cx: number, cz: number, material: StandardMater
       const x = -WORLD_HALF + gx * GRID_STEP;
       const z = -WORLD_HALF + gz * GRID_STEP;
       const y = heights[gz * VERTS + gx];
-      positions.push(x, y, z);
+      positions[p] = x;
+      positions[p + 1] = y;
+      positions[p + 2] = z;
       // 8.5 m 一铺：近景地面纹理更细，减少「糊成一片」（评审意见）。
-      uvs.push(x / 8.5, z / 8.5);
+      uvs[q] = x / 8.5;
+      uvs[q + 1] = z / 8.5;
       const n = normalAt(x, z);
-      normals.push(n.x, n.y, n.z);
+      normals[p] = n.x;
+      normals[p + 1] = n.y;
+      normals[p + 2] = n.z;
       const c = terrainColor(x, z);
-      colors.push(c[0], c[1], c[2], 1);
+      colors[q * 2] = c[0];
+      colors[q * 2 + 1] = c[1];
+      colors[q * 2 + 2] = c[2];
+      colors[q * 2 + 3] = 1;
+      p += 3;
+      q += 2;
     }
   }
-  const row = cells + 1;
+  let k = 0;
   for (let iz = 0; iz < cells; iz++) {
     for (let ix = 0; ix < cells; ix++) {
       const a = iz * row + ix;
       const b = a + 1;
       const c = a + row;
       const d = c + 1;
-      indices.push(a, b, c, b, d, c);
+      indices[k++] = a;
+      indices[k++] = b;
+      indices[k++] = c;
+      indices[k++] = b;
+      indices[k++] = d;
+      indices[k++] = c;
     }
   }
 
@@ -216,6 +255,7 @@ function chunkMesh(scene: Scene, cx: number, cz: number, material: StandardMater
   data.colors = colors;
   data.uvs = uvs;
   data.applyToMesh(mesh);
+  releaseCpuVertexData(mesh);
   mesh.material = material;
   mesh.isPickable = false;
   mesh.receiveShadows = true;
@@ -234,12 +274,15 @@ function makeTex(scene: Scene, name: string, canvas: HTMLCanvasElement, opts: { 
   tex.anisotropicFilteringLevel = 4;
   if (opts.alpha) tex.hasAlpha = true;
   tex.update();
+  // 上传后丢掉 canvas 引用：环境贴图建好后不再重画，CPU 侧画布内存还给浏览器。
+  releaseTextureCanvas(tex);
   return tex;
 }
 
 function cloudCanvas(seed: number) {
-  const w = 256;
-  const h = 128;
+  // 云是柔边水墨笔触，远处看 128×64 与 256×128 的差别在 mipmap 下基本看不出来。
+  const w = 128;
+  const h = 64;
   const c = makeCanvas(w, h);
   const ctx = c.getContext("2d")!;
   const r = rng(seed);
@@ -282,7 +325,8 @@ function cloudCanvas(seed: number) {
 }
 
 function sunGlowCanvas() {
-  const size = 256;
+  // 纯径向渐变，128 已足够平滑（原来 256 的 80% 像素都是同一个黑/透明）。
+  const size = 128;
   const c = makeCanvas(size);
   const ctx = c.getContext("2d")!;
   ctx.fillStyle = "#000000";
@@ -371,7 +415,8 @@ function flowerCanvas() {
 }
 
 function foamCanvas() {
-  const size = 256;
+  // 泡沫是重复平铺的柔边斑块（uv = x/5.5），128 与 256 在岸线过渡处看不出差别。
+  const size = 128;
   const c = makeCanvas(size);
   const ctx = c.getContext("2d")!;
   const r = rng(911);
@@ -609,10 +654,10 @@ function cardTemplate(scene: Scene, name: string, mat: StandardMaterial, width: 
   }
   const mesh = new Mesh(name, scene);
   const data = new VertexData();
-  data.positions = pos;
-  data.indices = idx;
-  data.normals = nrm;
-  data.uvs = uvs;
+  data.positions = new Float32Array(pos);
+  data.indices = new Uint16Array(idx);
+  data.normals = new Float32Array(nrm);
+  data.uvs = new Float32Array(uvs);
   data.applyToMesh(mesh);
   mesh.material = mat;
   mesh.isPickable = false;
@@ -788,6 +833,7 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 8, 512);
     skyTex.update(false);
+    releaseTextureCanvas(skyTex);
   }
   const skyMat = new StandardMaterial("sky", scene);
   skyMat.disableLighting = true;
@@ -828,8 +874,10 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     { mat: null as unknown as StandardMaterial, count: 5 },
     { mat: null as unknown as StandardMaterial, count: 4 },
   ];
+  // 三组云共用一张云带贴图：它们只是透明度不同、互相叠在一起，各画一张既多占显存又没多出可见细节。
+  const cloudTex = makeTex(scene, "cloud", cloudCanvas(3100), { alpha: true, clamp: true });
   cloudSets.forEach((set, ci) => {
-    const tex = makeTex(scene, `cloud-${ci}`, cloudCanvas(3100 + ci * 17), { alpha: true, clamp: true });
+    const tex = cloudTex;
     const mat = new StandardMaterial(`cloud-mat-${ci}`, scene);
     mat.disableLighting = true;
     mat.emissiveTexture = tex;
@@ -909,11 +957,12 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     }
     const mesh = new Mesh(`ridge-${li}`, scene);
     const data = new VertexData();
-    data.positions = positions;
-    data.indices = indices;
-    data.colors = colors;
-    data.normals = positions.map((_, i) => (i % 3 === 1 ? 1 : i % 3 === 0 ? -0.2 : 0));
+    data.positions = new Float32Array(positions);
+    data.indices = new Uint16Array(indices);
+    data.colors = new Float32Array(colors);
+    data.normals = new Float32Array(positions.map((_, i) => (i % 3 === 1 ? 1 : i % 3 === 0 ? -0.2 : 0)));
     data.applyToMesh(mesh);
+    releaseCpuVertexData(mesh);
     const mat = new StandardMaterial(`ridge-mat-${li}`, scene);
     mat.disableLighting = true;
     mat.diffuseColor = Color3.White();
@@ -967,11 +1016,12 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     }
     const mesh = new Mesh(`mist-${li}`, scene);
     const data = new VertexData();
-    data.positions = positions;
-    data.indices = indices;
-    data.colors = colors;
-    data.normals = positions.map((_, i) => (i % 3 === 1 ? 1 : 0));
+    data.positions = new Float32Array(positions);
+    data.indices = new Uint16Array(indices);
+    data.colors = new Float32Array(colors);
+    data.normals = new Float32Array(positions.map((_, i) => (i % 3 === 1 ? 1 : 0)));
     data.applyToMesh(mesh);
+    releaseCpuVertexData(mesh);
     mesh.hasVertexAlpha = true;
     const mat = new StandardMaterial(`mist-mat-${li}`, scene);
     mat.disableLighting = true;
@@ -1081,12 +1131,13 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     }
     water = new Mesh("lake", scene);
     const data = new VertexData();
-    data.positions = positions;
-    data.indices = indices;
-    data.colors = colors;
-    data.uvs = uvs;
-    data.normals = positions.map((_, i) => (i % 3 === 1 ? 1 : 0));
+    data.positions = new Float32Array(positions);
+    data.indices = new Uint16Array(indices);
+    data.colors = new Float32Array(colors);
+    data.uvs = new Float32Array(uvs);
+    data.normals = new Float32Array(positions.map((_, i) => (i % 3 === 1 ? 1 : 0)));
     data.applyToMesh(water);
+    releaseCpuVertexData(water);
     water.material = waterMat;
     water.isPickable = false;
     water.receiveShadows = true;
@@ -1094,12 +1145,13 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
     if (fIdx.length) {
       foam = new Mesh("lake-foam", scene);
       const fdata = new VertexData();
-      fdata.positions = fPos;
-      fdata.indices = fIdx;
-      fdata.colors = fCol;
-      fdata.uvs = fUv;
-      fdata.normals = fPos.map((_, i) => (i % 3 === 1 ? 1 : 0));
+      fdata.positions = new Float32Array(fPos);
+      fdata.indices = new Uint16Array(fIdx);
+      fdata.colors = new Float32Array(fCol);
+      fdata.uvs = new Float32Array(fUv);
+      fdata.normals = new Float32Array(fPos.map((_, i) => (i % 3 === 1 ? 1 : 0)));
       fdata.applyToMesh(foam);
+      releaseCpuVertexData(foam);
       const foamTex = makeTex(scene, "foam", foamCanvas());
       const foamMat = new StandardMaterial("foam-mat", scene);
       // 压低泡沫亮度与存在感：岸线是柔和浅水带，不是一圈白牙。
@@ -1281,6 +1333,12 @@ export function createEnvironment(scene: Scene, engine: Engine, camera: FreeCame
         }
       }
     }
+    // 实例矩阵已经烘进 thin instance 缓冲，散布点对象（每株草/花一个）不必再留。
+    for (const g of grassChunks) {
+      g.green.length = 0;
+      g.dry.length = 0;
+    }
+    for (const f of flowerChunks) f.length = 0;
     // 树/岩/草的 thin instance 不进级联阴影：数量大、阴影收益低，会把帧率砍半。
     // 建筑与人物才是需要投影的主体（由 render.ts 登记）。
   }

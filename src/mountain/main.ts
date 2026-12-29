@@ -17,6 +17,7 @@ import { flags, setFlag, type FeatureName } from "./features.ts";
 import { DEATH_LESSONS, type DeathLessonId } from "./lessons.ts";
 import { musicStateFor } from "./music.ts";
 import { RELIC_KIND_LABEL, SECRETS, SHRINE_STAT_LABEL, SHRINE_UPGRADE, secretY, type RelicKind, type ShrineStat } from "./secrets.ts";
+import { battleHudSummary, battleSnapshot, createBattle, stepBattle, type BattleState } from "./battlefield.ts";
 
 const STEP = 1 / 60;
 const WEAPONS: readonly WeaponId[] = ["sword", "spear", "whip", "bow"];
@@ -172,6 +173,20 @@ assaultToggle.addEventListener("click", () => {
   syncAssaultUi();
 });
 syncAssaultUi();
+
+// 会战沙盘（独立模式）：数据层在 battlefield.ts，渲染层由 renderer.syncBattle 按需建/拆。
+const battleToggle = el<HTMLButtonElement>("battle-toggle");
+function syncBattleUi() {
+  battleToggle.textContent = flags.battle ? "会战模式：开" : "会战模式：关";
+  battleToggle.setAttribute("aria-pressed", String(flags.battle));
+}
+let battleState: BattleState = createBattle();
+let battleActive = false;
+battleToggle.addEventListener("click", () => {
+  flags.battle = !flags.battle;
+  syncBattleUi();
+});
+syncBattleUi();
 
 function syncLessonsUi() {
   lessonsToggle.hidden = !flags.learning;
@@ -1088,7 +1103,7 @@ function updateHud(dt: number) {
   clearedEl.textContent = `${clearedCount} / ${world.camps.length}`;
   // 战争 / 攻坚模式战况条：敌军存活、士气、已破据点。
   if (warHud) {
-    const showWar = world.warEnabled || world.assaultEnabled;
+    const showWar = world.warEnabled || world.assaultEnabled || flags.battle;
     if (warHud.hidden === showWar) {
       warHud.hidden = !showWar;
       warHud.classList.toggle("show", showWar);
@@ -1102,6 +1117,11 @@ function updateHud(dt: number) {
         const orderName: Record<string, string> = { follow: "随行", charge: "突击", hold: "结阵", focus: "集火" };
         const allyAlive = st.allies.filter((a) => a.hp > 0 && a.down === 0).length;
         text = `攻坚模式 · 敌军 ${alive} · 士气 ${morale}% · 义军 ${allyAlive}/${st.allies.length} · 令：${orderName[st.order] ?? st.order} · 已破 ${clearedCount}/${world.camps.length}`;
+      }
+      if (flags.battle) {
+        const b = battleHudSummary(battleState);
+        text = `会战 · 我军 ${b.allyAlive} · 敌军 ${b.enemyAlive} · 士气 ${b.allyMorale}% / ${b.enemyMorale}%`;
+        if (b.phase === "ended" && b.winner) text += b.winner === "ally" ? " · 我军胜" : " · 敌军胜";
       }
       if (warHud.textContent !== text) warHud.textContent = text;
     }
@@ -1192,6 +1212,18 @@ function frame(now: number) {
     steps++;
   }
   if (acc > STEP * 5) acc = 0;
+
+  // 会战沙盘：只有 battle 开启才推进数据层并创建渲染网格；关闭时拆掉网格（no-op）。
+  if (flags.battle) {
+    if (!battleActive) {
+      battleState = createBattle();
+      battleActive = true;
+    }
+    stepBattle(battleState, dt);
+  } else if (battleActive) {
+    battleActive = false;
+  }
+  renderer.syncBattle(flags.battle ? battleState : null, dt);
 
   renderer.render(world, { yaw, pitch, distance, moving: true }, dt);
   if (firstFrameMarked && !firstFrameRendered) {
@@ -1289,7 +1321,11 @@ function begin(fresh: boolean) {
       if (!mapAtlas) ensureMapAtlas();
     }, 1200);
   }
-  yaw = world.player.yaw;
+  // 会战模式：开局把镜头转向南侧平原的战场（我军在前、敌军在后）。
+  yaw = flags.battle ? 0 : world.player.yaw;
+  if (flags.battle) {
+    world.player.yaw = 0;
+  }
   const controls = isTouch ? "左摇杆行走 · 右下出手 · 守字挡" : "WASD 行走 · 空格跳 · 左键攻击 · 右键格挡";
   showToast(`${OPENING}  ${controls}`, 6);
   lockPointer();
@@ -1371,6 +1407,7 @@ Object.assign(window, {
           syncWeaponSlots();
         }
         renderer?.setWeatherEnabled(flags.weather);
+        syncBattleUi();
         syncSecretsUi();
         syncLessonsUi();
         if (!flags.learning) {
@@ -1433,6 +1470,8 @@ Object.assign(window, {
         };
       },
     },
+    /** 会战沙盘验收用：只读快照（双军编成/存活/士气/阶段/事件）；未开启时 enabled:false。 */
+    get battle() { return battleSnapshot(battleState, flags.battle); },
     /** WP7 验收用：天气开关与只读快照（雾/雪只影响视觉）。 */
     weather: {
       get enabled() { return !!renderer && renderer.weather.enabled; },

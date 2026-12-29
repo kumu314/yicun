@@ -219,6 +219,16 @@ function normalCanvas(src: HTMLCanvasElement, strength: number) {
   return out;
 }
 
+/**
+ * 静态程序化贴图上传到 GPU 后，DynamicTexture 仍会攥着 CPU 侧 canvas 与 2D 上下文不放；
+ * 这些贴图建好后不会再重画，把引用清掉，画布后备内存交还浏览器（dispose 里已有可选链保护）。
+ */
+export function releaseTextureCanvas(tex: DynamicTexture) {
+  const internals = tex as unknown as { _canvas?: HTMLCanvasElement | null; _context?: CanvasRenderingContext2D | null };
+  internals._canvas = null;
+  internals._context = null;
+}
+
 function texFromCanvas(scene: Scene, name: string, canvas: HTMLCanvasElement, opts: { alpha?: boolean; gamma?: boolean } = {}) {
   const tex = new DynamicTexture(name, canvas, scene, true);
   tex.wrapU = Texture.WRAP_ADDRESSMODE;
@@ -228,10 +238,12 @@ function texFromCanvas(scene: Scene, name: string, canvas: HTMLCanvasElement, op
   if (opts.gamma === false) tex.gammaSpace = false;
   // 传入现成 canvas 时构造函数不会自动上传，必须手动 update 一次。
   tex.update();
+  releaseTextureCanvas(tex);
   return tex;
 }
 
-function normalTexFromCanvas(scene: Scene, name: string, canvas: HTMLCanvasElement, strength: number, maxSize = 256) {
+// 法线贴图只贡献凹凸细节，且远处本来就被 mipmap 抹平：默认 128 已足够，显式要 256 的（地面/水面）在调用处标明。
+function normalTexFromCanvas(scene: Scene, name: string, canvas: HTMLCanvasElement, strength: number, maxSize = 128) {
   const srcW = canvas.width;
   const srcH = canvas.height;
   const scale = Math.min(1, maxSize / Math.max(srcW, srcH));
@@ -255,7 +267,8 @@ function normalTexFromCanvas(scene: Scene, name: string, canvas: HTMLCanvasEleme
 // ——————————————————————————————————————————————————————————————
 
 function barkCanvas() {
-  const size = 512;
+  // 树干是细圆柱，512 的贴图在屏幕上落不到 100 px；256 看不出差别却省 3/4 显存。
+  const size = 256;
   const c = makeCanvas(size);
   const ctx = c.getContext("2d")!;
   const r = rng(101);
@@ -302,8 +315,10 @@ function barkCanvas() {
   return c;
 }
 
-function plankCanvas(seed: number, palette: string[], seam: string, nail: boolean) {
-  const size = 512;
+// size 默认 256：木板贴图在寨墙/栅栏上每块板只占几十像素，512 的细节看不出来。
+// 所有像素常数按 k = size/512 等比缩放，图案布局（5 行板、木节、钉子位置）与 512 时完全一致。
+function plankCanvas(seed: number, palette: string[], seam: string, nail: boolean, size = 256) {
+  const k = size / 512;
   const c = makeCanvas(size);
   const ctx = c.getContext("2d")!;
   const r = rng(seed);
@@ -315,42 +330,42 @@ function plankCanvas(seed: number, palette: string[], seam: string, nail: boolea
     ctx.fillRect(0, y0, size, rowH);
     // 横向木纹。
     for (let i = 0; i < 46; i++) {
-      const y = y0 + 3 + r() * (rowH - 6);
+      const y = y0 + 3 * k + r() * (rowH - 6 * k);
       ctx.strokeStyle = r() > 0.5 ? `rgba(38,26,16,${0.06 + r() * 0.17})` : `rgba(225,200,160,${0.04 + r() * 0.11})`;
-      ctx.lineWidth = 0.7 + r() * 1.8;
+      ctx.lineWidth = (0.7 + r() * 1.8) * k;
       ctx.beginPath();
       ctx.moveTo(0, y);
-      ctx.bezierCurveTo(size * 0.3, y + (r() - 0.5) * 12, size * 0.7, y + (r() - 0.5) * 12, size, y + (r() - 0.5) * 5);
+      ctx.bezierCurveTo(size * 0.3, y + (r() - 0.5) * 12 * k, size * 0.7, y + (r() - 0.5) * 12 * k, size, y + (r() - 0.5) * 5 * k);
       ctx.stroke();
     }
     // 板缝阴影 + 高光。
     ctx.fillStyle = seam;
-    ctx.fillRect(0, y0, size, 4);
+    ctx.fillRect(0, y0, size, 4 * k);
     ctx.fillStyle = "rgba(255,236,200,0.07)";
-    ctx.fillRect(0, y0 + 4, size, 2);
+    ctx.fillRect(0, y0 + 4 * k, size, 2 * k);
     // 木节。
     if (r() > 0.45) {
       const kx = r() * size;
       const ky = y0 + rowH * (0.3 + r() * 0.4);
-      for (let k = 3; k >= 1; k--) {
-        ctx.strokeStyle = `rgba(34,22,12,${0.14 + k * 0.06})`;
-        ctx.lineWidth = 1.4;
+      for (let kk = 3; kk >= 1; kk--) {
+        ctx.strokeStyle = `rgba(34,22,12,${0.14 + kk * 0.06})`;
+        ctx.lineWidth = 1.4 * k;
         ctx.beginPath();
-        ctx.ellipse(kx, ky, k * 5, k * 3.2, 0, 0, Math.PI * 2);
+        ctx.ellipse(kx, ky, kk * 5 * k, kk * 3.2 * k, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
     // 竖缝/钉子。
     if (nail) {
-      for (const nx of [30 + r() * 30, size - 30 - r() * 30]) {
+      for (const nx of [30 * k + r() * 30 * k, size - 30 * k - r() * 30 * k]) {
         for (const ny of [y0 + rowH * 0.22, y0 + rowH * 0.78]) {
           ctx.fillStyle = "rgba(20,16,12,0.8)";
           ctx.beginPath();
-          ctx.arc(nx, ny, 3.2, 0, Math.PI * 2);
+          ctx.arc(nx, ny, 3.2 * k, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = "rgba(200,190,170,0.3)";
           ctx.beginPath();
-          ctx.arc(nx - 0.9, ny - 0.9, 1.1, 0, Math.PI * 2);
+          ctx.arc(nx - 0.9 * k, ny - 0.9 * k, 1.1 * k, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -359,14 +374,16 @@ function plankCanvas(seed: number, palette: string[], seam: string, nail: boolea
   // 风化竖流痕。
   for (let i = 0; i < 16; i++) {
     ctx.fillStyle = `rgba(24,18,12,${0.03 + r() * 0.05})`;
-    ctx.fillRect(r() * size, r() * size * 0.4, 2 + r() * 9, 60 + r() * 200);
+    ctx.fillRect(r() * size, r() * size * 0.4, (2 + r() * 9) * k, (60 + r() * 200) * k);
   }
   grainOverlay(ctx, size, fbm(size, 6, 4, seed + 17), 0.42, 1);
   return c;
 }
 
 function stoneCanvas() {
-  const size = 512;
+  // 256：砌块布局与 512 时完全一致（下面所有像素常数按 k 等比缩放），只是边缘分辨率减半。
+  const size = 256;
+  const k = size / 512;
   const c = makeCanvas(size);
   const ctx = c.getContext("2d")!;
   const r = rng(211);
@@ -378,12 +395,12 @@ function stoneCanvas() {
   const rowH = size / rows;
   for (let row = 0; row < rows; row++) {
     const y0 = row * rowH;
-    let x = row % 2 === 0 ? 0 : -20 - r() * 30;
+    let x = row % 2 === 0 ? 0 : (-20 - r() * 30) * k;
     while (x < size) {
-      const w = 52 + r() * 62;
-      const inset = 3 + r() * 1.5;
+      const w = (52 + r() * 62) * k;
+      const inset = (3 + r() * 1.5) * k;
       const col = palette[Math.floor(r() * palette.length)];
-      const jitter = () => (r() - 0.5) * 5;
+      const jitter = () => (r() - 0.5) * 5 * k;
       const pts: [number, number][] = [
         [x + inset + jitter(), y0 + inset + jitter()],
         [x + w - inset + jitter(), y0 + inset + jitter()],
@@ -397,7 +414,7 @@ function stoneCanvas() {
       ctx.fill();
       // 石面受光/背光棱。
       ctx.strokeStyle = "rgba(255,250,235,0.16)";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = Math.max(1, 2 * k);
       ctx.beginPath();
       ctx.moveTo(pts[3][0], pts[3][1]);
       ctx.lineTo(pts[0][0], pts[0][1]);
@@ -413,7 +430,7 @@ function stoneCanvas() {
       for (let k = 0; k < 14; k++) {
         ctx.fillStyle = r() > 0.5 ? "rgba(255,250,235,0.06)" : "rgba(0,0,0,0.12)";
         ctx.beginPath();
-        ctx.arc(x + inset + r() * (w - inset * 2), y0 + inset + r() * (rowH - inset * 2), 1 + r() * 4, 0, Math.PI * 2);
+        ctx.arc(x + inset + r() * (w - inset * 2), y0 + inset + r() * (rowH - inset * 2), (1 + r() * 4) * k, 0, Math.PI * 2);
         ctx.fill();
       }
       x += w;
@@ -423,7 +440,7 @@ function stoneCanvas() {
   for (let i = 0; i < 22; i++) {
     ctx.fillStyle = `rgba(92,108,72,${0.08 + r() * 0.12})`;
     ctx.beginPath();
-    ctx.ellipse(r() * size, r() * size, 10 + r() * 30, 6 + r() * 20, r() * 3, 0, Math.PI * 2);
+    ctx.ellipse(r() * size, r() * size, (10 + r() * 30) * k, (6 + r() * 20) * k, r() * 3, 0, Math.PI * 2);
     ctx.fill();
   }
   grainOverlay(ctx, size, fbm(size, 16, 3, 77), 0.5, 0);
@@ -431,7 +448,7 @@ function stoneCanvas() {
 }
 
 function thatchCanvas() {
-  const size = 512;
+  const size = 256;
   const c = makeCanvas(size);
   const ctx = c.getContext("2d")!;
   const r = rng(307);
@@ -594,27 +611,29 @@ function plasterCanvas() {
 }
 
 function metalCanvas(base: string, light: string, dark: string, seed: number) {
-  const size = 256;
+  // 金属只拿它当磨损杂色（铁器/金饰在屏幕上都很小）；128 上按面积缩放笔触数量与尺寸，观感与 256 一致。
+  const size = 128;
+  const k = size / 256;
   const c = makeCanvas(size);
   const ctx = c.getContext("2d")!;
   const r = rng(seed);
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, size, size);
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0, n = Math.round(90 * k * k); i < n; i++) {
     ctx.fillStyle = r() > 0.5 ? light : dark;
     ctx.globalAlpha = 0.05 + r() * 0.12;
     ctx.beginPath();
-    ctx.ellipse(r() * size, r() * size, 6 + r() * 30, 3 + r() * 10, r() * 3, 0, Math.PI * 2);
+    ctx.ellipse(r() * size, r() * size, (6 + r() * 30) * k, (3 + r() * 10) * k, r() * 3, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0, n = Math.round(120 * k * k); i < n; i++) {
     ctx.strokeStyle = r() > 0.5 ? light : dark;
     ctx.globalAlpha = 0.06 + r() * 0.14;
-    ctx.lineWidth = 0.6 + r();
+    ctx.lineWidth = (0.6 + r()) * k;
     const x = r() * size;
     const y = r() * size;
-    const len = 10 + r() * 50;
+    const len = (10 + r() * 50) * k;
     const a = r() * Math.PI;
     ctx.beginPath();
     ctx.moveTo(x, y);
@@ -706,7 +725,7 @@ function dirtCanvas() {
 }
 
 function rockCanvas() {
-  const size = 512;
+  const size = 256;
   const c = makeCanvas(size);
   const ctx = c.getContext("2d")!;
   const img = ctx.createImageData(size, size);
@@ -836,19 +855,22 @@ function waterCanvas() {
     }
   }
   nctx.putImageData(img, 0, 0);
-  const mc = makeCanvas(size);
+  // 漫反射只有很淡的横向水纹（法线在 256 上滚动），128 足够，省下的显存给法线。
+  const mSize = 128;
+  const mk = mSize / 256;
+  const mc = makeCanvas(mSize);
   const mctx = mc.getContext("2d")!;
   mctx.fillStyle = "#e6f0f0";
-  mctx.fillRect(0, 0, size, size);
+  mctx.fillRect(0, 0, mSize, mSize);
   const r = rng(1301);
   for (let i = 0; i < 90; i++) {
     mctx.strokeStyle = r() > 0.5 ? "rgba(255,255,255,0.22)" : "rgba(70,100,110,0.18)";
-    mctx.lineWidth = 1 + r() * 2.4;
-    const x = r() * size;
-    const y = r() * size;
+    mctx.lineWidth = (1 + r() * 2.4) * mk;
+    const x = r() * mSize;
+    const y = r() * mSize;
     mctx.beginPath();
     mctx.moveTo(x, y);
-    mctx.bezierCurveTo(x + 20, y - 6 + r() * 12, x + 50, y - 8 + r() * 16, x + 80 + r() * 40, y + (r() - 0.5) * 12);
+    mctx.bezierCurveTo(x + 20 * mk, y + (-6 + r() * 12) * mk, x + 50 * mk, y + (-8 + r() * 16) * mk, x + (80 + r() * 40) * mk, y + (r() - 0.5) * 12 * mk);
     mctx.stroke();
   }
   return { normal: nc, map: mc };
@@ -1205,7 +1227,7 @@ export function createMaterials(scene: Scene) {
     // 与环境/PBR 材质一致，避免同一着色器因 MAXLIGHTCOUNT=4/5 编出两份变体。
     mat.maxSimultaneousLights = cfg.maxLights ?? 4;
     if (cfg.map) mat.diffuseTexture = texFromCanvas(scene, `${name}-map`, cfg.map, { alpha: cfg.alpha });
-    if (cfg.normal) mat.bumpTexture = normalTexFromCanvas(scene, `${name}-nrm`, cfg.normal, cfg.normalStrength ?? 1.5, cfg.normalSize ?? 256);
+    if (cfg.normal) mat.bumpTexture = normalTexFromCanvas(scene, `${name}-nrm`, cfg.normal, cfg.normalStrength ?? 1.5, cfg.normalSize ?? 128);
     if (cfg.emissive) {
       mat.emissiveColor = Color3.FromHexString(cfg.emissive).scale(cfg.emissiveScale ?? 1);
       mat.specularColor = Color3.Black();
@@ -1316,7 +1338,7 @@ export function createMaterials(scene: Scene) {
     get ground() {
       return lazyMat("ground-cg", () => {
         const c = groundCanvas();
-        return std("ground-cg", { map: c, normal: c, normalStrength: 0.9, specular: [0.03, 0.03, 0.03], power: 8 });
+        return std("ground-cg", { map: c, normal: c, normalStrength: 0.9, normalSize: 256, specular: [0.03, 0.03, 0.03], power: 8 });
       });
     },
     get ash() {
@@ -1338,6 +1360,7 @@ export function createMaterials(scene: Scene) {
           map: c.map,
           normal: c.normal,
           normalStrength: 2.4,
+          normalSize: 256,
           color: "#ffffff",
           specular: [0.85, 0.92, 0.9],
           power: 220,
