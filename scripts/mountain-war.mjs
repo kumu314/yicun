@@ -1,4 +1,4 @@
-// 战争模式探针：?war=1 默认带完整版、每寨 +4 混编守军（18→42）、战况条与开始页开关；运行时切换可逆。
+// 战争模式探针：?war=1 默认带完整版、每寨 +4 混编守军（18→48）、战况条与开始页开关；运行时切换可逆。
 // 用法：MOUNTAIN_HEADED=1 node scripts/mountain-war.mjs [baseUrl]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { launchGameBrowser } from "./browser-support.mjs";
@@ -66,9 +66,9 @@ try {
   await B.ctx.close();
   const checks = {
     urlImpliesFull: pre.flags.war === true && pre.flags.full === true && pre.flags.enemies === true && pre.btn.includes("开"),
-    boot: a.war === true && a.fullEnabled === true && a.enemies === 42 && a.kinds.length === 7,
-    hud: a.hudHidden === false && a.hudText.startsWith("战争模式 · 敌军 42"),
-    runtime: rt.off.war === false && rt.off.enemies === 18 && rt.off.hudHidden === true && rt.on.war === true && rt.on.enemies === 42,
+    boot: a.war === true && a.fullEnabled === true && a.enemies === 48 && a.kinds.length === 7,
+    hud: a.hudHidden === false && a.hudText.startsWith("战争模式 · 敌军 48"),
+    runtime: rt.off.war === false && rt.off.enemies === 18 && rt.off.hudHidden === true && rt.on.war === true && rt.on.enemies === 48,
     defaultOff: b.war === false && b.flagsWar === false && b.enemies === 18 && b.hudHidden === true,
   };
   report.checks = checks;

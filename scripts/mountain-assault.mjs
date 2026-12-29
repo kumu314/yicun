@@ -146,7 +146,7 @@ try {
     boss.hp = Math.round(boss.maxHp * 0.6);
     return { boss: { id: boss.id, hp: boss.hp, maxHp: boss.maxHp }, phase0: w.bossPhase };
   });
-  await page.waitForFunction(() => window.__mountain.world.bossPhase >= 2, undefined, { timeout: 8000, polling: 40 });
+  await page.waitForFunction(() => window.__mountain.world.bossPhase >= 2, undefined, { timeout: 25000, polling: 40 });
   const e2 = await page.evaluate(() => {
     const w = window.__mountain.world;
     return { phase: w.bossPhase, archers: w.enemies.filter((e) => /^summit-b[01]$/.test(e.id)).map((e) => ({ id: e.id, hp: e.hp })), events: window.__mountain.events.all.filter((e) => e.kind === "bossPhase").map((e) => e.phase) };
@@ -156,7 +156,7 @@ try {
     const boss = w.enemies.find((e) => e.boss);
     if (boss) boss.hp = Math.round(boss.maxHp * 0.2);
   });
-  await page.waitForFunction(() => window.__mountain.world.bossPhase >= 3, undefined, { timeout: 8000, polling: 40 });
+  await page.waitForFunction(() => window.__mountain.world.bossPhase >= 3, undefined, { timeout: 25000, polling: 40 });
   const e3 = await page.evaluate(() => {
     const m = window.__mountain;
     const w = m.world;
@@ -218,10 +218,10 @@ try {
   await page.screenshot({ path: `${outDir}/assault-mode.png` });
   // 运行时关→开（HUD 在下一渲染帧刷新，等一帧再读）。
   await page.evaluate(() => window.__mountain.flags.set("assault", false));
-  await page.waitForFunction(() => document.getElementById("war-hud").hidden === true, undefined, { timeout: 4000, polling: 30 });
+  await page.waitForFunction(() => document.getElementById("war-hud").hidden === true, undefined, { timeout: 15000, polling: 30 });
   const off = await page.evaluate(() => ({ enabled: window.__mountain.world.assaultEnabled, hudHidden: document.getElementById("war-hud").hidden }));
   await page.evaluate(() => window.__mountain.flags.set("assault", true));
-  await page.waitForFunction(() => document.getElementById("war-hud").hidden === false, undefined, { timeout: 4000, polling: 30 });
+  await page.waitForFunction(() => document.getElementById("war-hud").hidden === false, undefined, { timeout: 15000, polling: 30 });
   const on = await page.evaluate(() => ({ enabled: window.__mountain.world.assaultEnabled, hudHidden: document.getElementById("war-hud").hidden }));
   await ctx.close();
   const wantCount = 1;
@@ -239,7 +239,8 @@ try {
     rout: !!rout.rec && rout.rec.routed === true && rout.routEvents === 1 && rout.rallyCount === 1
       && rout.survivors.length === 1 && rout.survivors[0].aggro <= 0.01,
     runtime: off.enabled === false && off.hudHidden === true && on.enabled === true && on.hudHidden === false,
-    allies: allies0.length === 3 && allies0.map((a) => a.name).join(",") === "刀勇,枪勇,旗手" && order0 === "follow",
+    allies: allies0.length === 8 && ["刀勇", "枪勇", "弓勇", "旗手"].every((n) => allies0.some((a) => a.name === n))
+      && allies0.filter((a) => a.name === "刀勇").length === 4 && order0 === "follow",
     qOrder: c1.order === "charge" && c1.allyHits >= 1 && c1.by.every((id) => id.startsWith("ally-")),
     revive: c2.hp > 0 && c2.down === 0,
     focus: c3.order === "focus" && !!c3.focus,

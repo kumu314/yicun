@@ -493,8 +493,9 @@ const REINFORCE_SPOTS: Readonly<Record<"stockade" | "summit", readonly { dx: num
 /** 战争模式：每处未清据点额外增派的混编守军（四向散开，避免挤在同一点）。 */
 const WAR_SPECS: readonly EnemySpec[] = [
   { kind: "saber-bandit", dx: -3.4, dz: 2.6, hp: 100 },
-  { kind: "saber-bandit", dx: 3.4, dz: -2.6, hp: 100 },
   { kind: "spear-guard", dx: 2.8, dz: 3.4, hp: 100 },
+  { kind: "shield-bandit", dx: 3.8, dz: -2.2, hp: 110 },
+  { kind: "archer", dx: -4.4, dz: -2.0, hp: 70 },
   { kind: "swift-bandit", dx: -2.8, dz: -3.4, hp: 80 },
 ];
 
@@ -719,7 +720,7 @@ export function createWorld(
   player.body.stamina = bonuses.maxStamina;
 
   const enemies: Fighter[] = [];
-  fillEnemies(enemies, camps, outpost, enemiesEnabled, siegeEnabled, fullEnabled, warEnabled);
+  fillEnemies(enemies, camps, outpost, enemiesEnabled, siegeEnabled, fullEnabled, warEnabled || assaultEnabled);
   // v2：群战导演放宽到 3 人同时进攻、起手间隔 0.45 s；旧版仍是 2 人 / 0.7 s。
   const director: Director = fullEnabled ? createDirector(3, 0.45) : createDirector();
 
@@ -1114,19 +1115,28 @@ export function createWorld(
       // —— 攻坚义军：三兵种（刀勇/枪勇/旗手），只在本模式第一帧生成一次 ——
       if (state.assaultEnabled && !state.alliesSpawned) {
         state.alliesSpawned = true;
-        const defs: readonly [string, string, WeaponId, number][] = [
+        // 义军小队 8 人：4 刀勇 + 2 枪勇 + 1 弓勇 + 1 旗手（两排散开，不再只是 3 个同款兵）。
+        const defs: readonly [string, string, "sword" | "spear" | "bow", number][] = [
           ["ally-0", "刀勇", "sword", 90],
-          ["ally-1", "枪勇", "spear", 80],
-          ["ally-2", "旗手", "sword", 70],
+          ["ally-1", "刀勇", "sword", 90],
+          ["ally-2", "刀勇", "sword", 90],
+          ["ally-3", "刀勇", "sword", 90],
+          ["ally-4", "枪勇", "spear", 80],
+          ["ally-5", "枪勇", "spear", 80],
+          ["ally-6", "弓勇", "bow", 65],
+          ["ally-7", "旗手", "sword", 70],
         ];
         defs.forEach(([id, name, wpn, hp], k) => {
           if (enemies.some((e) => e.id === id)) return;
-          const ax = player.body.x + (k === 1 ? 1.6 : -1.6);
-          const az = player.body.z - 2 - k * 1.2;
+          const col = (k % 4) - 1.5;
+          const row = Math.floor(k / 4);
+          const ax = player.body.x + col * 1.45 - 0.8;
+          const az = player.body.z - 2.2 - row * 1.5;
           const ok = walkableAt(ax, az) && !inWater(ax, az);
           const x = ok ? ax : player.body.x;
           const z = ok ? az : player.body.z;
-          const a = makeFighter({ id, kind: k === 1 ? "spear-guard" : "saber-bandit", name, team: "player", x, z, y: heightAt(x, z), weapon: wpn, hp });
+          const kind = wpn === "spear" ? "spear-guard" : wpn === "bow" ? "archer" : "saber-bandit";
+          const a = makeFighter({ id, kind, name, team: "player", x, z, y: heightAt(x, z), weapon: wpn, hp });
           a.home = { x, z };
           enemies.push(a);
         });
@@ -1880,7 +1890,7 @@ export function createWorld(
       if (state.enemiesEnabled === on) return;
       state.enemiesEnabled = on;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, on, state.siegeEnabled, state.fullEnabled, state.warEnabled);
+      fillEnemies(enemies, camps, outpost, on, state.siegeEnabled, state.fullEnabled, state.warEnabled || state.assaultEnabled);
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
@@ -1903,7 +1913,7 @@ export function createWorld(
         }
       }
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, on, state.fullEnabled, state.warEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, on, state.fullEnabled, state.warEnabled || state.assaultEnabled);
       state.arrows.length = 0;
       state.engaged = null;
     },
@@ -1941,7 +1951,7 @@ export function createWorld(
       director.maxAttackers = on ? 3 : 2;
       director.gap = on ? 0.45 : 0.7;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, on, state.warEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, on, state.warEnabled || state.assaultEnabled);
       for (const f of [player, ...enemies, ...(state.training ? [state.training] : [])]) {
         f.riposte = 0;
         f.disarmed = 0;
@@ -1955,7 +1965,7 @@ export function createWorld(
       if (state.warEnabled === on) return;
       state.warEnabled = on;
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, on);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, on || state.assaultEnabled);
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
@@ -1974,7 +1984,7 @@ export function createWorld(
         if (enemies[i].team === "player" && enemies[i].id.startsWith("ally-")) enemies.splice(i, 1);
       }
       resetDirector(director);
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, state.warEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, state.warEnabled || state.assaultEnabled);
       state.arrows.length = 0;
       state.engaged = null;
       state.flee.clear();
@@ -2097,7 +2107,7 @@ export function createWorld(
       player.body = makeBody(x, heightAt(x, z), z, player.maxHp);
       player.body.radius = 0.3;
       // 未清掉的据点全部复原：死亡要有代价，但不能把已清的战果清零。
-      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, state.warEnabled);
+      fillEnemies(enemies, camps, outpost, state.enemiesEnabled, state.siegeEnabled, state.fullEnabled, state.warEnabled || state.assaultEnabled);
       resetDirector(director);
       state.arrows.length = 0;
       state.engaged = null;

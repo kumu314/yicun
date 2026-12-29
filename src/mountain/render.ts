@@ -315,8 +315,14 @@ export async function createRenderer(canvas: HTMLCanvasElement, tagLayer: HTMLEl
   const actors = new Map<string, Actor>();
 
   function tintOf(f: Fighter) {
-    // 攻坚义军：与玩家同阵营但换成橄榄绿衣色，避免混在玩家/敌人里认不出。
-    if (f.team === "player") return f.id.startsWith("ally-") ? Color3.FromHexString("#87955a") : undefined;
+    // 攻坚义军：与玩家同阵营但按兵种换衣色（刀勇橄榄绿/枪勇青蓝/弓勇土黄/旗手赭橙），一眼区分兵种。
+    if (f.team === "player") {
+      if (!f.id.startsWith("ally-")) return undefined;
+      if (f.name === "枪勇") return Color3.FromHexString("#5f8f96");
+      if (f.name === "弓勇") return Color3.FromHexString("#b29a55");
+      if (f.name === "旗手") return Color3.FromHexString("#b5713c");
+      return Color3.FromHexString("#87955a");
+    }
     const key = f.kind in nameOf ? f.kind : f.weapon === "spear" ? "spear-guard" : f.weapon === "bow" ? "archer" : "saber-bandit";
     return f.boss ? nameOf[key].boss : nameOf[key].tint;
   }
