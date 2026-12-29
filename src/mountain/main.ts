@@ -181,6 +181,8 @@ function syncBattleUi() {
   battleToggle.setAttribute("aria-pressed", String(flags.battle));
 }
 let battleState: BattleState = createBattle();
+// 地图叠加层用：会战开启时把战场单位/队伍状态交给小地图与全图绘制。
+const battleMap = () => (flags.battle ? battleState : undefined);
 let battleActive = false;
 battleToggle.addEventListener("click", () => {
   flags.battle = !flags.battle;
@@ -414,7 +416,7 @@ function ensureMapAtlas(): HTMLCanvasElement {
   if (!mapAtlas) {
     mark("map-start");
     mapAtlas = createMapAtlas();
-    drawMinimap(minimapCanvas, mapAtlas, world);
+    drawMinimap(minimapCanvas, mapAtlas, world, battleMap());
     mark("map-done");
   }
   return mapAtlas;
@@ -439,9 +441,9 @@ function toggleMap(open = !mapOpen) {
     sprintHeld = false;
     dragging = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock?.();
-    drawFullMap(mapCanvas, ensureMapAtlas(), world);
+    drawFullMap(mapCanvas, ensureMapAtlas(), world, battleMap());
   } else if (mapAtlas) {
-    drawMinimap(minimapCanvas, mapAtlas, world);
+    drawMinimap(minimapCanvas, mapAtlas, world, battleMap());
   }
 }
 
@@ -1151,7 +1153,7 @@ function updateHud(dt: number) {
   miniClock += dt;
   if (miniClock >= 0.05 && mapAtlas) {
     miniClock = 0;
-    drawMinimap(minimapCanvas, mapAtlas, world);
+    drawMinimap(minimapCanvas, mapAtlas, world, battleMap());
   }
 }
 

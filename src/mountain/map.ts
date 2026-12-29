@@ -7,6 +7,7 @@
 
 import { SUMMIT_OUTPOST } from "./outpost.ts";
 import { CAMP_NOTES } from "./story.ts";
+import type { BattleState } from "./battlefield.ts";
 import {
   LAKE,
   WORLD_HALF,
@@ -203,7 +204,17 @@ function drawPath(ctx: CanvasRenderingContext2D, project: (x: number, z: number)
 }
 
 /** 小地图：以玩家为中心、北朝上，看得见周围 ~75 m。 */
-export function drawMinimap(canvas: HTMLCanvasElement, atlas: HTMLCanvasElement, world: MapLike) {
+/** 会战地图配色：按队伍剩余比例从实色向暗色淡出（血越少越淡），我方绿、敌方红。 */
+function battleDotColor(ally: boolean, ratio: number, alpha: number) {
+  const t = clamp(ratio, 0, 1);
+  const r = ally ? Math.round(mix(52, 136, t)) : Math.round(mix(96, 255, t));
+  const g = ally ? Math.round(mix(78, 232, t)) : Math.round(mix(48, 112, t));
+  const b = ally ? Math.round(mix(58, 134, t)) : Math.round(mix(44, 94, t));
+  return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+}
+
+/** 会战单位点：小地图逐兵（小点、压暗），全图按队聚合（避免把地图盖满）。 */
+export function drawMinimap(canvas: HTMLCanvasElement, atlas: HTMLCanvasElement, world: MapLike, battle?: BattleState) {
   const { ctx, w, h } = fitCanvas(canvas);
   const span = MINIMAP_SPAN;
   const px = world.player.body.x;
@@ -228,6 +239,28 @@ export function drawMinimap(canvas: HTMLCanvasElement, atlas: HTMLCanvasElement,
 
   const scale = w / 168;
   drawPath(ctx, project, scale * 0.8);
+
+  // 会战：逐兵小点（约 1px，按所在队伍剩余比例渐淡；打散的兵不会把地图盖住）。
+  if (battle) {
+    const dotR = 1.05 * scale;
+    for (const side of ["ally", "enemy"] as const) {
+      const army = battle.armies[side];
+      for (const q of army.squads) {
+        if (q.alive <= 0) continue;
+        const ratio = q.initial > 0 ? q.alive / q.initial : 0;
+        const fill = battleDotColor(side === "ally", ratio, 0.42 + ratio * 0.52);
+        ctx.fillStyle = fill;
+        for (const u of q.units) {
+          if (!u.alive) continue;
+          if (u.x < minX - 2 || u.x > minX + span + 2 || u.z < minZ - 2 || u.z > minZ + span + 2) continue;
+          const p = project(u.x, u.z);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
 
   // 据点：未清红点，已清绿点；带一点描边，小图上也能认出。
   for (const camp of world.camps) {
@@ -262,7 +295,7 @@ export function drawMinimap(canvas: HTMLCanvasElement, atlas: HTMLCanvasElement,
 }
 
 /** 全图：整座山摊开，路径、六处据点、寨墙、存活敌人与玩家位置都在上面。 */
-export function drawFullMap(canvas: HTMLCanvasElement, atlas: HTMLCanvasElement, world: MapLike) {
+export function drawFullMap(canvas: HTMLCanvasElement, atlas: HTMLCanvasElement, world: MapLike, battle?: BattleState) {
   const { ctx, w, h } = fitCanvas(canvas);
   const size = Math.min(w, h);
   const ox = (w - size) / 2;
@@ -301,14 +334,44 @@ export function drawFullMap(canvas: HTMLCanvasElement, atlas: HTMLCanvasElement,
   ctx.stroke();
   ctx.restore();
 
-  // 存活敌人：小红点（清掉的据点不画）。
-  for (const enemy of world.enemies) {
-    if (enemy.dead) continue;
-    const p = project(enemy.body.x, enemy.body.z);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 2.6 * scale, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(212, 92, 66, 0.9)";
-    ctx.fill();
+  // 会战：全图尺度下按队聚合成 18 个圆点（半径随剩余人数增大、颜色随减员变淡），
+  // 避免 198 个兵点把山脚平原糊成一片；小地图上才画到逐兵。
+  if (battle) {
+    for (const side of ["ally", "enemy"] as const) {
+      for (const q of battle.armies[side].squads) {
+        if (q.alive <= 0) continue;
+        let sx = 0;
+        let sz = 0;
+        let n = 0;
+        for (const u of q.units) {
+          if (!u.alive) continue;
+          sx += u.x;
+          sz += u.z;
+          n++;
+        }
+        if (!n) continue;
+        const ratio = q.initial > 0 ? q.alive / q.initial : 0;
+        const p = project(sx / n, sz / n);
+        const r = (1.25 + 1.5 * ratio) * scale;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = battleDotColor(side === "ally", ratio, 0.42 + ratio * 0.5);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(12, 16, 14, 0.55)";
+        ctx.lineWidth = 0.9 * scale;
+        ctx.stroke();
+      }
+    }
+  } else {
+    // 存活敌人：小红点（清掉的据点不画）。
+    for (const enemy of world.enemies) {
+      if (enemy.dead) continue;
+      const p = project(enemy.body.x, enemy.body.z);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.6 * scale, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(212, 92, 66, 0.9)";
+      ctx.fill();
+    }
   }
 
   // 据点：圆点 + 名字 + 清剿状态。先画点，再统一画字，字别被别的点压住。
