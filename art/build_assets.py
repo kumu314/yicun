@@ -152,6 +152,9 @@ rig.animation_data_create()
 clips = []
 
 
+refine_acting = run_path(str(ROOT / "art" / "traveller_motion.py"))["refine_blender"]
+
+
 def animate(name, joints, poses):
     action = bpy.data.actions.new(name)
     action.use_fake_user = True
@@ -162,6 +165,7 @@ def animate(name, joints, poses):
             joint.rotation_mode = "XYZ"
             joint.rotation_euler = pose.get(name, (0, 0, 0))
             joint.keyframe_insert(data_path="rotation_euler", frame=frame, group=name)
+    refine_acting(action.name, poses[0][0], poses[-1][0], rig, scene)
     clips.append(action)
 
 
@@ -266,7 +270,7 @@ def yard_box(name, x, y, z, w, h, d, finish):
 
 size = COURTYARD["yard"]
 yard_box("mountain-road", 0,-.32,0,120,.45,110,outside)
-yard_box("courtyard", 0,-.085,0,size["halfWidth"]*2,.17,size["halfDepth"]*2,sand)
+yard_box("courtyard", 0,-.085,0,size["maxX"]-size["minX"],.17,size["maxZ"]-size["minZ"],sand)
 for obstacle in COURTYARD["obstacles"]:
     (x, z, w, h, d) = [obstacle[k] for k in ("x","z","width","height","depth")]
     yard_box(obstacle["id"], x,h*.5,z,w,h,d,wood if h > 2 else stone)
@@ -363,11 +367,25 @@ character_scene = bpy.data.scenes.new("Traveller")
 character_scene.collection.children.link(body_art)
 character_scene.render.fps = scene.render.fps
 character_scene.frame_end = scene.frame_end
-bpy.data.libraries.write(str(ROOT / "art" / "traveller.blend"), {character_scene}, compress=True)
+# libraries.write alone stores data, not an active UI scene: opening such a
+# file in Blender silently creates an unrelated empty scene. Save a clean
+# character project in a second headless process before resuming the yard build.
+import subprocess
+import tempfile
+with tempfile.TemporaryDirectory(prefix="yicun-character-") as tmp:
+    lib = Path(tmp) / "character-library.blend"
+    bpy.data.libraries.write(str(lib), {character_scene}, compress=True)
+    subprocess.run([bpy.app.binary_path, "--background", "--threads", "1",
+                    "--factory-startup", "--python-exit-code", "1", "--python",
+                    str(ROOT / "art" / "save_traveller_scene.py"), "--", str(lib),
+                    str(ROOT / "art" / "traveller.blend")], check=True)
 bpy.data.scenes.remove(character_scene)
 if os.environ.get("YICUN_CHARACTER_ONLY") == "1":
     raise SystemExit(0)
 export(arms_art.objects, "arms.glb")
+# Artist-authored, dependency-free GLB paint pass; does not touch other assets.
+from runpy import run_path
+run_path(str(ROOT / "art" / "ink_props.py"))["decorate_file"](OUTPUT / "arms.glb", OUTPUT / "arms.glb")
 
 references = {obstacle["id"] for obstacle in COURTYARD["obstacles"]}
 references.update(["courtyard", "portico-beam", "roof-ridge"])
@@ -383,6 +401,8 @@ for obj in yard_art.objects:
     station_batches.setdefault(group_name, []).append(obj)
 station += [batch(name + "-batch", objects, runtime) for name, objects in station_batches.items()]
 export(station, "station.glb")
+# Independent, metre-space station render master; character-only builds exit above.
+run_path(str(ROOT / "art" / "station_architecture.py"))["build"](OUTPUT / "station.glb", COURTYARD)
 for obj in list(runtime.objects):
     bpy.data.objects.remove(obj, do_unlink=True)
 bpy.data.collections.remove(runtime)

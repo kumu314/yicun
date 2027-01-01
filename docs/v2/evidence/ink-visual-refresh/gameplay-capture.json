@@ -1,0 +1,67 @@
+{
+  "browser": "158.0.8127.0",
+  "offline": true,
+  "captures": [
+    {
+      "name": "campaign-path",
+      "mode": "trail"
+    },
+    {
+      "name": "campaign-path-mid",
+      "mode": "trail"
+    },
+    {
+      "name": "campaign-first-stage",
+      "mode": "play"
+    },
+    {
+      "name": "sword-idle",
+      "mode": "play"
+    },
+    {
+      "name": "sword-pose",
+      "mode": "play"
+    },
+    {
+      "name": "sword-recovery",
+      "mode": "play"
+    },
+    {
+      "name": "spear-idle",
+      "mode": "play"
+    },
+    {
+      "name": "spear-pose",
+      "mode": "play"
+    },
+    {
+      "name": "spear-recovery",
+      "mode": "play"
+    },
+    {
+      "name": "whip-idle",
+      "mode": "play"
+    },
+    {
+      "name": "whip-pose",
+      "mode": "play"
+    },
+    {
+      "name": "whip-recovery",
+      "mode": "play"
+    },
+    {
+      "name": "bow-idle",
+      "mode": "play"
+    },
+    {
+      "name": "bow-pose",
+      "mode": "play"
+    },
+    {
+      "name": "bow-recovery",
+      "mode": "play"
+    }
+  ],
+  "errors": []
+}

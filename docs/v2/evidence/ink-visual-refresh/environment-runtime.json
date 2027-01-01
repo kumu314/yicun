@@ -1,0 +1,227 @@
+{
+  "browser": "158.0.8127.0",
+  "basis": "current Babylon world matrices; live Vite preview",
+  "bounds": {
+    "courtyard": [
+      -9,
+      -0.17,
+      -6.2,
+      9,
+      0,
+      6.2
+    ],
+    "portico-west": [
+      -2.23,
+      0,
+      3.65,
+      -1.77,
+      2.85,
+      4.15
+    ],
+    "portico-east": [
+      1.77,
+      0,
+      3.65,
+      2.23,
+      2.85,
+      4.15
+    ],
+    "low-wall": [
+      -4.18,
+      0,
+      -1.5,
+      -3.62,
+      0.85,
+      2.7
+    ],
+    "portico-beam": [
+      -2.825,
+      2.77,
+      3.57,
+      2.825,
+      3.05,
+      4.23
+    ],
+    "roof-ridge": [
+      -3.13,
+      3.445,
+      3.8,
+      3.13,
+      3.615,
+      4
+    ],
+    "tiled_eave-batch": [
+      -3.13,
+      3.099,
+      2.88,
+      3.13,
+      3.528,
+      4.92
+    ]
+  },
+  "snapshots": [
+    {
+      "theme": "station",
+      "raisedInCourt": 0,
+      "triangles": 3168,
+      "vertices": 6506,
+      "pickable": false,
+      "collidable": false,
+      "batchCount": 1,
+      "matCount": 1,
+      "footprintMin": [
+        -13.025,
+        -0.21000000000000002,
+        5.874807719897626
+      ],
+      "footprintMax": [
+        16.023342502204564,
+        4.3008999999999995,
+        15.83749229247225
+      ]
+    },
+    {
+      "theme": "bridge-snow",
+      "raisedInCourt": 0,
+      "triangles": 1964,
+      "vertices": 4034,
+      "pickable": false,
+      "collidable": false,
+      "batchCount": 1,
+      "matCount": 1,
+      "footprintMin": [
+        -12.71115746600759,
+        -0.20348651999999995,
+        4.31938382932636
+      ],
+      "footprintMax": [
+        15.140907070278189,
+        4.2690287591612375,
+        26
+      ]
+    },
+    {
+      "theme": "mountain-road",
+      "raisedInCourt": 0,
+      "triangles": 3412,
+      "vertices": 7564,
+      "pickable": false,
+      "collidable": false,
+      "batchCount": 1,
+      "matCount": 1,
+      "footprintMin": [
+        -15.655826451865039,
+        -0.2,
+        5.5383468196959615
+      ],
+      "footprintMax": [
+        14.67263533949372,
+        5.850149999999999,
+        24.46
+      ]
+    },
+    {
+      "theme": "station",
+      "raisedInCourt": 0,
+      "triangles": 3168,
+      "vertices": 6506,
+      "pickable": false,
+      "collidable": false,
+      "batchCount": 1,
+      "matCount": 1,
+      "footprintMin": [
+        -13.025,
+        -0.21000000000000002,
+        5.874807719897626
+      ],
+      "footprintMax": [
+        16.023342502204564,
+        4.3008999999999995,
+        15.83749229247225
+      ]
+    },
+    {
+      "theme": "mountain-road",
+      "raisedInCourt": 0,
+      "triangles": 3412,
+      "vertices": 7564,
+      "pickable": false,
+      "collidable": false,
+      "batchCount": 1,
+      "matCount": 1,
+      "footprintMin": [
+        -15.655826451865039,
+        -0.2,
+        5.5383468196959615
+      ],
+      "footprintMax": [
+        14.67263533949372,
+        5.850149999999999,
+        24.46
+      ]
+    },
+    {
+      "theme": "bridge-snow",
+      "raisedInCourt": 0,
+      "triangles": 1964,
+      "vertices": 4034,
+      "pickable": false,
+      "collidable": false,
+      "batchCount": 1,
+      "matCount": 1,
+      "footprintMin": [
+        -12.71115746600759,
+        -0.20348651999999995,
+        4.31938382932636
+      ],
+      "footprintMax": [
+        15.140907070278189,
+        4.2690287591612375,
+        26
+      ]
+    },
+    {
+      "theme": "station",
+      "raisedInCourt": 0,
+      "triangles": 3168,
+      "vertices": 6506,
+      "pickable": false,
+      "collidable": false,
+      "batchCount": 1,
+      "matCount": 1,
+      "footprintMin": [
+        -13.025,
+        -0.21000000000000002,
+        5.874807719897626
+      ],
+      "footprintMax": [
+        16.023342502204564,
+        4.3008999999999995,
+        15.83749229247225
+      ]
+    }
+  ],
+  "trail": {
+    "crossingPads": 0,
+    "flagCentreToPole": [
+      0.669999999999999,
+      0.6699999999999985,
+      0.6700000000000018,
+      0.6700000000000002,
+      0.6699999999999982
+    ],
+    "waysideBatches": 5,
+    "waysideTriangles": 12055,
+    "artPickable": false,
+    "otherTriangleCount": 160
+  },
+  "groundTrace": {
+    "frames": 14,
+    "rootElevationRange": [
+      0.3010873086692152,
+      0.7854871095087327
+    ],
+    "maxRootToRoadMetres": 0.004042258179404679
+  },
+  "errors": []
+}

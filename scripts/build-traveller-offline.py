@@ -1,13 +1,14 @@
 """Rebuild the traveller GLB without Blender by replacing only its skinned meshes.
 
 The main-branch traveller.glb supplies the skeleton, sockets and eight animation
-clips. art/traveller_model.py supplies the replacement figure. This script keeps
-those animated nodes byte-for-byte in the glTF JSON and appends geometry buffers,
-so the output remains loadable by the game's Babylon artwork integration.
+clips. art/traveller_model.py supplies geometry; art/traveller_motion.py supplies
+secondary acting. Joint hierarchy, local bind transforms and frame spans are
+untouched. Only referenced accessors are packed; skin weights use normalized bytes.
 """
 from __future__ import annotations
 
 import argparse
+import runpy
 import json
 import struct
 import sys
@@ -140,6 +141,8 @@ def accessor(document, blob, values, fmt, component, kind, target):
         "byteLength": data.nbytes,
         "target": target,
     }
+    if target is None:
+        view.pop("target")  # glTF animation accessors must not declare a vertex/index target
     blob.extend(data.tobytes())
     document["bufferViews"].append(view)
     entry = {
@@ -148,10 +151,79 @@ def accessor(document, blob, values, fmt, component, kind, target):
         "type": kind,
         "count": len(data),
     }
+    if kind == "SCALAR" and target is None:
+        entry.update(min=[float(data.min())], max=[float(data.max())])
     if kind == "VEC3":
         entry.update(min=data.min(axis=0).tolist(), max=data.max(axis=0).tolist())
     document["accessors"].append(entry)
     return len(document["accessors"]) - 1
+
+
+def bake_acting(doc, blob, motion):
+    """Blend small body/face echoes onto the base rotations at existing 60fps times."""
+    def read(i, n):
+        acc = doc["accessors"][i]
+        view = doc["bufferViews"][acc["bufferView"]]
+        offset = view.get("byteOffset",0) + acc.get("byteOffset",0)
+        assert acc["componentType"] == 5126 and not view.get("byteStride")
+        return np.frombuffer(blob, dtype="<f4", count=n*acc["count"], offset=offset).copy().reshape(-1,n)
+    def multiply(p,q):
+        a,b,c,d=p; x,y,z,w=q
+        return (d*x+a*w+b*z-c*y,d*y-a*z+b*w+c*x,d*z+a*y-b*x+c*w,d*w-a*x-b*y-c*z)
+    def interpolate(times,quats,t):
+        j = min(max(1, int(np.searchsorted(times,t))),len(times)-1)
+        ratio = np.clip((t-times[j-1])/(times[j]-times[j-1]),0.,1.)
+        p,q=quats[j-1],quats[j]
+        if np.dot(p,q)<0: q=-q
+        # Original non-static tracks are already sampled at EVERY frame;
+        # interpolation here only absorbs floating point encoding in timestamps.
+        v=(1-ratio)*p+ratio*q
+        return v/np.linalg.norm(v)
+    for clip in doc["animations"]:
+        name=clip["name"]
+        channels={doc["nodes"][ch["target"]["node"]]["name"]:ch
+                  for ch in clip["channels"] if ch["target"]["path"]=="rotation"}
+        template=max(clip["samplers"],key=lambda s:doc["accessors"][s["input"]]["count"])["input"]
+        times = read(template,1).flatten()
+        for bone in motion["channels"](name):
+            channel=channels[bone]
+            src=dict(clip["samplers"][channel["sampler"]])
+            ti=read(src["input"],1).flatten()
+            qs=read(src["output"],4)
+            out=[]
+            for frame,t in enumerate(times):
+                q=multiply(interpolate(ti,qs,t),motion["delta_quat"](name,bone,frame/(len(times)-1)))
+                v=np.asarray(q)/np.linalg.norm(q)
+                if out and np.dot(v,out[-1])<0: v=-v
+                out.append(v)
+            src.update(input=template,output=accessor(doc,blob,out,"<f4",5126,"VEC4",None))
+            clip["samplers"][channel["sampler"]]=src
+
+
+def pack_live(doc, blob):
+    """Drop obsolete geometry data inherited from the template, never skinned nodes."""
+    slots=[]
+    for skin in doc["skins"]: slots.append((skin,"inverseBindMatrices"))
+    for clip in doc["animations"]:
+        for samp in clip["samplers"]: slots.extend(((samp,"input"),(samp,"output")))
+    for mesh in doc["meshes"]:
+        for primitive in mesh["primitives"]:
+            slots.append((primitive,"indices"))
+            slots.extend((primitive["attributes"],k) for k in primitive["attributes"])
+    used=sorted({item[key] for item,key in slots})
+    index={old:new for new,old in enumerate(used)}
+    for item,key in slots: item[key]=index[item[key]]
+    access=[doc["accessors"][i] for i in used]
+    used_views=sorted({a["bufferView"] for a in access})
+    views=[]; stream=bytearray()
+    for i in used_views:
+        v=dict(doc["bufferViews"][i]); offset=v.get("byteOffset",0); n=v["byteLength"]
+        stream.extend(b"\0"*((-len(stream))%4)); v["byteOffset"]=len(stream)
+        stream.extend(blob[offset:offset+n]); views.append(v)
+    remap={old:new for new,old in enumerate(used_views)}
+    for a in access: a["bufferView"]=remap[a["bufferView"]]
+    doc["bufferViews"]=views; doc["accessors"]=access
+    return stream
 
 
 def main():
@@ -162,12 +234,27 @@ def main():
                         help="art/traveller_model.py")
     parser.add_argument("--output", type=Path, required=True,
                         help="traveller.glb to write")
+    parser.add_argument("--role", choices=("game","courier","rival"), default="game",
+                        help="game stores both costume layers for mountFigure; single roles suit external GLB viewers")
     args = parser.parse_args()
 
     document, blob = parse_glb(args.base.read_bytes())
     joints = [document["nodes"][i]["name"] for i in document["skins"][0]["joints"]]
     materials = {m["name"]: m for m in document["materials"]}
     parts = collect_figure(args.script, materials)
+    if args.role != "game":
+        prefix="role-rival-" if args.role=="courier" else "role-courier-"
+        parts=[part for part in parts if not part.finish.startswith(prefix)]
+    if args.role == "rival":
+        # The standalone version uses the game spear-guard tint. Runtime copies
+        # can also be gold or blue; preserve all non-robe materials unchanged.
+        tint=[int("A34F38"[i:i+2],16)/255 for i in (0,2,4)]
+        for name,mat in materials.items():
+            if "indigo" in name:
+                mat["pbrMetallicRoughness"]["baseColorFactor"]=[
+                    (c/12.92 if c<=.04045 else ((c+.055)/1.055)**2.4)*
+                    (.70 if "dark" in name else 1.) for c in tint]+[1.]
+
 
     root_index = next(i for i, node in enumerate(document["nodes"])
                       if node.get("name") == "traveller_rig")
@@ -212,12 +299,25 @@ def main():
                 influences.extend([(0, 0)] * (4 - len(influences)))
                 bones.append([i for i, _ in influences])
                 weights.append([w for _, w in influences])
+        # glTF normalized bytes preserve exact unit sums and reduce per-vertex
+        # skin storage from 24 to 8 bytes. Largest remainder, stable on ties.
+        quant = np.asarray(weights)*255.0
+        packed = np.floor(quant).astype(int)
+        for row in range(len(packed)):
+            remainder = 255 - sum(packed[row])
+            if not 0 <= remainder <= 4:
+                raise ValueError("Skin weights do not sum to 1")
+            order = np.argsort(-(quant[row]-packed[row]), kind="stable")
+            packed[row, order[:remainder]] += 1
+        if max(max(pair) for pair in bones) > 255 or len(positions) >= 65536:
+            raise ValueError("Character batch exceeds packed glTF index limits")
         attributes = {
             "POSITION": accessor(document, blob, positions, "<f4", 5126, "VEC3", 34962),
             "NORMAL": accessor(document, blob, normals, "<f4", 5126, "VEC3", 34962),
-            "JOINTS_0": accessor(document, blob, bones, "<u2", 5123, "VEC4", 34962),
-            "WEIGHTS_0": accessor(document, blob, weights, "<f4", 5126, "VEC4", 34962),
+            "JOINTS_0": accessor(document, blob, bones, "u1", 5121, "VEC4", 34962),
+            "WEIGHTS_0": accessor(document, blob, packed, "u1", 5121, "VEC4", 34962),
         }
+        document["accessors"][attributes["WEIGHTS_0"]]["normalized"] = True
         primitive = {
             "attributes": attributes,
             "indices": accessor(document, blob, indices, "<u2", 5123, "SCALAR", 34963),
@@ -227,6 +327,9 @@ def main():
         root["children"].append(len(document["nodes"]))
         document["nodes"].append({"name": finish, "mesh": material_index, "skin": 0})
 
+    motion = runpy.run_path(str(Path(__file__).resolve().parents[1]/"art"/"traveller_motion.py"))
+    bake_acting(document,blob,motion)
+    blob = pack_live(document,blob)
     document["buffers"][0]["byteLength"] = len(blob)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     write_glb(args.output, document, blob)

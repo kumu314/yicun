@@ -67,7 +67,7 @@ try {
   await showPanel();
   await page.click("#debug");
   // trace 只在未隐藏时由 step() 填内容，点开后要等一帧才读得到。
-  await page.waitForTimeout(600);
+  await page.waitForFunction(() => document.getElementById("trace").textContent.includes("高位俯视"), {timeout: 15000});
   const trace = await page.locator("#trace").innerText();
   const mode = trace.split("\n").find((line) => line.includes("高位俯视"));
   console.log(JSON.stringify({ backdrop, tag, out, mode, errors }, null, 2));

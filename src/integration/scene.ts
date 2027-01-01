@@ -8,6 +8,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { ActorId, BattleEvent, BattleView, Intent, WeaponId } from "../../contracts/v2/realtime.ts";
@@ -40,6 +41,7 @@ export async function makeStage(canvas: HTMLCanvasElement, backdropId: BackdropI
   let backdrop = applyBackdrop(scene, backdropId);
 
   const art = await loadArtwork(scene);
+  const cameraPickGeometry = new Map<AbstractMesh, AbstractMesh>();
   const blockers = obstacles.map((obstacle) => {
     const mesh = art.station.meshes.find((item) => item.name === obstacle.id);
     if (!mesh) throw Error("Missing station collision reference: " + obstacle.id);
@@ -53,6 +55,18 @@ export async function makeStage(canvas: HTMLCanvasElement, backdropId: BackdropI
     if (errors.some((error) => Math.abs(error) > 0.006)) {
       throw Error("Station collision reference differs from the engine: " + obstacle.id);
     }
+    // The art can bevel/recess the pillar surface without altering its documented
+    // logical envelope. Keep the camera's original rectangular ray geometry;
+    // actual visual mesh is still the fade target and the engine owns collision.
+    const proxy = CreateBox("camera-contract-" + obstacle.id, {
+      width: obstacle.width, height: obstacle.height, depth: obstacle.depth,
+    }, scene);
+    proxy.position.set(obstacle.x, obstacle.height / 2, obstacle.z);
+    proxy.isVisible = false;
+    proxy.isPickable = false;
+    proxy.checkCollisions = false;
+    proxy.computeWorldMatrix(true);
+    cameraPickGeometry.set(mesh, proxy);
     return mesh;
   });
   blockers.push(...art.station.meshes.filter((mesh) => /^(portico-beam|roof-ridge|tiled_eave)/.test(mesh.name)));
@@ -67,7 +81,7 @@ export async function makeStage(canvas: HTMLCanvasElement, backdropId: BackdropI
   courtyard.scaling.x *= (yard.maxX - yard.minX) / (ground.x * 2);
   courtyard.scaling.z *= (yard.maxZ - yard.minZ) / (ground.z * 2);
 
-  const camera = makeBattleCamera(scene, blockers, canvas);
+  const camera = makeBattleCamera(scene, blockers, canvas, cameraPickGeometry);
   // 山路世界与战斗世界共用 scene，但空间上远隔（+Z 120），切相机即可换场，
   // 战斗节点与回放基线完全不动。trail 默认隐藏，只有闯关行走段启用。
   const trail = makeTrail(scene, art.figures, campaignStages);

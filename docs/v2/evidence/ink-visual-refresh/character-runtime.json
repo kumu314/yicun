@@ -1,0 +1,72 @@
+{
+  "runtime": "BabylonJS shipped mountFigure; Chromium (software unless GAME_HARDWARE=1)",
+  "frames": {
+    "idle": {
+      "frames": 61,
+      "maxSkinProbeDelta": 0.04943,
+      "endpointDelta": 0
+    },
+    "step": {
+      "frames": 33,
+      "maxSkinProbeDelta": 0.58416,
+      "endpointDelta": 0
+    },
+    "sword_cut": {
+      "frames": 26,
+      "maxSkinProbeDelta": 0.18615,
+      "endpointDelta": 0
+    },
+    "spear_thrust": {
+      "frames": 39,
+      "maxSkinProbeDelta": 0.23427,
+      "endpointDelta": 0
+    },
+    "whip_cast": {
+      "frames": 39,
+      "maxSkinProbeDelta": 0.23099,
+      "endpointDelta": 0
+    },
+    "bow_draw": {
+      "frames": 44,
+      "maxSkinProbeDelta": 0.21667,
+      "endpointDelta": 0
+    },
+    "sword_parry": {
+      "frames": 15,
+      "maxSkinProbeDelta": 0.18451,
+      "endpointDelta": 0
+    },
+    "hit": {
+      "frames": 15,
+      "maxSkinProbeDelta": 0.40926,
+      "endpointDelta": 0
+    }
+  },
+  "mixedLegsOnly": true,
+  "socketOffsetRange": [
+    0.03569310600970241,
+    0.03569317973531113
+  ],
+  "roles": {
+    "hero": [
+      "role-courier-russet-cord",
+      "role-courier-woven-reed",
+      "role-courier-sunlit-rush"
+    ],
+    "rival": [
+      "rival/role-rival-dark-indigo"
+    ]
+  },
+  "errors": [],
+  "shots": [
+    "front",
+    "back",
+    "portrait",
+    "step-L",
+    "step-R",
+    "acting",
+    "rear-portrait",
+    "rival",
+    "compare"
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "bytes": 517356,
+  "sha256": "6ee2f898ad0af05b78e0e3011afa017a2eb2e6d6bb46590ef03a9216438833bb",
+  "trianglesAllLayers": 16924,
+  "trianglesCourier": 16800,
+  "trianglesRival": 14014,
+  "verticesAllLayers": 9917,
+  "materialBatchesStored": 17,
+  "textureCount": 0,
+  "boundsMetres": [
+    [
+      -0.4022909998893738,
+      0.012000000104308128,
+      -0.3293960988521576
+    ],
+    [
+      0.4022909998893738,
+      1.6770000457763672,
+      0.296565443277359
+    ]
+  ],
+  "jointCount": 14,
+  "socketNames": [
+    "weapon_socket_l",
+    "weapon_socket_r"
+  ],
+  "bindPoseMatchesBaseline": true,
+  "allWeightBytesSumTo255": true,
+  "clipsFramesInclusive": {
+    "idle": 61,
+    "step": 33,
+    "spear_thrust": 39,
+    "sword_cut": 26,
+    "sword_parry": 15,
+    "whip_cast": 39,
+    "bow_draw": 44,
+    "hit": 15
+  }
+}

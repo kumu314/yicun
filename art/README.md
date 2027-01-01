@@ -1,31 +1,44 @@
-# 山道驿站美术交接
+# 一寸 · 运行时美术资产
 
-[Blender 源工程](yicun-v2.blend) 包含角色骨架、兵器和驿站场景三个集合。模型、材质和动作均为本项目原创程序建模资产。GLB 使用材质色，贴图数量为零。
+《一寸》的运行时美术由原创程序建模源、可重建的 GLB、以及 Babylon.js 的场景/材质构造组成。角色、装饰道具与建筑均为自制游戏视觉资源；不引用外部贴图、字体、音频或在线模型服务。
 
-## 行者人物模型交付
+## 从源码重建
 
-`codex/traveller-character-model` 分支只替换 `public/assets/v2/traveller.glb` 的人物几何与材质色。基线仍来自 `main@d6892c8`，14 根骨骼、`weapon_socket_l/r` 和 8 组动作保持兼容。人物几何源为 [traveller_model.py](traveller_model.py)，本机无 Blender 时可用 `python scripts/build-traveller-offline.py --base public/assets/v2/traveller-base.glb --script art/traveller_model.py --output public/assets/v2/traveller.glb` 重建。
+在 Node.js 22.18+、Python 3 和 NumPy 的环境下，在仓库根运行：
 
-| 资源 | 主要节点 | 交接信息 |
+```bash
+npm ci
+python -m pip install numpy==2.3.5
+npm run art:rebuild           # 先在临时目录中生成全部三个 GLB，再替换导出物
+npm run art:rebuild -- --check # 只重建、比对当前产物，不改文件
+node test/tools/art-contract.mjs # 节点/骨骼/动画/尺寸预算/离线资源检查
+npm run build
+```
+
+- Windows 可用 `python`、macOS/Linux 默认用 `python3`，如需改解释器使用 `PYTHON` 环境变量。
+- 上述流程无需 Blender 或旧 git 提交历史。NumPy 版本用于复现本次构建；跨平台浮点末位差异需单独检查，不把检查失败当成功。
+- 此前的 [yicun-v2.blend](yicun-v2.blend) 是原有装配底稿，并非这一版全部运行时美术的权威母版。[traveller.blend](traveller.blend) 可供人物编辑；新模型以可编辑生成源和 GLB 为准。Blender 中可导入新的 GLB 单独编辑。原来的 `node scripts/build-art.mjs <blender-path>` 是 Blender 装配辅助入口；要得到本仓库正式导出的字节级一致资产，请使用上面的统一入口。
+- 地形布景由 `src/integration/backdrops.ts` 和 `src/integration/trail.ts` 程序生成，并由正常前端构建编译。无需导出外部图。
+
+## 三类模型的接口与源文件
+
+| 运行资源 | 生成源 | 运行时约定 |
 | --- | --- | --- |
-| [traveller.glb](../public/assets/v2/traveller.glb) · 550,096 字节 | `traveller_rig`、`weapon_socket_r`、`weapon_socket_l` | 14 个关节，脚底中点为角色原点。不同敌人共用骨架，用衣料颜色和兵器区分 |
-| [traveller-base.glb](../public/assets/v2/traveller-base.glb) · 138,732 字节 | `traveller_rig`、原 8 组动作 | 离线重建的骨架与动画基线，未用于浏览器运行 |
-| [arms.glb](../public/assets/v2/arms.glb) · 9,372 字节 | `sword`、`spear` | 握把处为原点，兵刃沿 +Z。鞭和弓由浏览器场景以米制曲线绘制 |
-| [station.glb](../public/assets/v2/station.glb) · 94,020 字节 | `courtyard`、`portico-east`、`portico-west`、`low-wall`、`portico-beam`、`*-ink-batch` | 场景为米制，Y 向上，+Z 通往门廊。机位间共用模型，远景仅参与渲染 |
+| [traveller.glb](../public/assets/v2/traveller.glb) | [人物几何](traveller_model.py) · [表演曲线](traveller_motion.py) · [离线重建器](../scripts/build-traveller-offline.py) | 14 骨骼、八组既有动画、左右两个既有挂点；骨架空间与脚底原点兼容 |
+| [station.glb](../public/assets/v2/station.glb) | [驿站建筑](station_architecture.py) · [构建入口](build-station.mjs) | 场景为米制，Y 向上；院地及三个共享边界节点符合 [yard.ts](../src/engine/yard.ts) |
+| [arms.glb](../public/assets/v2/arms.glb) | [写意道具建模层](ink_props.py) · [既有未上色参考件](reference/arms-unpainted.glb) | 四个装饰性游戏模型；挂点节点名不变；与游戏规则解耦 |
 
-三张预览位于 `art/preview/`：`front.png` 正面、`back.png` 背面、`portrait.png` 半身。`art/preview-verification.json` 记录 Babylon 运行时读数，含 0 page errors、14 根骨骼、左右挂点和 8 组动作调用。人物与预览均为本项目自制程序建模资产，无第三方贴图或模型。
+`traveller-base.glb` 和 `arms-unpainted.glb` 是项目自身既有源基线，不作为新模型重复装载。原始 `art/preview/` 与 `art/preview-verification.json` 为旧人物交付的历史记录；新版在实机报告中单独保留画面与证据。
 
-| 动作 | Blender 帧 | 引擎对应关系 |
-| --- | --- | --- |
-| `idle`、`step` | 1–61、1–33 | 待机上身与独立腿部步伐 |
-| `sword_cut` | 1–26 | 1–7 起手，8–11 有效，12–25 收招 |
-| `spear_thrust` | 1–39 | 1–11 起手，12–16 有效，17–38 收招 |
-| `whip_cast` | 1–39 | 1–10 起手，11–15 有效，16–38 收招 |
-| `bow_draw` | 1–44 | 1–18 蓄力，第 19 帧放箭，随后按规则飞行 |
-| `sword_parry`、`hit` | 1–15 | 消费实际拨枪、受击事件，显示对应反馈 |
+## 验收
 
-两根柱子中心为 `(-2, 3.9)` 与 `(2, 3.9)`，每根宽 0.46 米、深 0.5 米、高 2.85 米。矮墙中心为 `(-3.9, 0.6)`，宽 0.56 米、长 4.2 米、高 0.85 米。门洞中心朝 `+Z`，在 `z=3.9`。院子半宽 6.8 米，半深 6.2 米。构建启动时读取实模边界并核对 [引擎尺寸](../src/engine/yard.ts)。#79 把引擎两翼放宽到 ±9 米（18 × 12.4 米）：在重导 `station.glb` 之前，渲染层按碰撞边界拉伸院子地台，柱、矮墙、门廊不动；重导时以 `src/engine/yard.ts` 为准，拉伸会自动退化为 1 倍。
+```bash
+npm run test:logic
+npm test
+node scripts/shots-views.mjs station upgraded
+node scripts/visual-evidence.mjs ./art-evidence
+```
 
-在仓库根目录运行 `node scripts/build-art.mjs <blender-executable>` 可从生成源重建该资产包，并写出可编辑的 `art/traveller.blend`。导出时按材质合批，源工程保留可单独编辑的网格。离线构建会内嵌这些 GLB。
+Playwright 浏览器应安装 Chromium，或通过 `CHROME_PATH` 指定可执行文件。截图脚本通过正式 `dist/index.html` 进入游戏，固定视角检查、经过开场山路并切换每一种现有装饰道具。它们是可视检查和浏览器可用性的证据，**不是手机真实帧率或真实武器功能验收**。
 
-本分支不替 D 做逐帧动作视觉验收、剑枪挂点武器脱手检查、滑步检查或场景建模；这些仍在 #12 / #15 由负责人完成。
+30 tick/s 的模拟、碰撞、地图边界、出招规则、敌人和关卡数据仍由现有引擎与测试决定。环境装饰与人物表现不得改变这些值。实际玩家能否通关、不同手机的发热和掉帧仍需真人确认。
