@@ -22,6 +22,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright-core";
+import { classifyRenderer } from "./playtest-renderer.mjs";
 
 const argv = process.argv.slice(2);
 const argValue = (flag) => {
@@ -74,12 +75,10 @@ async function launch() {
       "C:/Program Files/Google/Chrome/Application/chrome.exe",
     ].find(existsSync);
     if (!fallback) throw error;
-    console.log(`bundled chromium 不可用，回落系统浏览器：${fallback}`);
+    console.warn(`bundled chromium 不可用，回落系统浏览器：${fallback}`);
     return launchWith(fallback);
   }
 }
-
-const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render|mesa offscreen/i;
 
 const viewport = parseViewport(argValue("--viewport") || process.env.PLAYTEST_VIEWPORT);
 const commit = shortCommit();
@@ -97,9 +96,11 @@ try {
     let renderer = null;
     let vendor = null;
     let webgl = "none";
+    let unmasked = false;
     if (gl) {
       webgl = gl2 ? "WebGL2" : "WebGL1";
       const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      unmasked = Boolean(ext);
       vendor = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
       renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
     }
@@ -110,16 +111,11 @@ try {
       webgl,
       vendor,
       renderer,
+      unmasked,
     };
   });
 
-  const software = env.renderer ? SOFTWARE.test(env.renderer) : false;
-  const renderKind =
-    env.webgl === "none"
-      ? "WebGL 不可用（连软渲染都没起来：无 GPU 的 Linux 请用 PLAYTEST_HEADFUL=1 xvfb-run 重跑）"
-      : software
-        ? "软渲染（SwiftShader，非真显卡）"
-        : "硬件加速（真显卡）";
+  const { software, renderKind } = classifyRenderer(env);
 
   out = {
     stamp,
@@ -160,8 +156,10 @@ lines.push(`- 渲染类型：${out.renderKind}`);
 lines.push("");
 lines.push(
   out.software
-    ? "> 注意：以上在**软渲染（SwiftShader）**下采集。软渲染通过 ≠ 真机帧表现——手机/真显卡的帧时间、发热、触控跟随仍需真人试玩确认，不要把这里的 PASS 当成真机结论。"
-    : "> 真机在硬件加速下采集时，仍建议手机端单独跑一次 #23，记录发热与掉帧。",
+    ? "> 注意：以上在**软件渲染**下采集。软渲染通过 ≠ 真机帧表现——手机/真显卡的帧时间、发热、触控跟随仍需真人试玩确认，不要把这里的 PASS 当成真机结论。"
+    : out.software === false
+      ? "> 图形设备标识不是帧率测试；仍建议手机端单独跑一次 #23，记录发热与掉帧。"
+      : "> 当前环境不能证明使用真显卡。不要将这条自动采集记录作为真机验收。",
 );
 
 console.log(lines.join("\n"));
