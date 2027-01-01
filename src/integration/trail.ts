@@ -6,7 +6,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
-import { CreatePolyhedron } from "@babylonjs/core/Meshes/Builders/polyhedronBuilder";
+import { InkBatch, inkPigment, pineInk, crag, grassClump, rootWash } from "./ink-landscape.ts";
 import { CreateRibbon } from "@babylonjs/core/Meshes/Builders/ribbonBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
@@ -35,7 +35,7 @@ const WAYPOINTS = [
 const STAGE_WAYPOINTS = [1, 3, 5, 7, 9];
 const SUBDIV = 10;
 const ROAD_HALF_WIDTH = 1.35;
-const PINE_STRIDE = 5;
+const PINE_STRIDE = 9;
 
 function catmull(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: number) {
   const t2 = t * t;
@@ -87,12 +87,10 @@ export function makeTrail(scene: Scene, figures: AssetContainer, stages: readonl
     m.backFaceCulling = false;
     return m;
   }
-  const soil = flatMat("trail-soil", "#C2B190");
-  const shoulderMat = flatMat("trail-shoulder", "#9C9578");
-  const flankMat = flatMat("trail-flank", "#727D66");
+  const soil = flatMat("trail-soil", "#BCB29B");
+  const shoulderMat = flatMat("trail-shoulder", "#9E9983");
+  const flankMat = flatMat("trail-flank", "#85907B");
   const pineTrunk = mat("trail-trunk", "#4E3E2D");
-  const pineLeaf = mat("trail-leaf", "#3B6152");
-  const stone = flatMat("trail-stone", "#A89E80");
   const banner = mat("trail-banner", "#A64334");
 
   function tangentAt(index: number) {
@@ -125,8 +123,9 @@ export function makeTrail(scene: Scene, figures: AssetContainer, stages: readonl
   const shoulderL: Vector3[] = [], shoulderR: Vector3[] = [];
   for (let i = 0; i < path.length; i++) {
     const side = sideFor(i).scale(ROAD_HALF_WIDTH);
-    const l = path[i].subtract(side);
-    const r = path[i].add(side);
+    // tangent × up points toward world -X here. Keep shoulders outside their own verge.
+    const l = path[i].add(side);
+    const r = path[i].subtract(side);
     left.push(l); right.push(r);
     shoulderL.push(l.add(side.scale(0.42)).add(new Vector3(0, -0.35, 0)));
     shoulderR.push(r.subtract(side.scale(0.42)).add(new Vector3(0, -0.35, 0)));
@@ -146,8 +145,6 @@ export function makeTrail(scene: Scene, figures: AssetContainer, stages: readonl
   // 坡地自己就淡进雾里，和天空接得上。
   const FLANK_OUT = 240;
   const FLANK_DROP = 60;
-  const flankY = (p: Vector3, lateral: number) =>
-    p.y - Math.max(0, lateral - ROAD_HALF_WIDTH) * (FLANK_DROP / (FLANK_OUT - ROAD_HALF_WIDTH));
   const flankL: Vector3[] = [], flankR: Vector3[] = [];
   for (const p of path) {
     flankL.push(p.add(new Vector3(-FLANK_OUT, -FLANK_DROP, 0)));
@@ -164,71 +161,46 @@ export function makeTrail(scene: Scene, figures: AssetContainer, stages: readonl
     mesh.isPickable = false;
   }
 
-  // 路旁岩块：低多边形六棱柱，确定性抖动出高低错落，拼出被凿开的山壁轮廓。
-  // 用确定性伪随机而不是 Math.random，否则每次截图的山都不一样，没法比对改动。
-  // 岩块：受光材质 + 十二面体。三条都是实机踩出来的：
-  // ① 圆柱的平顶 + 直筒身读成一只只倒扣的水桶，换成十二面体 + 非等比缩放 + 三轴旋转才有棱角；
-  // ② 顶面朝天吃 1.89 倍光，纯用 diffuse 调色怎么调都偏白——改成 diffuse 压暗、
-  //    emissive 单独给中调，暗面才不塌成纯黑多边形、亮面也不糊成一片白；
-  // ③ 尺寸控制在 1 米上下，再大就成了挡镜头的巨石阵。
-  function rockMat(name: string, base: string, lift: string) {
-    const m = new StandardMaterial(name, scene);
-    m.diffuseColor = Color3.FromHexString(base);
-    m.emissiveColor = Color3.FromHexString(lift);
-    m.specularColor = Color3.Black();
-    m.backFaceCulling = false;
-    return m;
-  }
-  const boulderMats = [
-    rockMat("trail-boulder-a", "#23291F", "#2A3025"),
-    rockMat("trail-boulder-b", "#1E241C", "#262C22"),
-    rockMat("trail-boulder-c", "#28301F", "#303722"),
-  ];
-  const nearStage = (i: number) => STAGE_WAYPOINTS.some((w) => Math.abs(w * SUBDIV - i) < 5);
-  for (let i = 3; i < samples.length - 3; i += 3) {
-    if (nearStage(i)) continue;
-    for (const sign of [-1, 1]) {
-      const wob = ((i * 37 + (sign > 0 ? 5 : 0)) % 13) / 13;
-      if (wob < 0.42) continue;
-      // 矮而宽、半埋进侧坡，并且用十二面体而不是圆柱：圆柱的平顶 + 直筒身
-      // 在实机里读成一只只倒扣的水桶。十二面体加非等比缩放 + 三轴随机旋转，
-      // 才有石头的棱角。
-      const lateral = ROAD_HALF_WIDTH + 0.7 + wob * 1.1;
-      const size = 0.3 + wob * 0.24;
-      const block = CreatePolyhedron("trail-boulder", { type: 2, size }, scene);
-      block.scaling.set(1.15 + wob * 0.5, 0.62 + wob * 0.4, 0.95 + wob * 0.45);
-      block.rotation.set(wob * 2.7, wob * 6.1, wob * 1.9);
-      block.position.set(
-        samples[i].x + lateral * sign, flankY(samples[i], lateral) + size * 0.34, samples[i].z,
-      );
-      block.parent = root;
-      block.material = boulderMats[i % 3];
-      block.isPickable = false;
+  // Sample the same triangulated flank we actually draw (local normal offsets change Z near bends).
+  // This avoids hovering trees and buried boulders. Never used by movement/AI.
+  const surfaceY = (x: number, z: number, fallback: number) => {
+    function sampleTri(a:Vector3,b:Vector3,c:Vector3) {
+      const den=(b.z-c.z)*(a.x-c.x)+(c.x-b.x)*(a.z-c.z);
+      if(Math.abs(den)<1e-8)return undefined;
+      const u=((b.z-c.z)*(x-c.x)+(c.x-b.x)*(z-c.z))/den;
+      const v=((c.z-a.z)*(x-c.x)+(a.x-c.x)*(z-c.z))/den,w=1-u-v;
+      return Math.min(u,v,w)<-.00001?undefined:u*a.y+v*b.y+w*c.y;
     }
+    for(const [inner,outer] of [[shoulderL,flankL],[shoulderR,flankR],[left,right]])for(let i=0;i<inner.length-1;i++) {
+      const h=sampleTri(inner[i],outer[i],inner[i+1])??sampleTri(inner[i+1],outer[i],outer[i+1]);
+      if(h!==undefined)return h;
+    }
+    return fallback;
+  };
+  const pigment=inkPigment(scene,"trail-carved-pigment"), strips=Array.from({length:5},()=>new InkBatch());
+  const strip=(index:number)=>strips[Math.min(4,Math.floor(index/20))];
+  const nearStage = (i: number) => STAGE_WAYPOINTS.some(w=>Math.abs(w*SUBDIV-i)<4);
+  for(let i=3;i<samples.length-3;i+=3)for(const sign of [-1,1]){
+    const phase=((i*37+(sign>0?5:0))%13)/13;
+    if(phase<.26 || nearStage(i))continue;
+    const p=samples[i],lateral=ROAD_HALF_WIDTH+1.07+phase*1.16;
+    const x=p.x+lateral*sign, z=p.z+.2*sign,y=surfaceY(x,z,p.y-.44);
+    rootWash(strip(i),x,z,.62,.45,(xx,zz)=>surfaceY(xx,zz,y),i*29);
+    crag(strip(i),x,y-.11,z,.40+phase*.43,.41+phase*.28,.29+phase*.37,sign===1?0x7f8973:0x87917d,Math.round(i*41+sign));
+    grassClump(strip(i),x+sign*.27,y,z+.21,.94,i*37);
   }
-
-  // 远山剪影。原先摆在 x=±24、z 比路还近的位置，直径 27 米、高 34 米，
-  // 站在山脚往上一看整屏都是山体，路和树全被挡在后面——实机截图里的「一片灰白」就是它。
-  // 第二版推到 ±60 米侧翼又整片跑出视野（水平半视角只有 39°）。
-  // 现在摆在路正前方 70–130 米：既是「山还在上面」的指向，也正好落在视野中央。
-  // 三档明度分层很关键：同色的几座锥体叠在一起会糊成一整块平墙，
-  // 近处压暗、远处提亮，才读得出前后两道山脊。
-  const peakMats = [
-    mat("trail-peak-a", "#74827E"),
-    mat("trail-peak-b", "#84918D"),
-    mat("trail-peak-c", "#96A29D"),
-  ];
-  for (const [x, z, scale, tone] of [
-    [-26, 186, 2.0, 0], [16, 208, 2.4, 1], [-58, 168, 1.8, 2], [54, 196, 2.1, 1], [4, 232, 2.6, 2],
-  ] as const) {
-    const peak = CreateCylinder("trail-peak", {
-      diameterTop: 0, diameterBottom: 20 * scale, height: 25 * scale, tessellation: 9,
-    }, scene);
-    peak.position.set(x, 9 * scale, z);
-    peak.parent = root;
-    peak.material = peakMats[tone];
-    peak.isPickable = false;
+  // Broken streaks of exposed mineral along one shoulder, never a transverse step or obstacle.
+  for(let i=4;i<samples.length-2;i+=4){
+    if (nearStage(i))continue;
+    const p=samples[i],q=samples[i+1],s=sideAt(i),t=sideAt(i+1),a=i%8?.71:-.83;
+    const v=(p:Vector3,s:Vector3,k:number,h:number):[number,number,number]=>[p.x+s.x*k,p.y+h,p.z+s.z*k];
+    strip(i).face([v(p,s,a,.007),v(q,t,a+.07,.007),v(q,t,a+.29,.007),v(p,s,a+.18,.007)],0xb7ac92);
   }
+  // Four original folded karst shoulders behind the trail; no cone tips or vertical billboard seams.
+  const distant=new InkBatch();
+  for(const [x,z,w,h,d,seed] of [[-23,191,23,30,16,42],[15,199,24,34,19,73],[-49,180,23,26,15,7],[47,202,30,39,22,138],[1,234,32,40,24,98]])
+    crag(distant,x,-1,z,w,h,d,seed%2?0x8fa49a:0x82978e,seed);
+  distant.finish(scene,root,pigment,"trail-distant-folds");
 
   // 天空穹顶：战斗世界共用 scene.clearColor（浅灰绿），山路一带没有背景层次，
   // 远看就是一块灰板。这里给山路世界单独罩一个渐变穹顶——它挂在 root 下，
@@ -255,81 +227,50 @@ export function makeTrail(scene: Scene, figures: AssetContainer, stages: readonl
   sky.material = skyMat;
   sky.isPickable = false;
 
-  // 松树：种在侧坡上（y 由 flankY 算），站在路边看不到树根悬空。
-  // 两排：近排 5–8 米贴着路，远排 13–20 米撑起纵深——侧坡加宽到 40 米后，
-  // 只种一排的话远处就是一大片空绿。
-  function plantPine(base: Vector3, scale: number) {
-    const trunk = CreateCylinder("pine-trunk", { height: 1.7 * scale, diameter: 0.22 * scale, tessellation: 6 }, scene);
-    trunk.position.set(base.x, base.y + 0.85 * scale, base.z);
-    trunk.parent = root;
-    trunk.material = pineTrunk;
-    trunk.isPickable = false;
-    for (let tier = 0; tier < 2; tier++) {
-      const crown = CreateCylinder("pine-crown", {
-        diameterTop: 0, diameterBottom: (2.0 - tier * 0.45) * scale,
-        height: 1.9 * scale, tessellation: 7,
-      }, scene);
-      crown.position.set(base.x, base.y + (1.9 + tier * 0.9) * scale, base.z);
-      crown.parent = root;
-      crown.material = pineLeaf;
-      crown.isPickable = false;
-    }
+  // Sparse near pines are taller and more branched; distant plantings simplify to three crowns.
+  for(let i=4;i<samples.length-3;i+=PINE_STRIDE)for(const sign of [-1,1]){
+    const p=samples[i],lat=4.9+((i+sign*2)%4)*.85,x=p.x+lat*sign,z=p.z+.41*sign;
+    rootWash(strip(i),x,z,.78,.64,(xx,zz)=>surfaceY(xx,zz,p.y-.9),i*23+sign);
+    pineInk(strip(i),x,surfaceY(x,z,p.y-.9)-.05,z,2.6+((i*7+sign)%5)*.21,79+i*31+sign);
   }
-  for (let i = PINE_STRIDE; i < samples.length - 2; i += PINE_STRIDE) {
-    for (const sign of [-1, 1]) {
-      const lateral = 5.0 + ((i / PINE_STRIDE) % 4) * 0.9;
-      const base = new Vector3(
-        samples[i].x + lateral * sign, flankY(samples[i], lateral), samples[i].z,
-      );
-      plantPine(base, 0.8 + ((i / PINE_STRIDE) % 4) * 0.12);
-    }
+  for(let i=3;i<samples.length-3;i+=10)for(const sign of [-1,1]){
+    const p=samples[i],lat=11.3+(i*3%6)*1.23,x=p.x+lat*sign,z=p.z+(i%3)*.33;
+    pineInk(strip(i),x,surfaceY(x,z,p.y-3.3)-.05,z,2.9+(i%4)*.29,i*23+sign+109,true);
   }
-  for (let i = 2; i < samples.length - 2; i += 4) {
-    for (const sign of [-1, 1]) {
-      const lateral = 13 + ((i * 3) % 7) * 1.1;
-      const base = new Vector3(
-        samples[i].x + lateral * sign, flankY(samples[i], lateral), samples[i].z + ((i * 5) % 3) - 1,
-      );
-      plantPine(base, 0.9 + ((i * 7) % 3) * 0.14);
-    }
-  }
-
-  // 关卡平台与旗。平台收到 5 米：6.4 米时从 6 米外的机位看是一整块灰色圆盘，
-  // 比路面宽出一倍多，像浮在山上的水泥坪。
+  // Wayfinding markers stand off the path: a horizontal stage disc was formerly intersecting the
+  // ascending path and hiding the walker's lower body on approach. No geometry crosses the hero line.
   const flags: { mesh: ReturnType<typeof CreatePlane>; base: number }[] = [];
   stages.forEach((_stage, k) => {
     const point = samples[stageIndex(k)];
-    const disc = CreateCylinder("stage-pad-" + (k + 1), { diameter: 5.0, height: 0.3, tessellation: 18 }, scene);
-    disc.position.set(point.x, point.y - 0.15, point.z);
-    disc.parent = root;
-    disc.material = stone;
-    disc.isPickable = false;
-    const side = sideAt(stageIndex(k)).scale(2.4);
-    const pole = CreateCylinder("stage-pole-" + (k + 1), { height: 3.2, diameter: 0.09, tessellation: 6 }, scene);
-    pole.position.set(point.x + side.x, point.y + 1.6, point.z + side.z);
-    pole.parent = root;
-    pole.material = pineTrunk;
-    pole.isPickable = false;
+    const side = sideAt(stageIndex(k)).scale(2.35);
+    const px=point.x+side.x,pz=point.z+side.z,py=surfaceY(px,pz,point.y-.30);
+    const tray=strip(stageIndex(k));
+    crag(tray,px,py-.09,pz,.44,.42,.34,0x868b77,401+k*25);
+    crag(tray,px+.09,py+.18,pz-.02,.30,.23,.20,0x949983,509+k*41);
+    const pole = CreateCylinder("stage-pole-" + (k + 1), { height: 2.75, diameter: 0.085, tessellation: 6 }, scene);
+    pole.position.set(px,py+1.375,pz);
+    pole.parent = root; pole.material = pineTrunk; pole.isPickable = false;
     const texture = new DynamicTexture("stage-label-" + (k + 1), { width: 512, height: 256 }, scene, false);
     const ctx = texture.getContext();
-    ctx.fillStyle = "#A64334";
-    ctx.fillRect(0, 0, 512, 256);
-    ctx.fillStyle = "#F3EAD2";
-    ctx.font = "bold 104px sans-serif";
-    ctx.fillText("第 " + (k + 1) + " 关", 168, 138);
-    texture.update();
+    // Draw a notched, hemmed cloth standard, not a floating rectangular HUD label.
+    ctx.clearRect(0,0,512,256);ctx.fillStyle="#93503F";ctx.beginPath();ctx.moveTo(0,5);
+    ctx.lineTo(490,17);ctx.lineTo(453,120);ctx.lineTo(500,234);ctx.lineTo(0,247);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="#B88960";ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(11,21);ctx.lineTo(465,32);ctx.stroke();
+    ctx.fillStyle="#F0E3C8";ctx.font="bold 83px sans-serif";
+    const label="第 "+(k+1)+" 关";ctx.fillText(label,230-ctx.measureText(label).width/2,160);
+    texture.hasAlpha=true;texture.update();
     const labelMat = new StandardMaterial("stage-label-mat-" + (k + 1), scene);
-    labelMat.diffuseTexture = texture;
-    labelMat.emissiveTexture = texture;
-    labelMat.backFaceCulling = false;
-    const flag = CreatePlane("stage-flag-" + (k + 1), { width: 1.5, height: 0.75 }, scene);
-    const n = side.normalize();
-    flag.position.set(point.x + side.x - n.x, point.y + 2.35, point.z + side.z - n.z);
-    flag.parent = root;
-    flag.material = labelMat;
-    flag.isPickable = false;
+    labelMat.diffuseTexture=texture;labelMat.emissiveTexture=texture;labelMat.useAlphaFromDiffuseTexture=true;
+    labelMat.specularColor=Color3.Black();labelMat.backFaceCulling=false;
+    const flag = CreatePlane("stage-flag-" + (k + 1), { width: 1.38, height: 0.69 }, scene);
+    const n = side.normalizeToNew();
+    flag.position.set(px-.67*n.x,py+2.32,pz-.67*n.z);
+    flag.rotation.y=Math.atan2(n.z,-n.x);
+    flag.parent=root;flag.material=labelMat;flag.isPickable=false;
     flags.push({ mesh: flag, base: flag.position.y });
   });
+
+  strips.forEach((b,i)=>b.finish(scene,root,pigment,"trail-wayside-carving-"+i));
 
   // Gate before the final stage: a red bandit stronghold entrance.
   const gateIndex = stageIndex(4) - 12;
@@ -344,7 +285,7 @@ export function makeTrail(scene: Scene, figures: AssetContainer, stages: readonl
   }
   const beam = CreateBox("gate-beam", { width: 5.6, height: 0.42, depth: 0.42 }, scene);
   beam.position.set(gatePoint.x, gatePoint.y + 4.2, gatePoint.z);
-  beam.rotation.y = Math.atan2(gateSide.x, gateSide.z);
+  beam.rotation.y = Math.atan2(gateSide.z, -gateSide.x);
   beam.parent = root;
   beam.material = banner;
   beam.isPickable = false;
@@ -362,7 +303,7 @@ export function makeTrail(scene: Scene, figures: AssetContainer, stages: readonl
   plaqueMat.backFaceCulling = false;
   const plaque = CreatePlane("gate-plaque", { width: 2.6, height: 0.8 }, scene);
   plaque.position.set(gatePoint.x, gatePoint.y + 3.65, gatePoint.z);
-  plaque.rotation.y = Math.atan2(gateSide.x, gateSide.z);
+  plaque.rotation.y = Math.atan2(gateSide.z, -gateSide.x);
   plaque.parent = root;
   plaque.material = plaqueMat;
   plaque.isPickable = false;
@@ -402,6 +343,7 @@ export function makeTrail(scene: Scene, figures: AssetContainer, stages: readonl
     const t = tangentAt(i);
     heroRoot.position.set(p.x, p.y, p.z);
     heroRoot.rotation.y = Math.atan2(t.x, t.z);
+    heroShadow.rotation.x = -Math.atan2(t.y, Math.hypot(t.x,t.z));
     // 跟随机位：后 6 米、上 3 米、视线落在前方 2 米、离地 0.85 米。
     // 3.8 米太近——路面在画面上被放大成一整块白板，人物下摆还会被底部题签挡住。
     camera.position.set(p.x - t.x * 6.0, p.y + 3.0, p.z - t.z * 6.0);
@@ -464,6 +406,7 @@ export function makeTrail(scene: Scene, figures: AssetContainer, stages: readonl
       const t = tangentAt(i0);
       heroRoot.position.set(p.x, p.y, p.z);
       heroRoot.rotation.y = Math.atan2(t.x, t.z);
+    heroShadow.rotation.x = -Math.atan2(t.y, Math.hypot(t.x,t.z));
       walk.gait += dtMs / 520;
       hero.animate("idle", (clock % 3600) / 3600, walk.gait % 1);
       const want = new Vector3(p.x - t.x * 6.0, p.y + 3.0, p.z - t.z * 6.0);

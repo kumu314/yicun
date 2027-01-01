@@ -5,7 +5,7 @@ from mathutils import Vector
 
 
 def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
-    skin_tone = pigment("warm-ochre-skin", "C49473")
+    skin_tone = pigment("warm-ochre-skin", "C99B7B", .88)
     shade = pigment("cheek-and-lips", "A56858")
     hair = pigment("brush-black-hair", "242529")
     hair_light = pigment("hair-reflection", "393A3A")
@@ -20,6 +20,15 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
     def part(name, points, faces, finish, joint, smooth=True):
         coords = [(x, -front, z) for x, front, z in points]
         obj = skin(mesh(name, coords, faces, art, finish), joint)
+        # Keep the editable .blend on the player look by default. The exporter
+        # batches both sets for the game's single shared rig and on/off switch.
+        material_name=getattr(finish,"name","")
+        if material_name.startswith(("role-courier-","role-rival-")):
+            rival_only=material_name.startswith("role-rival-")
+            obj["yicun_costume_layer"]="rival" if rival_only else "courier"
+            if rival_only:
+                obj.hide_viewport=True
+                obj.hide_render=True
         for poly in obj.data.polygons:
             poly.use_smooth = smooth
         return obj
@@ -85,13 +94,13 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
     for side in (-1, 1):
         rows = []
         # Rear overlap and diagonal front opening give each panel its own silhouette.
-        for z, radius, depth, gap in [(.46,.277,.178,.32),(.53,.254,.167,.23),
-                                      (.70,.214,.145,.12),(.83,.177,.12,.035),(.87,.174,.12,.035)]:
+        for z, radius, depth, gap in [(.46,.267,.179,.37),(.53,.253,.167,.27),
+                                      (.70,.244,.162,.14),(.83,.193,.134,.035),(.87,.183,.13,.035)]:
             loop = []
             for j in range(25):
                 angle = gap + (math.pi - gap + .09)*j/24
                 wave = 1 + .047*math.cos(7*angle + .8*side)
-                hem = .035 * math.cos(angle*2+side*.4) if z < .5 else 0
+                hem = (.045*math.cos(angle*2+side*.4) + .026*math.sin(angle*3+.65)) if z < .5 else 0
                 loop.append((side*radius*math.sin(angle)*wave, depth*math.cos(angle)*wave,z+hem))
             rows.append(loop)
         count = 25
@@ -102,7 +111,7 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
         obj = part("wind-split robe "+str(side), [p for row in rows for p in row], faces, coat, "hips")
         # Cloth follows the upper leg at the hem and hips at the belt.
         leg = obj.vertex_groups.new(name="thigh."+("R" if side>0 else "L"))
-        for row, weight in enumerate((.66,.48,.21,.04,0)):
+        for row, weight in enumerate((.73,.52,.22,.04,0)):
             indices = list(range(row*count,(row+1)*count))
             obj.vertex_groups["hips"].add(indices,1-weight,"REPLACE")
             if weight: leg.add(indices,weight,"REPLACE")
@@ -117,16 +126,20 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
         if side < 0:
             rows += [((.054,.130,.987),(.109,.104,.978)),
                      ((.106,.103,.898),(.148,.078,.896))]
+        rows = [tuple((x, y + .012, z) for x, y, z in row) for row in rows]
         ribbon("linen collar "+tag,rows,linen,"spine")
         edging("piped lapel "+tag,[row[1] for row in rows],.006,fold,"spine")
 
         x = .13 * side
         thigh, shin = "thigh."+tag, "shin."+tag
         loft("gathered trousers "+tag,[(x,0,.325,.061,.069),(x,.006,.37,.080,.084),
-             (x,.005,.46,.096,.097),(x,-.006,.58,.107,.100),(x,-.003,.69,.110,.110),
-             (x,0,.765,.090,.094)],pants,thigh,32,.065)
+             (x,.005,.46,.096,.097),(side*.118,-.006,.58,.091,.096),(side*.105,-.003,.69,.083,.088),
+             (side*.094,0,.765,.072,.082)],pants,thigh,32,.038)
         loft("cloth gaiter "+tag,[(x,0,.082,.061,.066),(x,0,.14,.062,.068),
              (x,-.004,.265,.071,.086),(x,.005,.377,.077,.088),(x,0,.397,.070,.080)],ink,shin)
+        loft("tapered gaiter facing "+tag,[(x,.004,.337,.076,.083),
+             (x,.004,.357,.079,.09),(x,.004,.377,.078,.090),
+             (x,.005,.388,.075,.087)],fold,shin,22,.014)
         for j in range(4):
             h=.157+.056*j
             front=.071+.004*j
@@ -141,9 +154,17 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
 
         shoulder=(side*.213,-.005,1.195)
         arm, fore, hand = "upper."+tag,"fore."+tag,"hand."+tag
-        stroke("draped sleeve "+tag,[(*shoulder,.097,.092),(side*.246,-.006,1.172,.105,.113),
+        sleeve=stroke("draped sleeve "+tag,[(side*.188,-.010,1.208,.044,.055),
+            (side*.200,-.010,1.207,.071,.075),(*shoulder,.091,.086),
+            (side*.246,-.006,1.172,.101,.105),
             (side*.267,.010,1.125,.098,.110),(side*.294,.028,1.066,.094,.094),
             (side*.309,.051,1.030,.099,.102)],coat,arm,28)
+        sleeve_spine=sleeve.vertex_groups.new(name="spine")
+        for row,w in enumerate((.76,.57,.29,.10,0.,0.,0.)):
+            if not w: continue
+            vertices=list(range(row*28,(row+1)*28))
+            sleeve.vertex_groups[arm].add(vertices,1-w,"REPLACE")
+            sleeve_spine.add(vertices,w,"REPLACE")
         stroke("sleeve return "+tag,[(side*.306,.044,1.042,.091,.102),
             (side*.307,.073,1.042,.091,.103),(side*.307,.099,1.038,.080,.089)],linen,fore,24)
         stroke("forearm "+tag,[(side*.307,.088,1.039,.064,.072),(side*.309,.135,1.033,.054,.062),
@@ -234,16 +255,13 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
         loop=[]
         for i in range(48):
             a=tau*i/48
-            edge_h=1.399+.087*math.cos(a)+.007*math.sin(3*a)
+            edge_h=1.405+.087*math.cos(a)+.008*math.sin(3*a)+.006*math.sin(a)*max(0,math.cos(a))
             h=edge_h+(1.587-edge_h)*level
             front_edge = math.cos(a)
             hairline = -.010+.116*radius*front_edge-.025*level
-            if front_edge > 0 and level < .60:
-                hairline += (.070+.014*front_edge)*(1-level/.60)*front_edge
-                if .18 < math.sin(a) < .82 and level < .42:
-                    hairline += .020*(1-level/.42)*front_edge
-                if level < .30:
-                    h += .008*front_edge
+            if front_edge > 0 and level < .54:
+                hairline += (.011+.005*front_edge)*(1-level/.54)*front_edge
+                h += .006 * (1-level/.54) * front_edge
             loop.append((.108*radius*math.sin(a),hairline,h))
         loops.append(loop)
     shell("swept hair cap",loops,hair,"head")
@@ -254,7 +272,7 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
             for t,w in [(0,.008),(.22,.013),(.48,.013),(.72,.010),(1,.003)]:
                 a=s*(angle+(1-t)*.42)
                 rad=(1-.70*t**2)
-                height=1.390+.087*math.cos(a)
+                height=1.411+.091*math.cos(a)
                 pts.append((.112*rad*math.sin(a),.006+.120*rad*math.cos(a)-.028*t,
                    height+(1.59-height)*t,w,.006))
             stroke("combed lock "+str(s)+"-"+str(j),pts,hair_light if j%3==1 else hair,"head",8)
@@ -274,3 +292,114 @@ def build_traveller(art, rig, mesh, skin, pigment, coat, fold, ink, linen, red):
             ((s*.039,-.155,1.460),(s*.054,-.148,1.452)),
             ((s*.063,-.158,1.408+.035*s),(s*.073,-.152,1.402+.035*s))],fold,"head")
 
+
+    # -------- Pass 2: the road messenger and the inn challengers --------
+    # Both costume silhouettes are skinned to the SAME rig. The game enables
+    # role-courier-* only on the player and role-rival-* only on NPCs.
+    # All other meshes remain common and the original chest stays unbranded.
+    reed = pigment("role-courier-woven-reed", "99784B", .94)
+    reedshade = pigment("role-courier-russet-cord", "776044", .99)
+    reedlit = pigment("role-courier-sunlit-rush", "B49A6C", .94)
+    rival = pigment("role-rival-dark-indigo", "374C47", .93)
+    # Subtle split bangs, carved by broad-to-thin strokes rather than a helmet brim.
+    for j in range(5):
+        x=-.078 + j*.036
+        q=abs(x)/.105
+        stroke("swept forelock "+str(j),[(x-.008,.091-.024*q,1.548,.011,.006),
+               (x+.013,.113-.028*q,1.516,.014,.007),
+               (x+.019,.113-.020*q,1.491-.008*(j%2),.011,.006),
+               (x+.009,.106-.020*q,1.472-.009*(j%3==1),.001,.002)],
+               hair if j%2 else hair_light,"head",7)
+    # A folded shoulder shawl, tapered at the breastbone. The short rear yoke
+    # catches the key light even in the normal follow camera. No chest seal covered.
+    rows=5; cols=31; grid=[]
+    for j in range(rows):
+        t=j/(rows-1)
+        for i in range(cols):
+            u=i/(cols-1); a=.48+(tau-.96)*u; cs, sn=math.cos(a),math.sin(a)
+            spread=.97+.03*math.cos(10*a+.5)
+            x=sn*((1-t)*.083+t*(.258+.018*max(0,-sn)))*spread
+            front=cs*((1-t)*.073+t*(.160+.012*max(0,-cs)))*spread
+            z=(1-t)*1.292+t*(1.202-.056*max(0,-cs)-.014*max(0,sn)+.009*math.sin(4*a+.7))
+            grid.append((x,front,z))
+    faces=[(j*cols+i,j*cols+i+1,(j+1)*cols+i+1,(j+1)*cols+i)
+           for j in range(rows-1) for i in range(cols-1)]
+    yoke=part("layered rain shawl",grid,faces,fold,"spine")
+    # Side panels respond to shoulder motion but never move as far as a sleeve.
+    for side,tag in ((-1,"L"),(1,"R")):
+        g=yoke.vertex_groups.new(name="upper."+tag)
+        for idx,(x,y,z) in enumerate(grid):
+            if side*x<=.14: continue
+            w=min(.37,(side*x-.14)*3.1)
+            yoke.vertex_groups["spine"].add([idx],1-w,"REPLACE");g.add([idx],w,"REPLACE")
+    # Single travel strap reads from the rear without covering the left breast.
+    ribbon("courier diagonal strap",[
+        ((.134,.079,1.253),(.155,.070,1.244)),
+        ((.136,.129,1.188),(.160,.108,1.173)),
+        ((.058,.150,1.106),(.089,.147,1.093)),
+        ((-.030,.146,1.016),(.003,.144,1.004)),
+        ((-.103,.120,.936),(-.077,.130,.922)),
+        ((-.164,.058,.878),(-.152,.082,.859)),
+    ],reedshade,"spine",.008)
+    # The hanging woven hat is a shallow, ovalised reed cone tilted away from
+    # the upper back. Subtle alternating ridges make the surface read as weave.
+    def straw(r,a,relief=0):
+        # Slung off-centre; one bent leaf of the brim, not a circular shield.
+        warp=1+.025*r*r*math.sin(3*a+.3)+.016*r*r*math.sin(7*a+.7)
+        u,v=r*warp*math.cos(a),r*warp*math.sin(a)
+        x=-.042+.283*u-.036*v
+        z=1.079+.236*v+.035*u
+        front=-.185+.084*v+.060*u-.139*(1-r**1.18)-relief
+        return (x,front,z)
+    terr=[.014,.18,.36,.56,.75,.93,.976,1.0]
+    seg=48
+    hatloops=[[straw(r,tau*i/seg,.0012*(j%2)) for i in range(seg)] for j,r in enumerate(terr)]
+    hull=[(j*seg+i,j*seg+(i+1)%seg,(j+1)*seg+(i+1)%seg,(j+1)*seg+i)
+          for j in range(len(terr)-1) for i in range(seg)]
+    hull.append(tuple(reversed(range(seg))))
+    part("messenger rain hat",sum(hatloops,[]),hull,reed,"spine")
+    # Slender flat bamboo tapes, rather than wheel-like spokes. These alternate
+    # over/under warp 'ribs' and catch broken highlights. All are opaque 2-sided
+    # strips sharing an existing draw batch rather than individual tubes.
+    def tape(name, centres, finish):
+        pts=[]; faces=[]
+        for k,(r,a,dr,da,lift) in enumerate(centres):
+            pts += [straw(r-dr,a-da,lift),straw(r+dr,a+da,lift)]
+            if k: faces.append((2*k-2,2*k-1,2*k+1,2*k))
+        return part(name,pts,faces,finish,"spine")
+    # Five fine hoops, nearly the colour of the straw. Avoid high-contrast targets.
+    for j,r in enumerate((.23,.405,.60,.80,.985)):
+        tape("reed binding "+str(j),[(r,tau*i/64,.006 if j<4 else .014,0,.0016)
+                                    for i in range(65)],reedshade)
+    for k in range(22):
+        a=tau*k/22
+        # Paired shallow spirals form a woven lozenge. Skip occasional lit
+        # threads to keep variation and the brush-like dry streaks, not wireframe.
+        for side in (-1,1):
+            steps=17
+            rows=[]
+            for j in range(steps):
+                r=.08+.88*j/(steps-1)
+                rows.append((r,a+side*(.47*r+.055*math.sin(math.pi*r)),
+                             0,.012+.006*r,.0024+(.0018 if (k+j+(side+1)//2)%2 else 0)))
+            tape("diagonal rush %d-%d"%(k,side),rows,reedlit if side>0 and k%3 else reedshade)
+    for q in (-1,1):
+        edging("hat hanger "+str(q),[(q*.103,-.062,1.262),
+               (q*.146,-.112,1.217),straw(.75,1.57-q*.68)],.0065,reedshade,"spine")
+    # Rivals instead wear an asymmetric dark, tiered shoulder cape with a
+    # notch in the outer silhouette; no symbols or additional weapon geometry.
+    for level in range(3):
+        rows=[]
+        for x,y,z,w in ((-.111,.056,1.273,.060),(-.203,.032,1.233,.110),
+                         (-.291,.027,1.152,.120),(-.335,.031,1.086,.102)):
+            off=level*.017
+            rows.append(((x+off,y-w,z+.024+off),(x+off,y+w,z-.014+off)))
+        if level:
+            rows=rows[:4-level]
+        ribbon("challenger layered shoulder "+str(level),rows,rival,"upper.L",.010)
+    ribbon("challenger trailing scarf",[
+        ((.041,-.103,1.272),(.088,-.089,1.260)),
+        ((.101,-.164,1.174),(.163,-.149,1.180)),
+        ((.136,-.192,1.044),(.208,-.168,1.080)),
+        ((.149,-.177,.924),(.206,-.148,.966)),
+        ((.169,-.167,.850),(.193,-.153,.916))],rival,"spine",.007)

@@ -15,6 +15,8 @@ export function makeBattleCamera(
   scene: Scene,
   blockers: readonly AbstractMesh[],
   canvas: HTMLCanvasElement,
+  // Existing obstacle envelopes can supply separate pick geometry; fading still uses the rendered mesh.
+  pickGeometry: ReadonlyMap<AbstractMesh, AbstractMesh> = new Map(),
 ) {
   const camera = new FreeCamera("rear", new Vector3(0, 4, -5.5), scene);
   camera.minZ = 0.08;
@@ -47,7 +49,7 @@ export function makeBattleCamera(
     direction.scaleInPlace(1 / ray.length);
     let distance = ray.length;
     for (const mesh of blockers) {
-      const pick = ray.intersectsMesh(mesh);
+      const pick = ray.intersectsMesh(pickGeometry.get(mesh) ?? mesh);
       if (pick.hit) distance = Math.min(distance, Math.max(0, pick.distance - clearance));
     }
     return distance;
@@ -117,7 +119,7 @@ export function makeBattleCamera(
       if (ray.length > 0) {
         direction.scaleInPlace(1 / ray.length);
         for (const mesh of blockers) {
-          if (ray.intersectsMesh(mesh).hit) {
+          if (ray.intersectsMesh(pickGeometry.get(mesh) ?? mesh).hit) {
             obscuring.add(mesh);
           }
         }

@@ -1,0 +1,19 @@
+{
+  "sourceSHA256": "a94850551e2a1e68149f035480c363086cf6dd004e6ab2b293a5c1ca2ec33fc3",
+  "resultSHA256": "858f19bdb139fb836dba7c624360d0bf5926634fe55de7f1a6e46d65271cde16",
+  "baselineBytes": 30748,
+  "resultBytes": 108512,
+  "baselineTriangles": 360,
+  "resultTriangles": 1622,
+  "nodes": 21,
+  "meshBatches": 17,
+  "materials": 2,
+  "maxAbsoluteRootBoundsDeviation": {
+    "bow": 0.0,
+    "spear": 0.0,
+    "sword": 0.0,
+    "whip": 0.0
+  },
+  "embeddedImages": 0,
+  "passed": true
+}

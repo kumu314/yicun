@@ -1,0 +1,60 @@
+{
+  "engine": "Babylon.js 8.26.0",
+  "browser": "141.0.7390.37",
+  "renderer": "Chromium SwiftShader (not device GPU)",
+  "gallery": {
+    "ready": "true",
+    "images": 12,
+    "resultSHA256": "858f19bdb139fb836dba7c624360d0bf5926634fe55de7f1a6e46d65271cde16",
+    "docHeight": 775
+  },
+  "build": "development game build at supplied URL; four real input selections Digit1..4",
+  "socketCheck": "distance of selected visual root to the active hand anchor in world space; one idle/ready sample per prop",
+  "game": [
+    {
+      "id": "sword",
+      "active": [
+        "sword"
+      ],
+      "socket": "traveller/weapon_socket_r",
+      "rootToHand": 0,
+      "visibleVertexPaintMeshes": 4,
+      "originalString": null,
+      "liveString": 0
+    },
+    {
+      "id": "spear",
+      "active": [
+        "spear"
+      ],
+      "socket": "traveller/weapon_socket_r",
+      "rootToHand": 0,
+      "visibleVertexPaintMeshes": 3,
+      "originalString": null,
+      "liveString": 0
+    },
+    {
+      "id": "whip",
+      "active": [
+        "whip"
+      ],
+      "socket": "traveller/weapon_socket_r",
+      "rootToHand": 0,
+      "visibleVertexPaintMeshes": 5,
+      "originalString": null,
+      "liveString": 0
+    },
+    {
+      "id": "bow",
+      "active": [
+        "bow"
+      ],
+      "socket": "traveller/weapon_socket_l",
+      "rootToHand": 0,
+      "visibleVertexPaintMeshes": 4,
+      "originalString": false,
+      "liveString": 2
+    }
+  ],
+  "pageErrors": []
+}

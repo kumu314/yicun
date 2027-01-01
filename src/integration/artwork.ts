@@ -49,12 +49,13 @@ export function mountFigure(
   const roots = entries.rootNodes.filter((node) => node instanceof TransformNode);
   for (const root of roots) root.parent = parent;
   const meshes = roots.flatMap((root) => root.getChildMeshes());
-  if (tint) {
-    for (const mesh of meshes) {
-      const material = mesh.material;
-      if (material instanceof PBRMaterial && material.name.includes("indigo")) {
-        material.albedoColor = tint.toLinearSpace().scale(material.name.includes("dark") ? 0.7 : 1);
-      }
+  for (const mesh of meshes) {
+    const material = mesh.material;
+    if (!(material instanceof PBRMaterial)) continue;
+    if (material.name.includes("role-courier-")) mesh.setEnabled(!tint);
+    if (material.name.includes("role-rival-")) mesh.setEnabled(!!tint);
+    if (tint && material.name.includes("indigo")) {
+      material.albedoColor = tint.toLinearSpace().scale(material.name.includes("dark") ? 0.7 : 1);
     }
   }
   const clips = new Map<string, AnimationGroup>();

@@ -1,0 +1,95 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一寸 · 四器墨谱</title>
+<style>
+:root{color-scheme:light;--paper:#f3f0e7;--ink:#253936;--muted:#576d63;--line:#c7cab9;--red:#985745}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+main{width:min(1280px,100%);margin:auto;padding:36px 44px 28px}.kicker{font:600 11px/1.2 monospace;letter-spacing:2px;color:var(--muted)}
+header{display:flex;justify-content:space-between;align-items:end;padding-bottom:18px;margin-top:7px;border-bottom:2px solid var(--ink)}
+h1{font:600 42px/1.18 "Noto Serif CJK SC",serif;letter-spacing:2px;margin:0}
+.meta{font:13px/1.7 sans-serif;color:var(--muted);text-align:right}.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}
+article{padding:15px 0 13px;border-bottom:1px solid var(--line);min-width:0}
+.title{display:flex;align-items:center;gap:10px}.id{border:1px solid #aa7b63;color:var(--red);padding:3px;font:600 11px/1 monospace}
+h2{font:600 23px/1.25 "Noto Serif CJK SC",serif;margin:0}small{font:11px/1.4 monospace;color:var(--muted);margin-left:auto;letter-spacing:1.5px}
+p{font-size:13px;line-height:1.3;color:var(--muted);margin:7px 0 8px}
+figure{margin:0;display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px}
+.sample{min-width:0;background:linear-gradient(35deg,#e4e5d9,#edf0e5);border-radius:2px;position:relative}
+.sample:last-child{background:linear-gradient(35deg,#e0e3d7,#f2eada)}
+.sample img{display:block;width:100%;aspect-ratio:1/1.11;object-fit:contain}.sample span{position:absolute;bottom:5px;left:8px;color:#5d665d;border-top:1px solid #a3afa1;
+ font:600 10px/1.6 system-ui,sans-serif;letter-spacing:.6px;background:#edf0e5d0}
+footer{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;padding-top:12px}
+#stage{position:fixed;left:-1200px;top:0;width:416px;height:462px}
+@media(max-width:720px){main{padding:20px 16px}.grid{grid-template-columns:1fr}.meta{display:none}h1{font-size:32px}footer{display:block}}
+</style>
+<main><div class="kicker">YICUN &nbsp; / &nbsp; INK STUDIES &nbsp; 01</div>
+<header><h1>一寸 · 四器墨谱</h1><div class="meta">视图取自游戏的 GLB 文件<br>前后使用相同尺度、机位与光照</div></header>
+<div class="grid" id="grid"></div>
+<footer><span>器物展示 · 未启用战斗动作；局部栏为单独放大视图。</span><span>BABYLON.JS &nbsp; / &nbsp; ORTHOGRAPHIC</span></footer>
+<canvas width="416" height="462" id="stage"></canvas></main>
+<script type="module">
+import {Engine} from "@babylonjs/core/Engines/engine";
+import {Scene} from "@babylonjs/core/scene";
+import {FreeCamera} from "@babylonjs/core/Cameras/freeCamera";
+import {Camera} from "@babylonjs/core/Cameras/camera";
+import {Vector3 as V} from "@babylonjs/core/Maths/math.vector";
+import {Color3,Color4} from "@babylonjs/core/Maths/math.color";
+import {HemisphericLight} from "@babylonjs/core/Lights/hemisphericLight";
+import {DirectionalLight} from "@babylonjs/core/Lights/directionalLight";
+import {LoadAssetContainerAsync} from "@babylonjs/core/Loading/sceneLoader";
+import "@babylonjs/loaders/glTF/glTFFileLoader";
+import "@babylonjs/loaders/glTF/2.0/glTFLoader";
+import oldUri from "./reference/arms-unpainted.glb?inline";
+import newUri from "../public/assets/v2/arms.glb?inline";
+
+const canvas=document.querySelector("#stage"), engine=new Engine(canvas,true,{preserveDrawingBuffer:true,alpha:true,premultipliedAlpha:true});
+const scene=new Scene(engine); scene.useRightHandedSystem=true;
+scene.clearColor=new Color4(0,0,0,0);
+const cam=new FreeCamera("paper",new V(0,3,3),scene);cam.mode=Camera.ORTHOGRAPHIC_CAMERA;cam.minZ=.01;
+const hemi=new HemisphericLight("wash",new V(.4,1,-.35),scene);hemi.intensity=.96;hemi.groundColor=Color3.FromHexString("#a0a59b");
+const sun=new DirectionalLight("paper-light",new V(-.46,-1,-.56),scene);sun.intensity=.75;
+const chapters=[
+ {id:"sword",name:"江月 · 剑",en:"RIVER MOON",desc:"折云纹与月白墨线，留下一点朱印。",eye:[.45,1.7,-.50],up:[.31,.01,1],detail:[0,0,.22,.205]},
+ {id:"spear",name:"朱笺 · 枪",en:"RED LETTER",desc:"旧方穗改成三页纸签，转面时能看到折痕和留空。",eye:[.71,-.62,.29],up:[.15,-.05,1],detailEye:[.3,-.55,1.3],detailUp:[.10,1,.05],detail:[0,-.053,2.46,.148]},
+ {id:"bow",name:"竹影 · 弓",en:"BAMBOO SHADE",desc:"细竹影里留一颗折纸青结，弧线不靠金属高光。",eye:[1,.11,.05],up:[0,1,-.23],detailEye:[.82,.48,.36],detailUp:[0,1,-.24],detail:[0,.035,.055,.119]},
+ {id:"whip",name:"断墨 · 鞭",en:"BROKEN INK",desc:"枯墨间点入朱砂，两尾细纸签打破直线的节奏。",eye:[.34,1.1,-.23],up:[.32,0,1],detail:[.042,.007,.385,.192]}
+];
+async function load(uri){
+ const a=await LoadAssetContainerAsync(Uint8Array.from(atob(uri.slice(uri.indexOf(",")+1)),c=>c.charCodeAt(0)),scene,{pluginExtension:".glb",name:"arms.glb"});
+ a.addAllToScene();a.rootNodes.forEach(r=>r.setEnabled(false));return a;
+}
+async function snapshot(which, models, name, detail, spec){
+ const a=models[which];for (const model of models) model.rootNodes.forEach(n=>n.setEnabled(model===a));
+ for(const chap of chapters) a.transformNodes.find(n=>n.name===chap.id).setEnabled(chap.id===name);
+ // Both full-body images use the exact same fit derived from the untouched baseline.
+ const node=models[0].transformNodes.find(n=>n.name===name),pts=node.getChildMeshes().flatMap(m=>{m.computeWorldMatrix(true);return m.getBoundingInfo().boundingBox.vectorsWorld;});
+ const face=V.FromArray((detail&&spec.detailEye)||spec.eye).normalize(),right=V.Cross(V.FromArray((detail&&spec.detailUp)||spec.up),face).normalize(),up=V.Cross(face,right).normalize();
+ const dot=(p,d)=>V.Dot(p,d);const center=(vals)=>(Math.max(...vals)+Math.min(...vals))/2;
+ let target,half;
+ if(detail){target=V.FromArray(spec.detail);half=spec.detail[3];}
+ else{
+  const px=pts.map(p=>dot(p,right)),py=pts.map(p=>dot(p,up)),pz=pts.map(p=>dot(p,face));
+  target=right.scale(center(px)).add(up.scale(center(py))).add(face.scale(center(pz)));
+  half=.54*Math.max(Math.max(...py)-Math.min(...py),(Math.max(...px)-Math.min(...px))*462/416);
+ }
+ cam.upVector=up;cam.position=target.add(face.scale(5));cam.setTarget(target);
+ cam.orthoLeft=-half*416/462;cam.orthoRight=half*416/462;cam.orthoBottom=-half;cam.orthoTop=half;
+ await scene.whenReadyAsync();scene.render();await new Promise(r=>requestAnimationFrame(r));scene.render();
+ return canvas.toDataURL("image/png");
+}
+async function main(){
+ const models=[await load(oldUri),await load(newUri)];
+ const bytes=Uint8Array.from(atob(newUri.slice(newUri.indexOf(",")+1)),c=>c.charCodeAt(0));
+ document.documentElement.dataset.artHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+ for (const [i,s] of chapters.entries()){
+  const card=document.createElement("article");
+  card.innerHTML='<div class="title"><div class="id">0'+(i+1)+'</div><h2>'+s.name+'</h2><small>'+s.en+'</small></div><p>'+s.desc+'</p><figure></figure>';
+  document.querySelector("#grid").append(card);
+  for(const [idx,detail,label] of [[0,false,"原版"],[1,false,"墨彩版"],[1,true,"新版局部"]]){
+   const box=document.createElement("div");box.className="sample";const img=new Image();img.alt=s.name+" / "+label;
+   img.src=await snapshot(idx,models,s.id,detail,s);await img.decode();
+   const cap=document.createElement("span");cap.textContent=label;box.append(img,cap);card.querySelector("figure").append(box);
+  }
+ }
+ engine.dispose(); document.documentElement.dataset.ready="true";
+}
+main().catch(e=>{document.documentElement.dataset.error=String(e);console.error(e)});
+</script></html>
