@@ -256,7 +256,7 @@ art/               Blender 源工程与资产交接
 一条命令覆盖全部：
 
 ```bash
-npm test   # 21 项逻辑检查 → 类型与构建 → 浏览器触控灰盒
+npm test   # 逻辑检查 → 类型与构建 → 浏览器触控灰盒
 ```
 
 | 层 · 命令 | 覆盖内容 |
@@ -271,7 +271,7 @@ npm test   # 21 项逻辑检查 → 类型与构建 → 浏览器触控灰盒
 | **浏览器灰盒**<br>`test/ui/touch-browser.mjs` · `scripts/browser-touch.mjs` | 竖横屏布局、按钮可点、旋转后手势清理 |
 | **键鼠灰盒**<br>`scripts/browser-v2.mjs` | `file://` + offline 下的完整键鼠链路 |
 | **取景基线**<br>`npm run shots:views -- <backdrop> <tag>` | 第三人称 / 固定全景 / 高位俯视三机位截图；人工比对构图，不进 CI |
-| **试玩采集**<br>`npm run playtest:kit` | 构建号、浏览器、分辨率、图形设备，输出可粘贴的记录行 |
+| **试玩采集**<br>`npm run playtest:kit` | 构建号、浏览器、分辨率与渲染器标识；浏览器隐藏标识时记为「无法判定」，不算真机验收 |
 
 **CI** — `.github/workflows/v2-integration.yml` 在每次 push 与 PR 上跑逻辑检查、构建与 Chromium 灰盒。灰盒用 SwiftShader 软渲染，所以在没有显卡的 CI 机器上也能验证 WebGL 路径。
 
